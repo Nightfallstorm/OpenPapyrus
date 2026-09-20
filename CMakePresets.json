@@ -149,6 +149,20 @@
       }
     },
     {
+      "name": "build-debug-linux-se",
+      "inherits": [
+        "buildtype-debug",
+        "architecture-x64",
+        "platform-win32-unicode",
+        "generator-ninja",
+        "compiler-linux-clangcl",
+        "packaging-vcpkg-linux-clangcl",
+        "runtimes-se",
+        "common"
+      ],
+      "binaryDir": "${sourceDir}/build/debug-linux-se"
+    },
+    {
       "name": "build-relwithdebinfo-linux-se",
       "inherits": [
         "buildtype-relwithdebinfo",
@@ -164,6 +178,11 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "debug-linux-se",
+      "displayName": "Release (Linux)",
+      "configurePreset": "build-debug-linux-se"
+    },
     {
       "name": "relwithdebinfo-linux-se",
       "displayName": "Release (Linux)",
