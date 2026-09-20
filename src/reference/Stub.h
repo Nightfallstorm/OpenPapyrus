@@ -1,0 +1,62 @@
+#pragma once
+
+/*
+ * Stubs for different types of function calls. Each stub is essentially a TODO
+ * for reversing/implementing the logic of the specified address
+ */
+
+#define GET_MACRO(_0, _1, _2, _3, _4, _5, NAME, ...) NAME
+
+#define MFUNC_0(prefix, suffix, addr, ret_type, name, clazz) \
+	prefix ret_type name() suffix { \
+	using func_t = decltype(&clazz::name); \
+	static REL::Relocation<func_t> func{ REL::Offset(addr) }; \
+    return func(this); \
+}
+
+#define MFUNC_1(prefix, suffix, addr, ret_type, name, clazz, type1) \
+	prefix ret_type name(type1 _1) suffix { \
+	using func_t = decltype(&clazz::name); \
+	static REL::Relocation<func_t> func{ REL::Offset(addr) }; \
+    return func(this, _1); \
+}
+
+#define MFUNC_2(prefix, suffix, addr, ret_type, name, clazz, type1, type2) \
+	prefix ret_type name(type1 _1, type2 _2) suffix { \
+	using func_t = decltype(&clazz::name); \
+	static REL::Relocation<func_t> func{ REL::Offset(addr) }; \
+    return func(this, _1, _2); \
+}
+
+#define MFUNC_3(prefix, suffix, addr, ret_type, name, clazz, type1, type2, type3) \
+	prefix ret_type name(type1 _1, type2 _2, type3 _3) suffix { \
+	using func_t = decltype(&clazz::name); \
+	static REL::Relocation<func_t> func{ REL::Offset(addr) }; \
+    return func(this, _1, _2, _3); \
+}
+
+#define MFUNC_4(prefix, suffix, addr, ret_type, name, clazz, type1, type2, type3, type4) \
+	prefix ret_type name(type1 _1, type2 _2, type3 _3, type4 _4) suffix { \
+	using func_t = decltype(&clazz::name); \
+	static REL::Relocation<func_t> func{ REL::Offset(addr) }; \
+    return func(this, _1, _2, _3, _4); \
+}
+
+#define MFUNC_5(prefix, suffix, addr, ret_type, name, clazz, type1, type2, type3, type4, type5) \
+	prefix ret_type name(type1 _1, type2 _2, type3 _3, type4 _4, type5 _5) suffix { \
+	using func_t = decltype(&clazz::name); \
+	static REL::Relocation<func_t> func{ REL::Offset(addr) }; \
+    return func(this, _1, _2, _3, _4, _5); \
+}
+
+
+#define MFUNC(prefix, suffix, addr, ret_type, clazz, name, ...) GET_MACRO(__VA_ARGS__ __VA_OPT__(,) NA, MFUNC_5, MFUNC_4, MFUNC_3, MFUNC_2, MFUNC_1, MFUNC_0)(prefix, suffix, addr, ret_type, clazz, name, __VA_ARGS__)
+#define STUB_VFUNC(addr, ret_type, clazz, name, ...) MFUNC(, override, addr, ret_type, name, clazz, __VA_ARGS__)
+#define STUB_CONST_VFUNC(addr, ret_type, clazz, name, ...) MFUNC(, const override, addr, ret_type, name, clazz, __VA_ARGS__)
+
+#define CALL_0(addr, ret_type) REL::Relocation<ret_type (*)()>(REL::Offset(addr)).get()
+#define CALL_1(addr, ret_type, type_1) REL::Relocation<ret_type (*)(type_1)>(REL::Offset(addr)).get()
+#define CALL_2(addr, ret_type, type_1, type_2) REL::Relocation<ret_type (*)(type_1, type_2)>(REL::Offset(addr)).get()
+#define CALL_3(addr, ret_type, type_1, type_2, type_3) REL::Relocation<ret_type (*)(type_1, type_2, type_3)>(REL::Offset(addr))
+
+#define CALL(addr, ret_type, ...) GET_MACRO(__VA_ARGS__ __VA_OPT(,) NA, NA, NA, NA, CALL_3, CALL_2, CALL_1, CALL_0)(addr, ret_type, __VA_ARGS__)

@@ -10,7 +10,10 @@ namespace logger = SKSE::log;
 
 using namespace std::literals;
 
-namespace stl
+#define LOG_AND_EXIT(message) logger::critical(message); \
+	stl::report_and_fail(message);
+
+namespace util
 {
 	using namespace SKSE::stl;
 

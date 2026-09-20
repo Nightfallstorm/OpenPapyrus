@@ -149,7 +149,7 @@
       }
     },
     {
-      "name": "build-relwithdebinfo-linux",
+      "name": "build-relwithdebinfo-linux-se",
       "inherits": [
         "buildtype-relwithdebinfo",
         "architecture-x64",
@@ -157,17 +157,17 @@
         "generator-ninja",
         "compiler-linux-clangcl",
         "packaging-vcpkg-linux-clangcl",
-        "runtimes-all",
+        "runtimes-se",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/relwithdebinfo-linux"
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-linux-se"
     }
   ],
   "buildPresets": [
     {
-      "name": "relwithdebinfo-linux",
+      "name": "relwithdebinfo-linux-se",
       "displayName": "Release (Linux)",
-      "configurePreset": "build-relwithdebinfo-linux"
+      "configurePreset": "build-relwithdebinfo-linux-se"
     }
   ]
 }

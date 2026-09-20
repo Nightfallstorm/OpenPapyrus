@@ -1,4 +1,5 @@
 #include "Version.h"
+#include "hook/hooks.h"
 
 void MessageHandler(SKSE::MessagingInterface::Message* a_message)
 {
@@ -37,9 +38,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		.log = true,
 		.logLevel = logLevel,
 		.trampoline = true,
-		/*.trampolineSize = hooks::getHookTrampolineSize()*/
+		.trampolineSize = 0x50 // TODO: Proper hooks setup
 	};
 	SKSE::Init(a_skse, initInfo);
+
+	// TODO: Proper hooks setup
+	hook::VirtualMachineCtorHook::Install();
 
 	auto messaging = SKSE::GetMessagingInterface();
 	messaging->RegisterListener(MessageHandler);
