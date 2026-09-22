@@ -1,12 +1,26 @@
 #include "Version.h"
 #include "hook/hooks.h"
 
+bool waitForDebugger = false;
+
 void MessageHandler(SKSE::MessagingInterface::Message* a_message)
 {
 	switch (a_message->type) {
 	case SKSE::MessagingInterface::kPreLoadGame:
 	case SKSE::MessagingInterface::kNewGame:
 	case SKSE::MessagingInterface::kPostLoad:
+	{
+		if (waitForDebugger) {
+			logger::info("Awaiting Debugger for PID {}", _getpid());
+			//while (!IsDebuggerPresent()) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(30000));
+			//}
+			logger::info("Debugger attached");
+			DebugBreak();
+			logger::info("Debugger resumed play");
+		}
+        break;
+	}
 	case SKSE::MessagingInterface::kPostLoadGame:
 	case SKSE::MessagingInterface::kPostPostLoad:
 	default:
@@ -42,6 +56,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	};
 	SKSE::Init(a_skse, initInfo);
 
+	logger::info("DLL initialized");
 	// TODO: Proper hooks setup
 	hook::VirtualMachineCtorHook::Install();
 

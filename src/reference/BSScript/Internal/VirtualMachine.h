@@ -5,6 +5,7 @@
 #include "RE/V/VirtualMachine.h"
 #include "RE/C/CodeTasklet.h"
 #include "../../Stub.h"
+#include "reference/BSScript/LinkerProcessor.h"
 
 namespace Source::BSScript::Internal
 {
@@ -42,78 +43,17 @@ namespace Source::BSScript::Internal
 		}
 
 		explicit VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
-			IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface) :
-		errorLogger(a_errorLogger), memoryPagePolicy(a_memoryPagePolicy), handlePolicy(a_handlePolicy), objectBindPolicy(a_objectBindPolicy), freezeQuery(a_freezeQuery),
-		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface)
-		{
-			using objectTypeMapType = BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>;
-
-			auto linkerPtr = reinterpret_cast<LinkerProcessor*>(&linker);
-			CALL(0x1287700, LinkerProcessor*, LinkerProcessor*, ErrorLogger*, objectTypeMapType*)(linkerPtr, errorLogger, &objectTypeMap);
-
-			// Potential overkill, but clearing all lists/maps/etc. just in case
-			objectTypeMap.clear();
-			typeIDToObjectType.clear();
-			objectTypeToTypeID.clear();
-			typesToUnload.clear();
-			overflowFuncMsgs.clear();
-			vmTasks.clear();
-			overflowSuspendArray1.clear();
-			overflowSuspendArray2.clear();
-			allRunningStacks.clear();
-			objectsAwaitingReset.clear();
-			objectTable.clear();
-			arrayTable.clear();
-			objectsAwaitingCleanup.clear();
-			waitingLatentReturns.clear();
-			attachedScripts.clear();
-			arrays.clear();
-			queuedUnbinds.clear();
-
-			// --- These require real VTables, and CLIB-NG does not implement the VFuncs so we must do hacky workarounds for now ----
-			const auto BSTCommonLLMessageQueueVtblAddr = 0x18476C0;
-			const auto funcMsgPoolPtr = reinterpret_cast<BSTStaticFreeList<FunctionMessage, 1024>*>(&funcMsgPool);
-			const auto funcMsgQueuePtr = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
-			funcMsgQueuePtr->freeList = funcMsgPoolPtr;
-			funcMsgQueuePtr->tail = &funcMsgQueuePtr->head;
-			*(reinterpret_cast<void**>(&funcMsgQueue)) = REL::Relocation<void*>(REL::Offset(BSTCommonLLMessageQueueVtblAddr)).get();
-
-			const auto BSTCommonStaticMessageQueueVtblAddr = 0x1847770;
-			*(reinterpret_cast<void**>(&suspendQueue1)) = REL::Relocation<void*>(REL::Offset(BSTCommonStaticMessageQueueVtblAddr)).get();
-			*(reinterpret_cast<void**>(&suspendQueue2)) = REL::Relocation<void*>(REL::Offset(BSTCommonStaticMessageQueueVtblAddr)).get();
-			// -----------------------------------------------------------------------------
-
-
-
-			uiWaitingFunctionMessages = 0;
-			overstressed = false;
-			initialized = false;
-			unk93D8 = 0;
-			nextArrayToClean = 0;
-			scriptCount = 0;
-			arrayCount = 0;
-
-			stacksToResume = reinterpret_cast<BSTCommonStaticMessageQueue<SuspendedStack, 128>*>(&suspendQueue1);
-			stacksToResumeOverflow = &overflowSuspendArray1;
-			stacksToSuspend = reinterpret_cast<BSTCommonStaticMessageQueue<SuspendedStack, 128>*>(&suspendQueue2);
-			stacksToSuspendOverflow = &overflowSuspendArray2;
-
-
-			objectBindPolicy->vm = this;
-			objectBindPolicy->bindInterface = static_cast<IVMObjectBindInterface*>(this); // TODO: May need to verify this works
-			initialized = true;
-			linkerPtr->vm = this;
-		}
+			IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface);
 
 
 		// IVirtualMachine VFuncs
-		STUB_VFUNC(0x1276E50, void, VirtualMachine, SetLinkedCallback, ITypeLinkedCallback*)
-		STUB_VFUNC(0x1257760, void, VirtualMachine, TraceStack, const char*, VMStackID, Severity)
+		void SetLinkedCallback(ILoader* a_callback) override;
+		void TraceStack(const char* a_str, VMStackID a_stackID, Severity a_severity) override;
 		STUB_VFUNC(0x1257700, void, VirtualMachine, FormatAndPostMessage, const char*, Severity)
 		STUB_VFUNC(0x1256F30, void, VirtualMachine, Update, float)
-		STUB_VFUNC(0x12575B0, void, VirtualMachine, UpdateTasklets, float)
-		STUB_VFUNC(0x1257670, void, VirtualMachine, SetOverstressed, bool)
-		STUB_CONST_VFUNC(0x1257680, bool, VirtualMachine, IsCompletelyFrozen)
+		void UpdateTasklets(float a_budget) override;
+		void SetOverstressed(bool a_set) override;
+		bool IsCompletelyFrozen() const override;
 		STUB_VFUNC(0x12578D0, bool, VirtualMachine, RegisterObjectType, VMTypeID, const char*)
 		STUB_VFUNC(0x1257CA0, bool, VirtualMachine, GetScriptObjectType1, const BSFixedString&, BSTSmartPointer<ObjectTypeInfo>&)
 		STUB_VFUNC(0x1257B70, bool, VirtualMachine, GetScriptObjectType2, VMTypeID, BSTSmartPointer<ObjectTypeInfo>&)
@@ -126,7 +66,10 @@ namespace Source::BSScript::Internal
 		STUB_VFUNC(0x12585E0, bool, VirtualMachine, ReloadType, const char*)
 		STUB_VFUNC(0x1262AE0, void, VirtualMachine, TasksToJobs, BSJobs::JobList&)
 		// TODO: This was partially reversed, but the args could be anything
-		STUB_CONST_VFUNC(0x12587E0, void, VirtualMachine, CalculateFullReloadList, std::uint64_t, std::uint64_t)
+		void CalculateFullReloadList(void) const override
+		{
+			LOG_AND_EXIT("CalculateFullReloadList needs reversing!");
+		}
 		STUB_VFUNC(0x1258A00, bool, VirtualMachine, CreateObject1, const BSFixedString&, void*, BSTSmartPointer<Object>&)
 		STUB_VFUNC(0x12589A0, bool, VirtualMachine, CreateObject2, const BSFixedString&, BSTSmartPointer<Object>&)
 		STUB_VFUNC(0x1258BD0, bool, VirtualMachine, CreateArray1, const TypeInfo&, std::uint32_t, BSTSmartPointer<Array>&)
@@ -154,21 +97,19 @@ namespace Source::BSScript::Internal
 	    	LOG_AND_EXIT("ERROR: DispatchUnboundMethodCall invoked, but args are not known at this time");
 			return false;
 	    }
-
-		STUB_CONST_VFUNC(0x125B8A0, bool, VirtualMachine, IsWaitingOnLatent, VMStackID)
+		bool IsWaitingOnLatent(VMStackID a_stackID) const override;
 		STUB_VFUNC(0x125B9D0, void, VirtualMachine, ReturnFromLatent, VMStackID, const Variable&)
 
-		STUB_VFUNC(0x125BE10, ErrorLogger*, VirtualMachine, GetErrorLogger)
-		STUB_VFUNC(0x125BE30, IObjectHandlePolicy*, VirtualMachine, GetObjectHandlePolicy1)
-		STUB_CONST_VFUNC(0x125BE20, IObjectHandlePolicy*, VirtualMachine, GetObjectHandlePolicy2)
-
-		STUB_VFUNC(0x125BE50, ObjectBindPolicy*, VirtualMachine, GetObjectBindPolicy1)
-		STUB_CONST_VFUNC(0x125BE40, ObjectBindPolicy*, VirtualMachine, GetObjectBindPolicy2)
-		STUB_VFUNC(0x125BE60, ISavePatcherInterface*, VirtualMachine, GetSavePatcherInterface)
-		STUB_VFUNC(0x125BE70, void, VirtualMachine, RegisterForLogEvent, BSTEventSink<LogEvent>*)
-		STUB_VFUNC(0x125BEE0, void, VirtualMachine, UnregisterForLogEvent, BSTEventSink<LogEvent>*)
-		STUB_VFUNC(0x125BF50, void, VirtualMachine, RegisterForStatsEvent, BSTEventSink<StatsEvent>*)
-		STUB_VFUNC(0x125BFB0, void, VirtualMachine, UnregisterForStatsEvent, BSTEventSink<StatsEvent>*)
+		ErrorLogger* GetErrorLogger() override;
+		IObjectHandlePolicy* GetObjectHandlePolicy1() override;
+		IObjectHandlePolicy* GetObjectHandlePolicy2() const override;
+		ObjectBindPolicy* GetObjectBindPolicy1() override;
+		ObjectBindPolicy* GetObjectBindPolicy2() const override;
+		ISavePatcherInterface* GetSavePatcherInterface() override;
+		void RegisterForLogEvent(BSTEventSink<LogEvent>* logEventSink) override;
+		void UnregisterForLogEvent(BSTEventSink<LogEvent>* logEventSink) override;
+		void RegisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink) override;
+		void UnregisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink) override;
 
 		// IVMObjectBindInterface VFuncs
 		STUB_CONST_VFUNC(0x125C010, VMHandle, IVMObjectBindInterface, GetBoundHandle, const BSTSmartPointer<Object>&)
@@ -183,8 +124,16 @@ namespace Source::BSScript::Internal
 		STUB_VFUNC(0x125DBD0, bool, IVMObjectBindInterface, InitObjectProperties, BSTSmartPointer<Object>&, void*, bool)
 
 		// IVMSaveLoadInterface
-		STUB_VFUNC(0x125E550, void, IVMSaveLoadInterface, SaveGame, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)
-		STUB_VFUNC(0x125EA80, void, IVMSaveLoadInterface, LoadGame, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*)
+		// TODO: Args may not be right, crashes upon calling
+		void SaveGame(SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool) override
+		{
+			LOG_AND_EXIT("ERROR: SaveGame called but not reversed!");
+		}
+		// TODO: Args may not be right, crashes upon calling
+		void LoadGame(LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*) override
+		{
+			LOG_AND_EXIT("ERROR: LoadGame called but not reversed!");
+		}
 		STUB_VFUNC(0x125F5B0, void, IVMSaveLoadInterface, MarkSaveInvalid, BSStorage*)
 		STUB_VFUNC(0x125F630, std::byte, IVMSaveLoadInterface, GetSaveGameVersion)
 		STUB_VFUNC(0x125F640, void, IVMSaveLoadInterface, CleanupSave)
@@ -249,7 +198,7 @@ namespace Source::BSScript::Internal
 		IProfilePolicy*                                             profilePolicy;               // 00B0
 		ISavePatcherInterface*                                      savePatcherInterface;        // 00B8
 		mutable BSSpinLock                                          typeInfoLock {};                // 00C0
-		void*                                             linker[0x12];                      // 00C8 - TODO: Proper type requires proper VFuncs (re-implementation of LinkerProcessor
+		LinkerProcessor                                             linker;                      // 00C8 - TODO: Proper type requires proper VFuncs (re-implementation of LinkerProcessor
 		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>  objectTypeMap {};               // 0158
 		BSTHashMap<VMTypeID, BSFixedString>                         typeIDToObjectType {};          // 0188
 		BSTHashMap<BSFixedString, VMTypeID>                         objectTypeToTypeID {};          // 01B8
@@ -259,19 +208,19 @@ namespace Source::BSScript::Internal
 		void*                    funcMsgQueue[0x5] {};                // 8220 - TODO: Proper type requires proper VFuncs
 		BSTArray<FunctionMessage>                                   overflowFuncMsgs;            // 8248
 		BSTArray<CodeTasklet*>                                      vmTasks;                     // 8260
-		std::uint32_t                                               uiWaitingFunctionMessages;   // 8278
-		bool                                                        overstressed;                // 827C
-		bool                                                        initialized;                 // 827D
+		std::uint32_t                                               uiWaitingFunctionMessages { 0 };   // 8278
+		bool                                                        overstressed { false };                // 827C
+		bool                                                        initialized { false };                 // 827D
 		std::uint16_t                                               pad827E{};                     // 827E
 		void*            suspendQueue1[0x104] {};               // 8280 - TODO: Proper type requires proper VFuncs
 		void*            suspendQueue2[0x104] {};               // 8AA0 - TODO: Proper type requires proper VFuncs
 		BSTArray<SuspendedStack>                                    overflowSuspendArray1;       // 92C0
 		BSTArray<SuspendedStack>                                    overflowSuspendArray2;       // 92D8
 		mutable BSSpinLock                                          suspendQueueLock;            // 92F0
-		BSTCommonStaticMessageQueue<SuspendedStack, 128>*           stacksToResume;              // 92F8 - ref to suspendQueue2
-		BSTArray<SuspendedStack>*                                   stacksToResumeOverflow;      // 9300 - ref to overflowSuspendArray2
-		BSTCommonStaticMessageQueue<SuspendedStack, 128>*           stacksToSuspend;             // 9308 - ref to suspendQueue1
-		BSTArray<SuspendedStack>*                                   stacksToSuspendOverflow;     // 9310 - ref to overflowSuspendArray1
+		BSTCommonStaticMessageQueue<SuspendedStack, 128>*           stacksToResume;              // 92F8 - ref to suspendQueue1 (NOT 2 in SkyrimSE)
+		BSTArray<SuspendedStack>*                                   stacksToResumeOverflow { &overflowSuspendArray1 };      // 9300 - ref to overflowSuspendArray1 (NOT 2 in SkyrimSE)
+		BSTCommonStaticMessageQueue<SuspendedStack, 128>*           stacksToSuspend;             // 9308 - ref to suspendQueue2 (NOT 1 in SkyrimSE)
+		BSTArray<SuspendedStack>*                                   stacksToSuspendOverflow { &overflowSuspendArray2 };     // 9310 - ref to overflowSuspendArray2 (NOT 1 in SkyrimSE)
 		mutable BSSpinLock                                          runningStacksLock;           // 9318
 		BSTHashMap<VMStackID, BSTSmartPointer<Stack>>               allRunningStacks;            // 9320
 		BSTHashMap<VMStackID, BSTSmartPointer<Stack>>               waitingLatentReturns {};        // 9350
@@ -287,7 +236,7 @@ namespace Source::BSScript::Internal
 		std::uint32_t                                               unk93DC {};                     // 93DC - Might be padding?
 		BSTArray<BSTSmartPointer<Object>>                           objectsAwaitingCleanup;      // 93E0
 		mutable BSSpinLock                                          arraysLock;                  // 93F8
-		std::uint32_t                                               nextArrayToClean;            // 9400
+		std::uint32_t                                               nextArrayToClean { 0 };            // 9400
 		std::uint32_t                                               pad9404 {};                     // 9404
 		BSTArray<BSTSmartPointer<Array>>                            arrays;                      // 9408
 		mutable BSSpinLock                                          objectResetLock;             // 9420
@@ -298,8 +247,8 @@ namespace Source::BSScript::Internal
 		mutable BSSpinLock                                          queuedUnbindLock;            // 94A8
 		BSTArray<QueuedUnbindRefs>                                  queuedUnbinds;               // 94B0
 		std::byte                                                   saveGameVersion { 0 };             // 94C8 - Set when loading a save
-		std::uint32_t                                               scriptCount;                 // 94CC - number of attached scripts
-		std::uint32_t                                               arrayCount;                  // 94D0 - number of arrays
+		std::uint32_t                                               scriptCount { 0 };                 // 94CC - number of attached scripts
+		std::uint32_t                                               arrayCount { 0 };                  // 94D0 - number of arrays
 		WritableStringTable                                         writableStringTable {};         // 94D8 - Created/Used only while saving
 		ReadableStringTable                                         readableStringTable {};         // 94F0 - Created/Used only while loading a save
 		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* writeableTypeTable {};          // 9508 - Created/Used only while saving

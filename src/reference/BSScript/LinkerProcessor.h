@@ -1,0 +1,36 @@
+#pragma once
+#include "IObjectProcessor.h"
+#include "reference/Stub.h"
+
+namespace Source::BSScript
+{
+	using namespace RE;
+
+	class LinkerProcessor : public IObjectProcessor
+	{
+	public:
+		~LinkerProcessor() override;
+
+		LinkerProcessor(RE::BSScript::ErrorLogger* a_errorLogger, BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo> >* a_objectMap);
+
+		// override (IObjectProcessor)
+		IObjectProcessor* Clone() override;
+
+		void SetLoader(RE::BSScript::ILoader* a_loader) override;
+		bool Process(const BSFixedString& a_className) override;
+
+		// members
+		RE::BSScript::IVirtualMachine* vm;                                                   // 08
+		RE::BSScript::ErrorLogger* errorHandler;                                             // 10
+		RE::BSScript::ILoader* loader;                                                       // 18
+		bool allowRelinking;                                                                 // 20 - whether to allow relinking when calling `Process` on already linked class
+		BSScrapArray<BSFixedString> loadedParents;                                           // 28
+		BSScrapArray<BSFixedString> objectsToTypecheck;                                      // 48
+		BSScrapArray<BSFixedString> processQueue;                                            // 68
+		BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo> >* classMap; // 88
+
+		TES_HEAP_REDEFINE_NEW()
+	};
+
+	static_assert(sizeof(LinkerProcessor) == 0x90);
+}

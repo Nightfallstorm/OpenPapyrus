@@ -13,6 +13,12 @@ using namespace std::literals;
 #define LOG_AND_EXIT(message) logger::critical(message); \
 	stl::report_and_fail(message);
 
+/* Debugging purposes, validates if/when a call occurs so we know either
+* - During a crash: If a suspected call was made
+* - During Reverse Engineering: If a call was made, to verify the logic ran normally
+*/
+#define TRACK_CALL() logger::info("Received call from {}", __FUNCSIG__)
+
 namespace util
 {
 	using namespace SKSE::stl;

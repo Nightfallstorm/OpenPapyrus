@@ -57,6 +57,8 @@
 #define CALL_0(addr, ret_type) REL::Relocation<ret_type (*)()>(REL::Offset(addr)).get()
 #define CALL_1(addr, ret_type, type_1) REL::Relocation<ret_type (*)(type_1)>(REL::Offset(addr)).get()
 #define CALL_2(addr, ret_type, type_1, type_2) REL::Relocation<ret_type (*)(type_1, type_2)>(REL::Offset(addr)).get()
-#define CALL_3(addr, ret_type, type_1, type_2, type_3) REL::Relocation<ret_type (*)(type_1, type_2, type_3)>(REL::Offset(addr))
+#define CALL_3(addr, ret_type, type_1, type_2, type_3) REL::Relocation<ret_type (*)(type_1, type_2, type_3)>(REL::Offset(addr)).get()
+#define CALL_4(addr, ret_type, type_1, type_2, type_3, type_4) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4)>(REL::Offset(addr)).get()
+#define CALL_5(addr, ret_type, type_1, type_2, type_3, type_4, type_5) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4, type_5)>(REL::Offset(addr)).get()
 
-#define CALL(addr, ret_type, ...) GET_MACRO(__VA_ARGS__ __VA_OPT(,) NA, NA, NA, NA, CALL_3, CALL_2, CALL_1, CALL_0)(addr, ret_type, __VA_ARGS__)
+#define CALL(addr, ret_type, ...) GET_MACRO(__VA_ARGS__ __VA_OPT(,) NA, NA, CALL_5, CALL_4, CALL_3, CALL_2, CALL_1, CALL_0)(addr, ret_type, __VA_ARGS__)
