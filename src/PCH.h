@@ -10,14 +10,14 @@ namespace logger = SKSE::log;
 
 using namespace std::literals;
 
-#define LOG_AND_EXIT(message) logger::critical(message); \
-	stl::report_and_fail(message);
-
 /* Debugging purposes, validates if/when a call occurs so we know either
 * - During a crash: If a suspected call was made
 * - During Reverse Engineering: If a call was made, to verify the logic ran normally
 */
-#define TRACK_CALL() logger::info("Received call from {}", __FUNCSIG__)
+#define TRACK_CALL() logger::info("Received call from {}", __FUNCSIG__);
+
+#define BREADCRUMB_WITH_DATA(data) logger::info("BREADCRUMB {} : Line {} : Data \"{}\"", __FUNCSIG__, __LINE__, data);
+#define BREADCRUMB() logger::info("BREADCRUMB {} : Line {}", __FUNCSIG__, __LINE__);
 
 namespace util
 {

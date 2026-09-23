@@ -39,7 +39,7 @@ namespace Source::BSScript::Internal
 
 		~VirtualMachine() override
 		{
-			LOG_AND_EXIT("ERROR: VirtualMachine cleaned up unexpectedly!");
+			STUB_PENDING_RE()
 		}
 
 		explicit VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
@@ -55,20 +55,20 @@ namespace Source::BSScript::Internal
 		void SetOverstressed(bool a_set) override;
 		bool IsCompletelyFrozen() const override;
 		STUB_VFUNC(0x12578D0, bool, VirtualMachine, RegisterObjectType, VMTypeID, const char*)
-		STUB_VFUNC(0x1257CA0, bool, VirtualMachine, GetScriptObjectType1, const BSFixedString&, BSTSmartPointer<ObjectTypeInfo>&)
-		STUB_VFUNC(0x1257B70, bool, VirtualMachine, GetScriptObjectType2, VMTypeID, BSTSmartPointer<ObjectTypeInfo>&)
-		STUB_CONST_VFUNC(0x1257FA0, bool, VirtualMachine, GetScriptObjectTypeNoLoad1, const BSFixedString&, BSTSmartPointer<ObjectTypeInfo>&)
-		STUB_CONST_VFUNC(0x1257D70, bool, VirtualMachine, GetScriptObjectTypeNoLoad2, VMTypeID, BSTSmartPointer<ObjectTypeInfo>&)
+		STUB_VFUNC(0x1257CA0, bool, VirtualMachine, GetScriptObjectType1, const BSFixedString&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
+		STUB_VFUNC(0x1257B70, bool, VirtualMachine, GetScriptObjectType2, VMTypeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
+		STUB_CONST_VFUNC(0x1257FA0, bool, VirtualMachine, GetScriptObjectTypeNoLoad1, const BSFixedString&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
+		STUB_CONST_VFUNC(0x1257D70, bool, VirtualMachine, GetScriptObjectTypeNoLoad2, VMTypeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
 		STUB_CONST_VFUNC(0x12580E0, bool, VirtualMachine, GetTypeIDForScriptObject, const BSFixedString&, VMTypeID&)
 		STUB_CONST_VFUNC(0x12581B0, void, VirtualMachine, GetScriptObjectsWithATypeID, BSScrapArray<BSFixedString>&)
-		STUB_VFUNC(0x12582C0, bool, VirtualMachine, GetParentNativeType, const BSFixedString&, BSTSmartPointer<ObjectTypeInfo>&)
+		STUB_VFUNC(0x12582C0, bool, VirtualMachine, GetParentNativeType, const BSFixedString&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
 		STUB_VFUNC(0x1258550, bool, VirtualMachine, TypeIsValid, const BSFixedString&)
 		STUB_VFUNC(0x12585E0, bool, VirtualMachine, ReloadType, const char*)
 		STUB_VFUNC(0x1262AE0, void, VirtualMachine, TasksToJobs, BSJobs::JobList&)
 		// TODO: This was partially reversed, but the args could be anything
 		void CalculateFullReloadList(void) const override
 		{
-			LOG_AND_EXIT("CalculateFullReloadList needs reversing!");
+			STUB_PENDING_RE()
 		}
 		STUB_VFUNC(0x1258A00, bool, VirtualMachine, CreateObject1, const BSFixedString&, void*, BSTSmartPointer<Object>&)
 		STUB_VFUNC(0x12589A0, bool, VirtualMachine, CreateObject2, const BSFixedString&, BSTSmartPointer<Object>&)
@@ -81,7 +81,7 @@ namespace Source::BSScript::Internal
 		STUB_CONST_VFUNC(0x12594D0, bool, VirtualMachine, FindBoundObject, VMHandle, const char*, BSTSmartPointer<Object>&)
 		STUB_VFUNC(0x1259580, void, VirtualMachine, MoveBoundObjects, VMHandle, VMHandle)
 		STUB_VFUNC(0x12598C0, void, VirtualMachine, ResetAllBoundObjects, VMHandle)
-		STUB_VFUNC(0x1259B00, bool, VirtualMachine, CastObject, const BSTSmartPointer<Object>&, const BSTSmartPointer<ObjectTypeInfo>&, BSTSmartPointer<Object>&)
+		STUB_VFUNC(0x1259B00, bool, VirtualMachine, CastObject, const BSTSmartPointer<Object>&, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&, BSTSmartPointer<Object>&)
 		STUB_VFUNC(0x1259CE0, bool, VirtualMachine, SetPropertyValue, BSTSmartPointer<Object>&, const char*, Variable&)
 		STUB_VFUNC(0x125A200, bool, VirtualMachine, GetPropertyValue, BSTSmartPointer<Object>&, const char*, Variable&)
 		STUB_CONST_VFUNC(0x125A630, bool, VirtualMachine, GetVariableValue1, const BSTSmartPointer<Object>&, std::uint32_t, Variable&)
@@ -94,7 +94,7 @@ namespace Source::BSScript::Internal
 
 		// TODO: Args need reversing
 	    bool DispatchUnboundMethodCall(void) override {
-	    	LOG_AND_EXIT("ERROR: DispatchUnboundMethodCall invoked, but args are not known at this time");
+	    	STUB_PENDING_RE()
 			return false;
 	    }
 		bool IsWaitingOnLatent(VMStackID a_stackID) const override;
@@ -127,56 +127,56 @@ namespace Source::BSScript::Internal
 		// TODO: Args may not be right, crashes upon calling
 		void SaveGame(SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool) override
 		{
-			LOG_AND_EXIT("ERROR: SaveGame called but not reversed!");
+			STUB_PENDING_RE()
 		}
 		// TODO: Args may not be right, crashes upon calling
 		void LoadGame(LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*) override
 		{
-			LOG_AND_EXIT("ERROR: LoadGame called but not reversed!");
+			STUB_PENDING_RE()
 		}
 		STUB_VFUNC(0x125F5B0, void, IVMSaveLoadInterface, MarkSaveInvalid, BSStorage*)
 		STUB_VFUNC(0x125F630, std::byte, IVMSaveLoadInterface, GetSaveGameVersion)
 		STUB_VFUNC(0x125F640, void, IVMSaveLoadInterface, CleanupSave)
 		void Unk_06(void) override
 	    {
-	    	LOG_AND_EXIT("ERROR: Unk_06 called but not reversed!")
+			STUB_PENDING_RE()
 	    }
 		STUB_VFUNC(0x125F7C0, void, IVMSaveLoadInterface, DropAllRunningData)
 		void Unk_08([[maybe_unused]] void* unk) override
 	    {
-	    	LOG_AND_EXIT("ERROR: Unk_08 called but not reversed!");
+			STUB_PENDING_RE()
 	    }
 		void Unk_09(void) override
 	    {
-	    	LOG_AND_EXIT("ERROR: Unk_09 called but not reversed!");
+			STUB_PENDING_RE()
 	    }
 		void Unk_0A([[maybe_unused]] VMHandle a_handle, [[maybe_unused]] Object** a_out) override
 	    {
-	    	LOG_AND_EXIT("ERROR: Unk_0A called but not reversed!");
+			STUB_PENDING_RE()
 	    }
 		void Unk_0B([[maybe_unused]] void* unk) override
 	    {
-	    	LOG_AND_EXIT("ERROR: Unk_0B called but not reversed!");
+			STUB_PENDING_RE()
 	    }
 		void Unk_0C(void) override
 	    {
-	    	LOG_AND_EXIT("ERROR: Unk_0C called but not reversed!");
+			STUB_PENDING_RE()
 	    }
 		void Unk_0D([[maybe_unused]] VMHandle a_handle, [[maybe_unused]] Array** a_out) override
 	    {
-	    	LOG_AND_EXIT("ERROR: Unk_0D called but not reversed!");
+			STUB_PENDING_RE()
 	    }
 		void Unk_0E([[maybe_unused]] LoadStorageWrapper* a_storage, [[maybe_unused]] void* unk) override
 	    {
-	    	LOG_AND_EXIT("ERROR: Unk_0E called but not reversed!");
+			STUB_PENDING_RE()
 	    }
 
 		STUB_VFUNC(0x12606C0, bool, IVMSaveLoadInterface, GetStackByID, VMStackID, Stack**)
 		STUB_VFUNC(0x1273940, WritableStringTable, IVMSaveLoadInterface, GetWritableStringTable)
 		STUB_VFUNC(0x1273930, const WritableStringTable, IVMSaveLoadInterface, GetWritableStringTable2)
 		STUB_VFUNC(0x1273910, ReadableStringTable, IVMSaveLoadInterface, GetReadableStringTable)
-		using typeTableMap = BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>*;
-		using constTypeTableMap = const BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>*;
+		using typeTableMap = BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>*;
+		using constTypeTableMap = const BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>*;
 		STUB_VFUNC(0x1273960, typeTableMap, IVMSaveLoadInterface, GetWritableTypeTable)
 		STUB_VFUNC(0x1273950, constTypeTableMap, IVMSaveLoadInterface, GetWritableTypeTable2)
 		STUB_VFUNC(0x1273920, typeTableMap, IVMSaveLoadInterface, GetReadableTypeTable)

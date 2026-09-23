@@ -1,6 +1,6 @@
 #pragma once
 #include "IObjectProcessor.h"
-#include "reference/Stub.h"
+#include "ObjectTypeInfo.h"
 
 namespace Source::BSScript
 {
@@ -11,7 +11,7 @@ namespace Source::BSScript
 	public:
 		~LinkerProcessor() override;
 
-		LinkerProcessor(RE::BSScript::ErrorLogger* a_errorLogger, BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo> >* a_objectMap);
+		LinkerProcessor(RE::BSScript::ErrorLogger* a_errorLogger, BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* a_objectMap);
 
 		// override (IObjectProcessor)
 		IObjectProcessor* Clone() override;
@@ -27,9 +27,11 @@ namespace Source::BSScript
 		BSScrapArray<BSFixedString> loadedParents;                                           // 28
 		BSScrapArray<BSFixedString> objectsToTypecheck;                                      // 48
 		BSScrapArray<BSFixedString> processQueue;                                            // 68
-		BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo> >* classMap; // 88
+		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* classMap; // 88
 
 		TES_HEAP_REDEFINE_NEW()
+	private:
+		void LoadAndLinkClass(BSFixedString& a_className, bool relink);
 	};
 
 	static_assert(sizeof(LinkerProcessor) == 0x90);

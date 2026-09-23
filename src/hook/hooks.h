@@ -103,4 +103,26 @@ namespace hook
 			logger::info("VirtualMachineCtorHook hooked at offset {:x}", target.offset());
 		}
 	};
+
+	// Intercept internal error logger to keep in our own logs
+	// TODO: Temporary hook for debugging
+	struct ErrorLoggerHook
+	{
+		static void thunk([[maybe_unused]] void* logger, char* message, RE::BSScript::ErrorLogger::Severity a_severity)
+		{
+			logger::error("[Papyrus: {}] - {}", static_cast<int32_t>(a_severity), message);
+			return func(logger, message, a_severity);
+		}
+
+		static inline REL::Relocation<decltype(thunk)> func;
+
+		static constexpr auto idx = 0x1;
+		static void Install()
+		{
+			assert(REL::Module::IsSE());
+			util::write_vfunc<RE::SkyrimScript::Logger, ErrorLoggerHook>();
+
+			logger::info("ErrorLoggerHook hooked");
+		}
+	};
 }

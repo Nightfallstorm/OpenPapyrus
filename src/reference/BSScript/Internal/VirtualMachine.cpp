@@ -1,5 +1,7 @@
 #include "VirtualMachine.h"
 
+#include "reference/TLSTaskFlagGuard.h"
+
 namespace Source::BSScript::Internal
 {
 	VirtualMachine::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
@@ -92,7 +94,10 @@ namespace Source::BSScript::Internal
 		}
 
 		// Copies tasklets locally, then clears the instance buffer
-		auto codeTasklets = vmTasks;
+		BSTArray<CodeTasklet*> codeTasklets;
+		for (auto tasklet : vmTasks) {
+			codeTasklets.push_back(tasklet);
+		}
 		vmTasks.clear();
 
 		// The tasklets will self-insert themselves back into the tasks as-needed
@@ -123,39 +128,31 @@ namespace Source::BSScript::Internal
 	ObjectBindPolicy* VirtualMachine::GetObjectBindPolicy2() const { return objectBindPolicy; }
 	ISavePatcherInterface* VirtualMachine::GetSavePatcherInterface() { return savePatcherInterface; }
 
-	// TODO: Uses TLS for some thread-local change. Reverse what this flag even means
+
 	void VirtualMachine::RegisterForLogEvent(BSTEventSink<LogEvent>* logEventSink)
 	{
-		const auto originalTaskFlag = GetStaticTLSData()->taskFlag;
-		GetStaticTLSData()->taskFlag = 0x14;
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		errorLogger->AddEventSink(logEventSink);
-		GetStaticTLSData()->taskFlag = originalTaskFlag;
 	}
 
 	// TODO: Uses TLS for some thread-local change. Reverse what this flag even means
 	void VirtualMachine::UnregisterForLogEvent(BSTEventSink<LogEvent>* logEventSink)
 	{
-		const auto originalTaskFlag = GetStaticTLSData()->taskFlag;
-		GetStaticTLSData()->taskFlag = 0x14;
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		errorLogger->RemoveEventSink(logEventSink);
-		GetStaticTLSData()->taskFlag = originalTaskFlag;
 	}
 
 	// TODO: Uses TLS for some thread-local change. Reverse what this flag even means
 	void VirtualMachine::RegisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink)
 	{
-		const auto originalTaskFlag = GetStaticTLSData()->taskFlag;
-		GetStaticTLSData()->taskFlag = 0x14;
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		this->AddEventSink(statsEventSink);
-		GetStaticTLSData()->taskFlag = originalTaskFlag;
 	}
 
 	// TODO: Uses TLS for some thread-local change. Reverse what this flag even means
 	void VirtualMachine::UnregisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink)
 	{
-		const auto originalTaskFlag = GetStaticTLSData()->taskFlag;
-		GetStaticTLSData()->taskFlag = 0x14;
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		this->RemoveEventSink(statsEventSink);
-		GetStaticTLSData()->taskFlag = originalTaskFlag;
 	}
 }

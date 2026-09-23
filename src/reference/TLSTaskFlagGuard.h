@@ -1,0 +1,33 @@
+#pragma once
+#include "RE/T/TLSData.h"
+
+// Helper guard for methods that set this flag, as it appears to be used in a guard-like way
+class TLSTaskFlagGuard final
+{
+public:
+	// TODO: Reverse what these flags even means
+	enum TaskFlag
+	{
+		unk14 = 0x14,
+		unk17 = 0x17,
+	};
+	TLSTaskFlagGuard() = delete;
+
+	explicit TLSTaskFlagGuard(const TaskFlag&) = delete;
+	explicit TLSTaskFlagGuard(TaskFlag&& a_flag)
+	{
+		origFlag = RE::GetStaticTLSData()->taskFlag;
+		RE::GetStaticTLSData()->taskFlag = a_flag;
+	}
+	[[nodiscard]] explicit TLSTaskFlagGuard(TaskFlag& a_flag) = delete;
+	~TLSTaskFlagGuard()
+	{
+		RE::GetStaticTLSData()->taskFlag = origFlag;
+	}
+
+	TLSTaskFlagGuard& operator=(const TLSTaskFlagGuard&) = delete;
+	TLSTaskFlagGuard& operator=(TLSTaskFlagGuard&&) = delete;
+
+private:
+	std::uint32_t origFlag;  // 0
+};

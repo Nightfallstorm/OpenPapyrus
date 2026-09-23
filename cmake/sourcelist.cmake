@@ -3,4 +3,5 @@ set(sources ${sources}
 	src/main.cpp
 	src/reference/BSScript/Internal/VirtualMachine.cpp
 	src/reference/BSScript/LinkerProcessor.cpp
+	src/reference/BSScript/ObjectTypeInfo.cpp
 )
