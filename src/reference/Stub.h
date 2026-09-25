@@ -64,3 +64,5 @@
 #define CALL(addr, ret_type, ...) GET_MACRO(__VA_ARGS__ __VA_OPT(,) NA, NA, CALL_5, CALL_4, CALL_3, CALL_2, CALL_1, CALL_0)(addr, ret_type, __VA_ARGS__)
 
 #define STUB_PENDING_RE() stl::report_and_fail(std::format("{} -> {} line {} has not been reversed!", __FILE__, __FUNCTION__, __LINE__));
+
+#define SKYRIM_VARIABLE(addr, ret_type) REL::Relocation<ret_type>(addr).get();

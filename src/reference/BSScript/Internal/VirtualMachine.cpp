@@ -87,6 +87,85 @@ namespace Source::BSScript::Internal
 		CALL(0x123FE90, void, ErrorLogger*, char*, Severity)(errorLogger, a_message, a_severity);
 	}
 
+	void VirtualMachine::Update(float a_budget)
+	{
+		constexpr float kMessageBudgetFrac       = 0.45f;
+		constexpr float kResetBudgetFrac         = 0.05f;
+		constexpr float kArrayCleanupBudgetFrac  = 0.05f;
+		constexpr float kObjectCleanupBudgetFrac = 0.05f;
+		constexpr float kResumeBudgetFrac        = 0.40f;
+
+		const float messageBudget       = kMessageBudgetFrac * a_budget;
+		const float resetBudget         = kResetBudgetFrac * a_budget;
+		const float arrayCleanupBudget  = kArrayCleanupBudgetFrac * a_budget;
+		const float objectCleanupBudget = kObjectCleanupBudgetFrac * a_budget;
+		const float resumeBudget        = kResumeBudgetFrac * a_budget;
+
+		bool shouldSendStatsEvent = false;
+
+		StatsEvent event {};
+
+		BSSpinLockGuard freezeGuard(frozenStacksLock);
+		const bool isFreezingOrFrozen = freezeState == FreezeState::kFreezing || freezeState == FreezeState::kFrozen;
+
+		if (!freezeQuery->GetIsFrozen()) {
+			if (isFreezingOrFrozen) {
+				errorLogger->PostErrorImpl("VM is thawing...", Severity::kInfo);
+
+				BSSpinLockGuard runningStacksGuard(runningStacksLock);
+				for (const auto& [stackID, stack] : allRunningStacks) {
+					if (stack->state != Stack::State::kRunning) {
+						stack->freezeState = Stack::FreezeState::kUnfrozen;
+					}
+				}
+
+				freezeState = FreezeState::kNotFrozen;
+			}
+
+			// ProcessResetQueue
+			ProcessResetQueue(resetBudget);
+			//CALL(0x1262BD0, void, BSScript::Internal::VirtualMachine*, float)(this, resetBudget);
+
+			// ProcessMessageQueue
+			CALL(0x1262EE0, void, BSScript::Internal::VirtualMachine*, float, uint32_t&, uint32_t&)(this, messageBudget, event.runningStacksCount, event.functionMsgCount);
+
+			// ProcessResumeQueue
+			CALL(0x1263160, void, BSScript::Internal::VirtualMachine*, float, uint32_t&)(this, resumeBudget, event.suspendedStacksCount);
+
+			// ProcessArrayCleanup
+			CALL(0x1263840, void, BSScript::Internal::VirtualMachine*, float)(this, arrayCleanupBudget);
+
+			// ProcessObjectCleanup
+			CALL(0x1263940, void, BSScript::Internal::VirtualMachine*, float, uint32_t&)(this, objectCleanupBudget, event.detachedObjectCount);
+
+			BSSpinLockGuard typeInfoGuard(typeInfoLock);
+
+			for (const auto& typeInfo : typesToUnload) {
+				objectTypeMap.erase(typeInfo->name);
+			}
+
+			typesToUnload.clear();
+
+			shouldSendStatsEvent = true;
+		} else if (!isFreezingOrFrozen) {
+			errorLogger->PostErrorImpl("VM is freezing...", Severity::kInfo);
+			BSSpinLockGuard runningStacksGuard(runningStacksLock);
+
+			for (const auto& [stackID, stack] : allRunningStacks) {
+				stack->freezeState = Stack::FreezeState::kFreezing;
+			}
+
+			freezeState = FreezeState::kFreezing;
+		} else if (CALL(0x1264FD0, bool, BSScript::Internal::VirtualMachine*)(this) && freezeState != FreezeState::kFrozen) {
+			errorLogger->PostErrorImpl("VM is frozen", Severity::kInfo);
+			freezeState = FreezeState::kFrozen;
+		}
+
+		if (shouldSendStatsEvent) {
+			static_cast<BSTEventSource*>(this)->SendEvent(&event);
+		}
+	}
+
 	void VirtualMachine::UpdateTasklets([[maybe_unused]] float a_budget)
 	{
 		if (vmTasks.empty()) {
@@ -154,5 +233,53 @@ namespace Source::BSScript::Internal
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		this->RemoveEventSink(statsEventSink);
+	}
+
+	bool VirtualMachine::TypeCanBeBound(const BSFixedString& a_className, const VMHandle a_handle)
+	{
+		if (a_handle == handlePolicy->EmptyHandle()) {
+			return false;
+		}
+
+		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectTypeInfo;
+
+		if (!GetScriptObjectType1(a_className, objectTypeInfo)) {
+			return false;
+		}
+
+		VMTypeID typeId = 0;
+		while (objectTypeInfo != nullptr) {
+			if (GetTypeIDForScriptObject(objectTypeInfo->name, typeId)) {
+				return handlePolicy->HandleIsType(typeId, a_handle);
+			}
+			objectTypeInfo = objectTypeInfo->parentTypeInfo;
+		}
+
+		return false;
+	}
+
+	void VirtualMachine::ProcessResetQueue(float a_budgetMS)
+	{
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
+		BSSpinLockGuard guard(objectResetLock);
+
+		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
+
+		const auto startTime = std::chrono::steady_clock::now();
+
+		// FIFO queue, reset each object in order following the budget
+		for (auto it = objectsAwaitingReset.begin(); it != objectsAwaitingReset.end(); ) {
+			auto currentTime = std::chrono::steady_clock::now();
+			auto microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
+			if (microSecondsElapsed > totalBudgetMicroseconds) {
+				break;
+			}
+
+			auto object = *it;
+
+			CALL(0x1263C70, bool, VirtualMachine*, BSTSmartPointer<Object>&)(this, object);
+
+			it = objectsAwaitingReset.erase(it);
+		}
 	}
 }

@@ -50,7 +50,7 @@ namespace Source::BSScript::Internal
 		void SetLinkedCallback(ILoader* a_callback) override;
 		void TraceStack(const char* a_str, VMStackID a_stackID, Severity a_severity) override;
 		STUB_VFUNC(0x1257700, void, VirtualMachine, FormatAndPostMessage, const char*, Severity)
-		STUB_VFUNC(0x1256F30, void, VirtualMachine, Update, float)
+		void Update(float a_budget) override;
 		void UpdateTasklets(float a_budget) override;
 		void SetOverstressed(bool a_set) override;
 		bool IsCompletelyFrozen() const override;
@@ -113,7 +113,7 @@ namespace Source::BSScript::Internal
 
 		// IVMObjectBindInterface VFuncs
 		STUB_CONST_VFUNC(0x125C010, VMHandle, IVMObjectBindInterface, GetBoundHandle, const BSTSmartPointer<Object>&)
-		STUB_VFUNC(0x125C040, bool, IVMObjectBindInterface, TypeCanBeBound, const BSFixedString&, VMHandle)
+		bool TypeCanBeBound(const BSFixedString& a_className, VMHandle a_handle) override;
 		STUB_VFUNC(0x125C1F0, void, IVMObjectBindInterface, BindObject, BSTSmartPointer<Object>&, VMHandle, bool)
 		STUB_VFUNC(0x125C3A0, void, IVMObjectBindInterface, HandleLoadedBinding, BSTSmartPointer<Object>&, VMHandle, bool)
 		STUB_VFUNC(0x125CC00, void, IVMObjectBindInterface, RemoveAllBoundObjects, VMHandle)
@@ -253,6 +253,8 @@ namespace Source::BSScript::Internal
 		ReadableStringTable                                         readableStringTable {};         // 94F0 - Created/Used only while loading a save
 		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* writeableTypeTable {};          // 9508 - Created/Used only while saving
 		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* readableTypeTable {};           // 9510 - Created/Used only while loading a save
+
+		void ProcessResetQueue(float a_budget);
 	};
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");
 	static_assert(sizeof(VirtualMachine) == 0x9518);

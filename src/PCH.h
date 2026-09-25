@@ -16,7 +16,7 @@ using namespace std::literals;
 */
 #define TRACK_CALL() logger::info("Received call from {}", __FUNCSIG__);
 
-#define BREADCRUMB_WITH_DATA(data) logger::info("BREADCRUMB {} : Line {} : Data \"{}\"", __FUNCSIG__, __LINE__, data);
+#define BREADCRUMB_WITH_DATA(data) logger::info("BREADCRUMB {} : Line {} : Data \"{}\"", __FILE_NAME__, __LINE__, data);
 #define BREADCRUMB() logger::info("BREADCRUMB {} : Line {}", __FUNCSIG__, __LINE__);
 
 namespace util

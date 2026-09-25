@@ -5,6 +5,8 @@
 #include "reference/Stub.h"
 #include "reference/TLSTaskFlagGuard.h"
 
+#include <catch2/generators/catch_generators.hpp>
+
 namespace Source::BSScript
 {
 	LinkerProcessor::~LinkerProcessor()
@@ -80,6 +82,7 @@ namespace Source::BSScript
 
 	void LinkerProcessor::LoadAndLinkClass(BSFixedString& a_className, bool relink)
 	{
+		BREADCRUMB_WITH_DATA(std::format("Processing {}", a_className.c_str()));
 		BSTSmartPointer<ObjectTypeInfo> objectTypeInfo = nullptr;
 
 		// Pseudocode would basically be: auto objectTypeInfo = classMap.GetOrPut(key=a_className, default_value=new ObjectTypeInfo(a_className);
@@ -91,13 +94,13 @@ namespace Source::BSScript
 		}
 
 		const auto linkStatus = objectTypeInfo->linkedValid;
-		const auto shouldLink = linkStatus == RE::BSScript::ObjectTypeInfo::LinkValidState::kNotLinked ||
-			(relink && linkStatus != BSScript::ObjectTypeInfo::LinkValidState::kCurrentlyLinking);
+		const auto shouldLink = linkStatus == BSScript::ObjectTypeInfo::LinkValidState::kNotLinked ||
+		                        (relink && linkStatus != ObjectTypeInfo::LinkValidState::kCurrentlyLinking);
 		if (shouldLink) {
 			// ObjectTypeInfo::Clear(bool)
 			CALL(0x12386d0, void, RE::BSScript::ObjectTypeInfo*, bool)(objectTypeInfo.get(), true);
-			Internal::LinkedType linkedType {};
-			linkedType.unk1 = 0;
+			Internal::LinkedType linkedType{};
+			linkedType.unk1 = false;
 			linkedType.className = a_className;
 			linkedType.userFlags = 0;
 
@@ -107,17 +110,10 @@ namespace Source::BSScript
 			CALL(0x128CCE0, void, RE::BSScript::UnlinkedTypes::Object*)(&unlinkedObject);
 			bool success = this->loader->GetClass(a_className.c_str(), unlinkedObject);
 			if (!success) {
-				linkedType.unk1 = 0;
-			}
-			else {
-				linkedType.unk1 = 1;
-				// BSScript::LinkerProcessor::LinkParentClass
-				const bool linkParentSuccess = CALL(
-					0x12885B0, bool, LinkerProcessor*, Internal::LinkedType*, BSFixedString&)(
-						this, &linkedType, unlinkedObject.parentClassName);
-				if (!linkParentSuccess) {
-					linkedType.unk1 = 0;
-				}
+				linkedType.unk1 = false;
+			} else {
+				linkedType.unk1 = true;
+				linkedType.unk1 &= LinkParentClass(linkedType, unlinkedObject.parentClassName);
 				linkedType.userFlags = unlinkedObject.userFlags;
 				linkedType.docString = unlinkedObject.docString;
 				linkedType.autoStateName = unlinkedObject.autoStateName;
@@ -126,36 +122,25 @@ namespace Source::BSScript
 					linkedType.userFlagMap.emplace(flag, data);
 				}
 				// BSScript::LinkerProcessor::ConvertObjectVariables
-				bool linkObjectVarsSuccess = CALL(0x1288890, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(
-					this, &unlinkedObject, &linkedType);
-				if (!linkObjectVarsSuccess) {
-					linkedType.unk1 = 0;
-				}
-
+				linkedType.unk1 &= ConvertObjectVariables(unlinkedObject, linkedType);
 
 				// Logic looks to be pre-emptive hashmap reservation, but requires private member access
 				// Probably safe to keep commented out, at cost of some performance during link time
 				// ReverseImpl_14128E90(linkedType.unk16, (unlinkedObject.properties.size() * 2 - unlinkedObject.memberFunctions.free))
+				linkedType.unk16.reserve(unlinkedObject.properties.size());
+
 				// BSScript::LinkerProcessor::ConvertProperties
-				bool propertiesSuccess = CALL(0x12896E0, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(
-					this, &unlinkedObject, &linkedType);
-				if (!propertiesSuccess) {
-					linkedType.unk1 = 0;
-				}
+				//linkedType.unk1 &= ConvertProperties(unlinkedObject, linkedType);
+				linkedType.unk1 &= CALL(0x12896E0, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(this, &unlinkedObject, &linkedType);
+
 				// BSScript::LinkerProcessor::ConvertStaticFunctions
-				bool staticFunctionSuccess = CALL(0x1289EC0, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(
+				linkedType.unk1 &= CALL(0x1289EC0, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(
 					this, &unlinkedObject, &linkedType);
-				if (!staticFunctionSuccess) {
-					linkedType.unk1 = 0;
-				}
 
 				// BSScript::LinkerProcessor::ConvertState <- using `sEmptyStateNameC_1431D0C58
 				const auto emptyString = BSFixedString("");
-				bool stateSuccess = CALL(0x128A250, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, BSFixedString, Internal::LinkedType*)(
+				linkedType.unk1 &= CALL(0x128A250, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, BSFixedString, Internal::LinkedType*)(
 					this, &unlinkedObject, emptyString, &linkedType);
-				if (!stateSuccess) {
-					linkedType.unk1 = 0;
-				}
 				/*
 				*+0x37e                BSTHashMap::ReverseImpl_14128e2f0(this: &linkedType.unk17._pad_08,
 				+0x37e                    unlinkedObject.stateMap._capacity - unlinkedObject.stateMap._free)
@@ -163,11 +148,8 @@ namespace Source::BSScript
 
 				for (const auto& [stateName, functionMap] : unlinkedObject.stateMap) {
 					// BSScript::LinkerProcessor::ConvertState
-					bool stateSuccess2 = CALL(0x128A250, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, BSFixedString, Internal::LinkedType*)(
-					this, &unlinkedObject, stateName, &linkedType);
-					if (!stateSuccess2) {
-						linkedType.unk1 = 0;
-					}
+					linkedType.unk1 &= CALL(0x128A250, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, BSFixedString, Internal::LinkedType*)(
+						this, &unlinkedObject, stateName, &linkedType);
 				}
 
 				if (objectTypeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid) {
@@ -178,5 +160,182 @@ namespace Source::BSScript
 			CALL(0x1238E00, void, RE::BSScript::ObjectTypeInfo*, Internal::LinkedType*, RE::BSScript::ErrorLogger*)(
 				objectTypeInfo.get(), &linkedType, errorHandler);
 		}
+	}
+
+	bool LinkerProcessor::LinkParentClass(
+		Internal::LinkedType& a_linkedType,
+		BSFixedString& a_parentClassName)
+	{
+		if (a_parentClassName.empty()) {
+			// No parent class, nothing to do
+			a_linkedType.parentTypeInfo = nullptr;
+			return true;
+		}
+
+		const bool circular = a_parentClassName == a_linkedType.className ||
+		                      std::ranges::any_of(loadedParents, [a_parentClassName](const BSFixedString& className) { return a_parentClassName == className; });
+
+		if (circular) {
+			char message[0x400];
+			snprintf(message, sizeof(message),
+				"Error: Class \"%s\" found more then once in objects derived "
+				"from \"%s\" - circular inheritance isn't allowed.",
+				a_parentClassName.c_str(), a_linkedType.className.c_str());
+			this->errorHandler->PostErrorImpl(message, RE::BSScript::ErrorLogger::Severity::kError);
+			return false;
+		}
+
+		const auto parentEntry = classMap->find(a_parentClassName);
+
+		const bool alreadyLinked = parentEntry != classMap->end() && parentEntry->second != nullptr &&
+		                           parentEntry->second->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid;
+
+		if (alreadyLinked) {
+			// Parent already linked, just use it directly
+			a_linkedType.parentTypeInfo = parentEntry->second;
+			return true;
+		}
+
+		loadedParents.push_back(a_linkedType.className);
+		LoadAndLinkClass(a_parentClassName, false);
+		loadedParents.pop_back();
+
+		const auto parentInfo = this->classMap->find(a_parentClassName)->second;
+
+		const bool parentLinked = parentInfo != nullptr && parentInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid;
+
+		if (parentLinked) {
+			a_linkedType.parentTypeInfo = parentInfo;
+		} else {
+			char message[0x400];
+			snprintf(message, sizeof(message),
+				R"(Error: Unable to link "%s" - the parent of "%s".)",
+				a_parentClassName.c_str(), a_linkedType.className.c_str());
+			this->errorHandler->PostErrorImpl(message, RE::BSScript::ErrorLogger::Severity::kError);
+		}
+
+		return parentLinked;
+	}
+
+	bool LinkerProcessor::ConvertObjectVariables(
+		RE::BSScript::UnlinkedTypes::Object& a_unlinkedObject,
+		Internal::LinkedType& a_linkedType)
+	{
+		bool result = true;
+
+		const uint32_t variableCount = a_unlinkedObject.variables.size();
+		const uint32_t initialValueCount = a_unlinkedObject.initialVariableValues.size();
+
+		a_linkedType.variableTypeMap.reserve(variableCount);
+		a_linkedType.variableFlagsMap.reserve(variableCount);
+		a_linkedType.initialValueMap.reserve(initialValueCount);
+
+		BSTArray<BSFixedString> declaredNames;
+		declaredNames.reserve(variableCount);
+
+		for (auto& [variableName, variableData] : a_unlinkedObject.variables) {
+			BSFixedString typeName = variableData.typeName;
+			uint64_t variableFlags = variableData.flags;
+
+			RE::BSScript::ByteCode::Argument initialArg = {}; // default: kNone (type == 0)
+			// TODO: Arg is not full 0 initialized, this is a workaround
+			std::memset((void*)&initialArg, 0, sizeof(RE::BSScript::ByteCode::Argument));
+			if (auto initialValue = a_unlinkedObject.initialVariableValues.find(variableName); initialValue != a_unlinkedObject.initialVariableValues.end()) {
+				initialArg.type = initialValue->second.type;
+				if (initialValue->second.type == RE::BSScript::ByteCode::Argument::Type::kString || initialValue->second.type == RE::BSScript::ByteCode::Argument::Type::kIdentifier) {
+					initialArg.value.string = initialValue->second.value.string;
+				} else {
+					// We could copy by each type, but this is sufficient
+					*reinterpret_cast<uint64_t*>(&initialArg.value) = *reinterpret_cast<uint64_t*>(&initialValue->second.value);
+				}
+			}
+
+			RE::BSScript::TypeInfo declaredType;
+			// LinkerProcessor::ConvertVariableType
+			const bool convertVariableTypeResult = CALL(0x12877C0, bool, BSScript::LinkerProcessor*, BSFixedString&, RE::BSScript::TypeInfo& declaredType)(
+				this, typeName, declaredType);
+
+			if (!convertVariableTypeResult) {
+				char message[0x400];
+				std::snprintf(message, 0x400, R"(Error: Unable to link type of variable "%s" on object "%s")",
+					variableName.c_str(), a_unlinkedObject.className.c_str());
+				errorHandler->PostErrorImpl(message, RE::BSScript::ErrorLogger::Severity::kError);
+				result = false;
+			}
+
+			// Convert the literal Argument into a runtime BSScript::Variable.
+			RE::BSScript::Variable initialValue = {}; // default: None
+			switch (initialArg.type) {
+			case RE::BSScript::ByteCode::Argument::Type::kNone:
+				break;
+			case RE::BSScript::ByteCode::Argument::Type::kString:
+				initialValue.SetString(initialArg.value.string);
+				break;
+			case RE::BSScript::ByteCode::Argument::Type::kInt:
+				initialValue.SetUInt(initialArg.value.i); // TODO: Validate signed and unsigned ints, this
+				break;
+			case RE::BSScript::ByteCode::Argument::Type::kFloat:
+				initialValue.SetFloat(initialArg.value.f);
+				break;
+			case RE::BSScript::ByteCode::Argument::Type::kBool:
+				initialValue.SetBool(initialArg.value.b);
+				break;
+			default:
+				char message[0x400];
+				std::snprintf(message, 0x400, R"(Error: Unable to convert the initial value for variable "%s" on object "%s")",
+					variableName.c_str(), a_unlinkedObject.className.c_str());
+				errorHandler->PostErrorImpl(message, RE::BSScript::ErrorLogger::Severity::kError);
+				result = false;
+				break;
+			}
+
+			if (!declaredType.IsObject() && !initialValue.IsNoneObject() && !initialValue.IsType(declaredType)) {
+				char message[0x400];
+				std::snprintf(message, 0x400, R"(Error: Initial value for variable "%s" on object "%s" does not match variable's type")",
+					variableName.c_str(), a_unlinkedObject.className.c_str());
+				errorHandler->PostErrorImpl(message, RE::BSScript::ErrorLogger::Severity::kError);
+				result = false;
+				initialValue = RE::BSScript::Variable();
+			}
+
+			a_linkedType.variableTypeMap.emplace(variableName, declaredType);
+
+			if (variableFlags != 0)
+				a_linkedType.variableFlagsMap.emplace(variableName, variableFlags);
+
+			if (initialValue.IsType(declaredType) && !initialValue.IsNoneObject())
+				a_linkedType.initialValueMap.emplace(variableName, initialValue);
+
+			declaredNames.push_back(variableName);
+		}
+
+		const BSTSmartPointer<RE::BSScript::ObjectTypeInfo> parentInfo = a_linkedType.parentTypeInfo;
+		const auto parentValid = parentInfo != nullptr && parentInfo->linkedValid == BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid;
+		const uint32_t parentVariableCount = parentValid ? parentInfo->variableCount : 0;
+
+		a_linkedType.variableSlotMap.reserve(variableCount + parentVariableCount);
+		if (parentInfo != nullptr) {
+			// Injects parent's own variable first, before this object
+			CALL(0x12380e0, void, RE::BSScript::ObjectTypeInfo*, BSTScrapHashMap<BSFixedString, uint32_t>*, bool)(
+				parentInfo.get(), &a_linkedType.variableSlotMap, true);
+		}
+
+		auto case_insensitive_less = [](const BSFixedString& a, const BSFixedString& b) {
+			auto aView = std::string_view(a.c_str());
+			auto bView = std::string_view(b.c_str());
+			return std::ranges::lexicographical_compare(aView, bView, [](unsigned char c1, unsigned char c2) {
+				return std::tolower(c1) < std::tolower(c2);
+			});
+		};
+		std::ranges::sort(declaredNames, case_insensitive_less);
+
+		// TODO: For some reason, `parentVariableCount` is used correctly in Skyrim. However, it's
+		// off by 1 here, causing duplicate slot entries, workaround using map's *actual* size
+		const auto nextSlot = a_linkedType.variableSlotMap.size();
+		for (uint32_t i = 0; i < declaredNames.size(); i++) {
+			a_linkedType.variableSlotMap.emplace(declaredNames[i], nextSlot + i);
+		}
+
+		return result;
 	}
 }

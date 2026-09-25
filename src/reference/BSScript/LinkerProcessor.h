@@ -1,6 +1,7 @@
 #pragma once
 #include "IObjectProcessor.h"
 #include "ObjectTypeInfo.h"
+#include "Internal/LinkedType.h"
 
 namespace Source::BSScript
 {
@@ -32,6 +33,9 @@ namespace Source::BSScript
 		TES_HEAP_REDEFINE_NEW()
 	private:
 		void LoadAndLinkClass(BSFixedString& a_className, bool relink);
+		bool LinkParentClass(Internal::LinkedType& a_linkedType, BSFixedString& a_parentClassName);
+		bool ConvertObjectVariables(RE::BSScript::UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
+		bool ConvertProperties(RE::BSScript::UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
 	};
 
 	static_assert(sizeof(LinkerProcessor) == 0x90);

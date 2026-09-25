@@ -4,24 +4,27 @@
 
 namespace Source::BSScript::Internal
 {
+	using namespace RE;
 	struct LinkedType
 	{
+		~LinkedType();
+
 		// members
-		byte unk1;
+		bool unk1;
 		BSFixedString className;
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> parentTypeInfo;
 		uint32_t userFlags;
 		BSTScrapHashMap<BSFixedString, std::byte> userFlagMap;
 		BSFixedString docString;
-		BSTScrapHashMap<UnkKey, UnkValue> unkHashMap2;
-		BSTScrapHashMap<UnkKey, UnkValue> unk12;
-		BSTScrapHashMap<UnkKey, UnkValue> unk13;
+		BSTScrapHashMap<BSFixedString, RE::BSScript::TypeInfo> variableTypeMap;
+		BSTScrapHashMap<BSFixedString, uint64_t> variableFlagsMap;
+		BSTScrapHashMap<BSFixedString, uint32_t> variableSlotMap;
 		BSTScrapHashMap<UnkKey, UnkValue> unk14;
 		BSTScrapHashMap<UnkKey, UnkValue> unk15;
 		BSTScrapHashMap<UnkKey, UnkValue> unk16;
-		BSTScrapHashMap<UnkKey, UnkValue> unk17;
+		BSTScrapHashMap<BSFixedString, UnkValue> unk17;
 		BSFixedString autoStateName;
-		BSTScrapHashMap<UnkKey, UnkValue> unk18;
+		BSTScrapHashMap<BSFixedString, RE::BSScript::Variable> initialValueMap;
 	};
 
 	// 1E0 according to constructor, no explicit size confirmation
