@@ -6,6 +6,7 @@
 #include "RE/C/CodeTasklet.h"
 #include "../../Stub.h"
 #include "reference/BSScript/LinkerProcessor.h"
+#include "CodeTasklet.h"
 
 namespace Source::BSScript::Internal
 {
@@ -187,6 +188,8 @@ namespace Source::BSScript::Internal
 
 		// Use Skyrim's MemoryManager for allocation
 		TES_HEAP_REDEFINE_NEW()
+
+		void PushTask(CodeTasklet* a_tasklet);
 	private:
 		// Members
 		ErrorLogger*                                                errorLogger;                 // 0080

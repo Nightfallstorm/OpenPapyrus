@@ -60,8 +60,9 @@
 #define CALL_3(addr, ret_type, type_1, type_2, type_3) REL::Relocation<ret_type (*)(type_1, type_2, type_3)>(REL::Offset(addr)).get()
 #define CALL_4(addr, ret_type, type_1, type_2, type_3, type_4) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4)>(REL::Offset(addr)).get()
 #define CALL_5(addr, ret_type, type_1, type_2, type_3, type_4, type_5) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4, type_5)>(REL::Offset(addr)).get()
+#define CALL_6(addr, ret_type, type_1, type_2, type_3, type_4, type_5, type_6) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4, type_5, type_6)>(REL::Offset(addr)).get()
 
-#define CALL(addr, ret_type, ...) GET_MACRO(__VA_ARGS__ __VA_OPT(,) NA, NA, CALL_5, CALL_4, CALL_3, CALL_2, CALL_1, CALL_0)(addr, ret_type, __VA_ARGS__)
+#define CALL(addr, ret_type, ...) GET_MACRO(__VA_ARGS__ __VA_OPT(,) NA, CALL_6, CALL_5, CALL_4, CALL_3, CALL_2, CALL_1, CALL_0)(addr, ret_type, __VA_ARGS__)
 
 #define STUB_PENDING_RE() stl::report_and_fail(std::format("{} -> {} line {} has not been reversed!", __FILE__, __FUNCTION__, __LINE__));
 

@@ -181,8 +181,7 @@ namespace Source::BSScript::Internal
 
 		// The tasklets will self-insert themselves back into the tasks as-needed
 		for (const auto task : codeTasklets) {
-			// CodeTasklet::Process()
-			CALL(0x1278110, void, CodeTasklet*)(task); // TODO: This uses TLS
+			task->Process();
 		}
 	}
 
@@ -281,5 +280,12 @@ namespace Source::BSScript::Internal
 
 			it = objectsAwaitingReset.erase(it);
 		}
+	}
+
+	void VirtualMachine::PushTask(CodeTasklet* a_tasklet)
+	{
+		BSSpinLockGuard funcQueueGuard(funcQueueLock);
+
+		vmTasks.push_back(a_tasklet);
 	}
 }

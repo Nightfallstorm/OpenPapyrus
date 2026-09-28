@@ -9,6 +9,7 @@ public:
 	enum TaskFlag
 	{
 		unk14 = 0x14,
+		unk15 = 0x15,
 		unk17 = 0x17,
 	};
 	TLSTaskFlagGuard() = delete;

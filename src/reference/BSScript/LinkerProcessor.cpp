@@ -82,7 +82,6 @@ namespace Source::BSScript
 
 	void LinkerProcessor::LoadAndLinkClass(BSFixedString& a_className, bool relink)
 	{
-		BREADCRUMB_WITH_DATA(std::format("Processing {}", a_className.c_str()));
 		BSTSmartPointer<ObjectTypeInfo> objectTypeInfo = nullptr;
 
 		// Pseudocode would basically be: auto objectTypeInfo = classMap.GetOrPut(key=a_className, default_value=new ObjectTypeInfo(a_className);
