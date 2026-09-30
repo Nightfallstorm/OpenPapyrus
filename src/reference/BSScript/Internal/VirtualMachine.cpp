@@ -1,6 +1,7 @@
 #include "VirtualMachine.h"
 
 #include "reference/TLSTaskFlagGuard.h"
+#include "reference/BSScript/Util.h"
 
 namespace Source::BSScript::Internal
 {
@@ -65,7 +66,7 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::SetLinkedCallback(ILoader* a_callback)
 	{
 		BSSpinLockGuard guard(typeInfoLock);
-		reinterpret_cast<LinkerProcessor*>(&linker)->SetLoader(a_callback);
+		linker.SetLoader(a_callback);
 	}
 
 	void VirtualMachine::TraceStack(const char* a_str, const VMStackID a_stackID, const Severity a_severity)
@@ -82,9 +83,7 @@ namespace Source::BSScript::Internal
 			}
 		}
 
-		char a_message[0x400];
-		CALL(0x1240A50, void, Stack*, const char*, Severity, char*, size_t)(foundStack.get(), a_str, a_severity, a_message, sizeof(a_message));
-		CALL(0x123FE90, void, ErrorLogger*, char*, Severity)(errorLogger, a_message, a_severity);
+		FormatAndPostError(errorLogger, foundStack.get(), a_severity, a_str);
 	}
 
 	void VirtualMachine::Update(float a_budget)
@@ -193,6 +192,23 @@ namespace Source::BSScript::Internal
 		return this->freezeState == FreezeState::kFrozen;
 	}
 
+	bool VirtualMachine::TypeIsValid(const BSFixedString& a_className)
+	{
+		BREADCRUMB()
+		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typeInfo;
+		bool resolved = GetScriptObjectType1(a_className, typeInfo);
+
+		if (resolved && typeInfo != nullptr && typeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid) {
+			return true;
+		}
+		return false;
+	}
+
+	void VirtualMachine::SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable)
+	{
+		SetCallableFromTasklets1(a_className, nullptr, a_fnName, a_callable);
+	}
+
 	bool VirtualMachine::IsWaitingOnLatent(VMStackID a_stackID) const
 	{
 		BSSpinLockGuard guard(runningStacksLock);
@@ -287,5 +303,16 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard funcQueueGuard(funcQueueLock);
 
 		vmTasks.push_back(a_tasklet);
+	}
+
+	void VirtualMachine::FreezeStack(const BSTSmartPointer<Stack>& a_stack)
+	{
+		a_stack->freezeState = Stack::FreezeState::kFrozen;
+		BSSpinLockGuard guard(frozenStacksLock);
+
+		a_stack->nextStack = frozenStacks;
+		frozenStacks = a_stack;
+
+		frozenStacksCount++;
 	}
 }

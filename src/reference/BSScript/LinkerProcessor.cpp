@@ -310,7 +310,7 @@ namespace Source::BSScript
 
 		const BSTSmartPointer<RE::BSScript::ObjectTypeInfo> parentInfo = a_linkedType.parentTypeInfo;
 		const auto parentValid = parentInfo != nullptr && parentInfo->linkedValid == BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid;
-		const uint32_t parentVariableCount = parentValid ? parentInfo->variableCount : 0;
+		const uint32_t parentVariableCount = parentValid ? parentInfo->GetTotalNumVariables() : 0;
 
 		a_linkedType.variableSlotMap.reserve(variableCount + parentVariableCount);
 		if (parentInfo != nullptr) {
@@ -328,9 +328,7 @@ namespace Source::BSScript
 		};
 		std::ranges::sort(declaredNames, case_insensitive_less);
 
-		// TODO: For some reason, `parentVariableCount` is used correctly in Skyrim. However, it's
-		// off by 1 here, causing duplicate slot entries, workaround using map's *actual* size
-		const auto nextSlot = a_linkedType.variableSlotMap.size();
+		const auto nextSlot = parentVariableCount;
 		for (uint32_t i = 0; i < declaredNames.size(); i++) {
 			a_linkedType.variableSlotMap.emplace(declaredNames[i], nextSlot + i);
 		}

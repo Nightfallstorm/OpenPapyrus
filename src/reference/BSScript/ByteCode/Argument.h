@@ -28,6 +28,7 @@ namespace Source::BSScript::ByteCode
 			bool b;
 			std::uint32_t idx;
 			BSFixedString string;
+			void* p; // Internal use only, not actual value type
 
 			~Value() {};
 		};
@@ -38,10 +39,28 @@ namespace Source::BSScript::ByteCode
 
 		~Argument();
 
+		[[nodiscard]] Type GetType() const;
+
+		[[nodiscard]] BSFixedString GetString() const;
+
+		[[nodiscard]] std::int32_t GetInt() const;
+
+		[[nodiscard]] float GetFloat() const;
+
+		[[nodiscard]] bool GetBool() const;
+
+		[[nodiscard]] std::uint32_t GetLocalVarIdx() const;
+
+		[[nodiscard]] std::uint32_t GetMemberVarIdx() const;
+
+
 		bool ReadFromBitStream(Internal::BSBitReader& reader, std::uint32_t localVarBitCount, std::uint32_t memberVarBitCount);
+
+		static void SkipFromBitStream(Internal::BSBitReader& reader, std::uint32_t localVarBitCount, std::uint32_t memberVarBitCount);
 
 	private:
 		void Reset();
+
 		// members
 		Type type;   // 00
 		Value value; // 04

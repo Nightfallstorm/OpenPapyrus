@@ -3,7 +3,10 @@
 namespace Source::BSScript::ByteCode
 {
 	Argument::Argument() :
-		type(Type::kNone), value(0) {}
+		type(Type::kNone), value(0)
+	{
+		value.p = nullptr;
+	}
 
 	Argument::~Argument()
 	{
@@ -15,8 +18,49 @@ namespace Source::BSScript::ByteCode
 		if (type == Type::kIdentifier || type == Type::kString) {
 			value.string.~BSFixedString();
 		}
-		value.idx = 0;
+		value.p = nullptr;
 		type = Type::kNone;
+	}
+
+	Argument::Type Argument::GetType() const
+	{
+		return type;
+	}
+
+	BSFixedString Argument::GetString() const
+	{
+		assert(type == Type::kString || type == Type::kIdentifier);
+		return value.string;
+	}
+
+	std::int32_t Argument::GetInt() const
+	{
+		assert(type == Type::kInt);
+		return value.i;
+	}
+
+	float Argument::GetFloat() const
+	{
+		assert(type == Type::kFloat);
+		return value.f;
+	}
+
+	bool Argument::GetBool() const
+	{
+		assert(type == Type::kBool);
+		return value.b;
+	}
+
+	[[nodiscard]] std::uint32_t Argument::GetLocalVarIdx() const
+	{
+		assert(type == Type::kLocalVarIdx);
+		return value.idx;
+	}
+
+	[[nodiscard]] std::uint32_t Argument::GetMemberVarIdx() const
+	{
+		assert(type == Type::kMemberVarIdx);
+		return value.idx;
 	}
 
 	// Read the "Type" from the stream, then read variable amount of bits for the value
@@ -45,7 +89,7 @@ namespace Source::BSScript::ByteCode
 			// Read 62 bits to establish the string ptr, than shift it to a full 64-bit pointer
 			// Consequently, this means all strings have to be 8-byte aligned which is the case anyway
 			const auto* stringPtr = reinterpret_cast<const char*>(reader.readRawBits(62) << 2);
-			value.string = BSFixedString(stringPtr);
+			value.string = stringPtr;
 			break;
 		}
 		case Type::kInt:
@@ -102,5 +146,74 @@ namespace Source::BSScript::ByteCode
 		}
 
 		return true;
+	}
+
+	// Same as ReadFromBitStream, but skips instead
+	void Argument::SkipFromBitStream(Internal::BSBitReader& reader, std::uint32_t localVarBitCount, std::uint32_t memberVarBitCount)
+	{
+		const auto rawType = static_cast<Argument::Type>(reader.readRawBits(3));
+
+		if (rawType > Type::kMemberVarIdx) {
+			// Unexpected type value
+			return;
+		}
+
+		switch (rawType) {
+		case Type::kNone:
+		{
+			// Nothing to do for None
+			break;
+		}
+		case Type::kIdentifier:
+		case Type::kString:
+		{
+			reader.readRawBits(62);
+			break;
+		}
+		case Type::kInt:
+		{
+			/* Freaky bit math, Integers are variable packed in 3 different types
+			 * 5-bit int (5 bits with 6th being `0`) -> 6 bits read (5 bit value)
+			 * 13-bit int (5 bits, ignore 6th "flag" bit, 8 more bits, with final bit being `0`) -> 15 bits read (13 bit value)
+			 * 32-bit int (5 bits, ignore 6th "flag" bit, 8 more bits, ignore 13th "flag" bit, 19 more bits) -> 34 bits read (32 bit value)
+			 */
+			auto acquiredPackedInt = [&reader] {
+				uint32_t encodedValue = reader.readRawBits(6);
+				if (encodedValue & 0x20) // 5-bit int
+					return encodedValue & 0x1F;
+
+				encodedValue |= reader.readRawBits(9) << 5;
+				if (encodedValue & 0x2000) // 13-bit int
+					return encodedValue & 0x1FFF;
+
+				encodedValue |= reader.readRawBits(19) << 13; // 32-bit int
+				return encodedValue;                          // full 32 bits, terminal stage
+			};
+
+			acquiredPackedInt();
+			break;
+		}
+		case Type::kFloat:
+		{
+			reader.readRawBits(32);
+			break;
+		}
+		case Type::kBool:
+		{
+			reader.readRawBits(1);
+			break;
+		}
+		case Type::kLocalVarIdx:
+		{
+			reader.readRawBits(localVarBitCount);
+			break;
+		}
+
+		case Type::kMemberVarIdx:
+		{
+			reader.readRawBits(memberVarBitCount);
+			break;
+		}
+		}
 	}
 }

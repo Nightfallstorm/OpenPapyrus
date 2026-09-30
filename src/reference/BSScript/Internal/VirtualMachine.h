@@ -63,7 +63,7 @@ namespace Source::BSScript::Internal
 		STUB_CONST_VFUNC(0x12580E0, bool, VirtualMachine, GetTypeIDForScriptObject, const BSFixedString&, VMTypeID&)
 		STUB_CONST_VFUNC(0x12581B0, void, VirtualMachine, GetScriptObjectsWithATypeID, BSScrapArray<BSFixedString>&)
 		STUB_VFUNC(0x12582C0, bool, VirtualMachine, GetParentNativeType, const BSFixedString&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
-		STUB_VFUNC(0x1258550, bool, VirtualMachine, TypeIsValid, const BSFixedString&)
+		bool TypeIsValid(const BSFixedString& a_className) override;
 		STUB_VFUNC(0x12585E0, bool, VirtualMachine, ReloadType, const char*)
 		STUB_VFUNC(0x1262AE0, void, VirtualMachine, TasksToJobs, BSJobs::JobList&)
 		// TODO: This was partially reversed, but the args could be anything
@@ -77,7 +77,7 @@ namespace Source::BSScript::Internal
 		STUB_VFUNC(0x1258AB0, bool, VirtualMachine, CreateArray2, TypeInfo::RawType, const BSFixedString&, std::uint32_t, BSTSmartPointer<Array>&)
 		STUB_VFUNC(0x1258CB0, bool, VirtualMachine, BindNativeMethod, IFunction*)
 		STUB_VFUNC(0x1258F60, void, VirtualMachine, SetCallableFromTasklets1, const char*, const char*, const char*, bool)
-		STUB_VFUNC(0x1258F30, void, VirtualMachine, SetCallableFromTasklets2, const char*, const char*, bool)
+		void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable) override;
 		STUB_VFUNC(0x12592E0, void, VirtualMachine, ForEachBoundObject, VMHandle, IForEachScriptObjectFunctor*)
 		STUB_CONST_VFUNC(0x12594D0, bool, VirtualMachine, FindBoundObject, VMHandle, const char*, BSTSmartPointer<Object>&)
 		STUB_VFUNC(0x1259580, void, VirtualMachine, MoveBoundObjects, VMHandle, VMHandle)
@@ -190,7 +190,18 @@ namespace Source::BSScript::Internal
 		TES_HEAP_REDEFINE_NEW()
 
 		void PushTask(CodeTasklet* a_tasklet);
+		void FreezeStack(const BSTSmartPointer<Stack>& a_stack);
+
+		// TODO: int is actually an enum of 0,1,2. Needs reversing
+		MFUNC(,, 0x1261CB0, int, VirtualMachine, AttemptFunctionCall, RE::BSScript::Stack*, IFuncCallQuery*&, bool)
+
+		MFUNC(,, 0x1262760, bool, VirtualMachine, AttemptFunctionReturn, RE::BSScript::Stack*, bool, bool)
+		MFUNC(,, 0x1261350, void, VirtualMachine, QueueReturn, Stack*)
 	private:
+		void ProcessResetQueue(float a_budget);
+
+
+
 		// Members
 		ErrorLogger*                                                errorLogger;                 // 0080
 		IMemoryPagePolicy*                                          memoryPagePolicy;            // 0088
@@ -201,7 +212,7 @@ namespace Source::BSScript::Internal
 		IProfilePolicy*                                             profilePolicy;               // 00B0
 		ISavePatcherInterface*                                      savePatcherInterface;        // 00B8
 		mutable BSSpinLock                                          typeInfoLock {};                // 00C0
-		LinkerProcessor                                             linker;                      // 00C8 - TODO: Proper type requires proper VFuncs (re-implementation of LinkerProcessor
+		LinkerProcessor                                             linker;                      // 00C8 -
 		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>  objectTypeMap {};               // 0158
 		BSTHashMap<VMTypeID, BSFixedString>                         typeIDToObjectType {};          // 0188
 		BSTHashMap<BSFixedString, VMTypeID>                         objectTypeToTypeID {};          // 01B8
@@ -230,7 +241,7 @@ namespace Source::BSScript::Internal
 		VMStackID                                                   nextStackID { 0 };                 // 9380
 		mutable BSSpinLock                                          frozenStacksLock;            // 9384
 		std::uint32_t                                               pad938C {};                     // 938C
-		Stack*														frozenStacks { nullptr };                // 9390
+		BSTSmartPointer<Stack>										frozenStacks { nullptr };                // 9390
 		std::uint32_t                                               frozenStacksCount { 0 };           // 9398
 		REX::EnumSet<FreezeState, std::uint32_t>                    freezeState;                 // 939C
 		mutable BSSpinLock                                          attachedScriptsLock;         // 93A0
@@ -257,7 +268,7 @@ namespace Source::BSScript::Internal
 		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* writeableTypeTable {};          // 9508 - Created/Used only while saving
 		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* readableTypeTable {};           // 9510 - Created/Used only while loading a save
 
-		void ProcessResetQueue(float a_budget);
+
 	};
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");
 	static_assert(sizeof(VirtualMachine) == 0x9518);

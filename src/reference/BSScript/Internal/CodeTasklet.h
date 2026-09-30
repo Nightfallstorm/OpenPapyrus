@@ -71,7 +71,19 @@ namespace Source::BSScript::Internal
 
 		void SetupFromStack(BSBitReader& reader);
 
-		bool ConvertArgumentToVariable(ByteCode::Argument& argument, RE::BSScript::Variable& outVariable);
+		bool ConvertArgumentToVariable(const ByteCode::Argument& argument, RE::BSScript::Variable& outVariable) const;
+
+		static std::int32_t CompareVariables(const RE::BSScript::Variable& left, const RE::BSScript::Variable& right);
+		bool GetVarForArgument(const ByteCode::Argument& argument, bool& isSelf, bool& isStateTBD, RE::BSScript::Variable*& outVariable) const;
+		bool GetVarFromArray(const RE::BSScript::Variable& arrayVariable, int32_t arrayIndex, RE::BSScript::Variable*& outVariable) const;
+
+		// TODO: Improve name when fully reversed
+		void StoreVariable(ByteCode::Argument& a_argIdentifier, RE::BSScript::Variable& a_variable, bool allowTypeMismatchAsWarning, bool isArrayIndexed, std::int32_t arrayIndex) const;
+		void CastAndStoreVariable(const ByteCode::Argument& a_argIdentifier, RE::BSScript::Variable& a_variable);
+		RE::BSScript::Variable& ConvertVariable(RE::BSScript::Variable& a_result, const RE::BSScript::Variable& varWithTargetType, const RE::BSScript::Variable& sourceVar);
+		void CompleteFunctionCall(BSBitReader& reader) const;
+		bool ReturnValueAndResumeCaller(const RE::BSScript::Variable& returnValue, BSBitReader& reader);
+		bool VariableIsTruthy(const RE::BSScript::Variable& variable);
 
 		void HandleIADD(BSBitReader& reader);
 		void HandleFADD(BSBitReader& reader);
@@ -82,6 +94,27 @@ namespace Source::BSScript::Internal
 		void HandleIDIV(BSBitReader& reader);
 		void HandleFDIV(BSBitReader& reader);
 		void HandleIMOD(BSBitReader& reader);
+		void HandleNOT(BSBitReader& reader);
+		void HandleINEG(BSBitReader& reader);
+		void HandleFNEG(BSBitReader& reader);
+		void HandleASSIGN(BSBitReader& reader);
+		void HandleCAST(BSBitReader& reader);
+		void HandleCMP_EQ(BSBitReader& reader);
+		void HandleCMP_LT(BSBitReader& reader);
+		void HandleCMP_LTE(BSBitReader& reader);
+		void HandleCMP_GT(BSBitReader& reader);
+		void HandleCMP_GTE(BSBitReader& reader);
+		void HandleJMP(BSBitReader& reader) const;
+		void HandleJMPIfTrue(BSBitReader& reader);
+		void HandleJMPIfFalse(BSBitReader& reader);
+		bool HandleCALL(BSBitReader& reader);
+		bool HandleRETURN(BSBitReader& reader);
+		void HandleSTRCAT(BSBitReader& reader);
+		void HandleARRAY_CREATE(BSBitReader& reader);
+		void HandleARRAY_LENGTH(BSBitReader& reader);
+		void HandleARRAY_GETELEMENT(BSBitReader& reader);
+		void HandleARRAY_SETELEMENT(BSBitReader& reader);
+		void HandleARRAY_FINDELEMENT(BSBitReader& reader, bool reverseFind) const;
 
 		// Members
 		RE::BSScript::Stack*                                    stack;                    // 10
