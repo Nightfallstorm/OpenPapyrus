@@ -7,6 +7,7 @@ namespace Source::BSScript
 {
 	constexpr auto FLOAT_MINIMUM = 0.0001f;
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...);
+	void FormatAndPostErrorNoStack(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...);
 	bool FormatVariableTypeName(const RE::BSScript::Variable& a_variable, RE::BSFixedString& a_outTypeName);
 	/* 0x1236A10
 	 * This differs from Vanilla Skyrim in the following ways:

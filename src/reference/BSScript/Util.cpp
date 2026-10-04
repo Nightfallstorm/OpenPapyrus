@@ -21,6 +21,19 @@ namespace Source::BSScript
 		a_logger->PostErrorImpl(formattedMessage, a_severity);
 	}
 
+	void FormatAndPostErrorNoStack(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
+	{
+		constexpr auto MAX_MESSAGE_SIZE = 0x400;
+		char message[MAX_MESSAGE_SIZE];
+
+		va_list args;
+		va_start(args, format);
+		snprintf(message, sizeof(message), format, args);
+		va_end(args);
+
+		a_logger->PostErrorImpl(message, a_severity);
+	}
+
 	bool FormatVariableTypeName(const RE::BSScript::Variable& a_variable, RE::BSFixedString& a_outTypeName)
 	{
 		switch (a_variable.GetType().GetUnmangledRawType()) {

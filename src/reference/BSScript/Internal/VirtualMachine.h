@@ -55,28 +55,31 @@ namespace Source::BSScript::Internal
 		void UpdateTasklets(float a_budget) override;
 		void SetOverstressed(bool a_set) override;
 		bool IsCompletelyFrozen() const override;
-		STUB_VFUNC(0x12578D0, bool, VirtualMachine, RegisterObjectType, VMTypeID, const char*)
-		STUB_VFUNC(0x1257CA0, bool, VirtualMachine, GetScriptObjectType1, const BSFixedString&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
-		STUB_VFUNC(0x1257B70, bool, VirtualMachine, GetScriptObjectType2, VMTypeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
-		STUB_CONST_VFUNC(0x1257FA0, bool, VirtualMachine, GetScriptObjectTypeNoLoad1, const BSFixedString&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
-		STUB_CONST_VFUNC(0x1257D70, bool, VirtualMachine, GetScriptObjectTypeNoLoad2, VMTypeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
-		STUB_CONST_VFUNC(0x12580E0, bool, VirtualMachine, GetTypeIDForScriptObject, const BSFixedString&, VMTypeID&)
-		STUB_CONST_VFUNC(0x12581B0, void, VirtualMachine, GetScriptObjectsWithATypeID, BSScrapArray<BSFixedString>&)
-		STUB_VFUNC(0x12582C0, bool, VirtualMachine, GetParentNativeType, const BSFixedString&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&)
+		bool RegisterObjectType(VMTypeID a_typeID, const char* a_className) override;
+		bool GetScriptObjectType1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) override;
+		bool GetScriptObjectType2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) override;
+		bool GetScriptObjectTypeNoLoad1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const override;
+		bool GetScriptObjectTypeNoLoad2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const override;
+		bool GetTypeIDForScriptObject(const BSFixedString& a_className, VMTypeID& a_outTypeID) const override;
+		void GetScriptObjectsWithATypeID(BSScrapArray<BSFixedString>& a_classes) const override;
+		bool GetParentNativeType(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) override;
 		bool TypeIsValid(const BSFixedString& a_className) override;
-		STUB_VFUNC(0x12585E0, bool, VirtualMachine, ReloadType, const char*)
-		STUB_VFUNC(0x1262AE0, void, VirtualMachine, TasksToJobs, BSJobs::JobList&)
+		bool ReloadType(const char* a_className) override;
+		void TasksToJobs([[maybe_unused]] BSJobs::JobList& a_jobList) override;
 		// TODO: This was partially reversed, but the args could be anything
 		void CalculateFullReloadList(void) const override
 		{
 			STUB_PENDING_RE()
 		}
-		STUB_VFUNC(0x1258A00, bool, VirtualMachine, CreateObject1, const BSFixedString&, void*, BSTSmartPointer<Object>&)
-		STUB_VFUNC(0x12589A0, bool, VirtualMachine, CreateObject2, const BSFixedString&, BSTSmartPointer<Object>&)
-		STUB_VFUNC(0x1258BD0, bool, VirtualMachine, CreateArray1, const TypeInfo&, std::uint32_t, BSTSmartPointer<Array>&)
-		STUB_VFUNC(0x1258AB0, bool, VirtualMachine, CreateArray2, TypeInfo::RawType, const BSFixedString&, std::uint32_t, BSTSmartPointer<Array>&)
-		STUB_VFUNC(0x1258CB0, bool, VirtualMachine, BindNativeMethod, IFunction*)
-		STUB_VFUNC(0x1258F60, void, VirtualMachine, SetCallableFromTasklets1, const char*, const char*, const char*, bool)
+		bool CreateObject1([[maybe_unused]] const BSFixedString& a_className, [[maybe_unused]] void* data, [[maybe_unused]] BSTSmartPointer<Object>&) override
+		{
+			STUB_PENDING_RE()
+		}
+		bool CreateObject2(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result) override;
+		bool CreateArray1(const TypeInfo& a_typeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr) override;
+		bool CreateArray2(TypeInfo::RawType a_typeID, const BSFixedString& a_className, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr) override;
+		bool BindNativeMethod(IFunction* a_nativeFunc) override;
+		void SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable) override;
 		void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable) override;
 		STUB_VFUNC(0x12592E0, void, VirtualMachine, ForEachBoundObject, VMHandle, IForEachScriptObjectFunctor*)
 		STUB_CONST_VFUNC(0x12594D0, bool, VirtualMachine, FindBoundObject, VMHandle, const char*, BSTSmartPointer<Object>&)
@@ -113,7 +116,7 @@ namespace Source::BSScript::Internal
 		void UnregisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink) override;
 
 		// IVMObjectBindInterface VFuncs
-		STUB_CONST_VFUNC(0x125C010, VMHandle, IVMObjectBindInterface, GetBoundHandle, const BSTSmartPointer<Object>&)
+		VMHandle GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const override;
 		bool TypeCanBeBound(const BSFixedString& a_className, VMHandle a_handle) override;
 		STUB_VFUNC(0x125C1F0, void, IVMObjectBindInterface, BindObject, BSTSmartPointer<Object>&, VMHandle, bool)
 		STUB_VFUNC(0x125C3A0, void, IVMObjectBindInterface, HandleLoadedBinding, BSTSmartPointer<Object>&, VMHandle, bool)
@@ -136,7 +139,7 @@ namespace Source::BSScript::Internal
 			STUB_PENDING_RE()
 		}
 		STUB_VFUNC(0x125F5B0, void, IVMSaveLoadInterface, MarkSaveInvalid, BSStorage*)
-		STUB_VFUNC(0x125F630, std::byte, IVMSaveLoadInterface, GetSaveGameVersion)
+		std::byte GetSaveGameVersion() override;
 		STUB_VFUNC(0x125F640, void, IVMSaveLoadInterface, CleanupSave)
 		void Unk_06(void) override
 	    {
@@ -189,6 +192,10 @@ namespace Source::BSScript::Internal
 		// Use Skyrim's MemoryManager for allocation
 		TES_HEAP_REDEFINE_NEW()
 
+		MFUNC(,, 0x1260F80, bool, VirtualMachine, GetMethod, BSTSmartPointer<ObjectTypeInfo>&, BSFixedString&, BSFixedString&, BSTSmartPointer<ObjectTypeInfo>&, BSTSmartPointer<IFunction>&)
+
+		bool GetObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo) const;
+		bool GetOrLoadObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo);
 		void PushTask(CodeTasklet* a_tasklet);
 		void FreezeStack(const BSTSmartPointer<Stack>& a_stack);
 
@@ -197,6 +204,8 @@ namespace Source::BSScript::Internal
 
 		MFUNC(,, 0x1262760, bool, VirtualMachine, AttemptFunctionReturn, RE::BSScript::Stack*, bool, bool)
 		MFUNC(,, 0x1261350, void, VirtualMachine, QueueReturn, Stack*)
+
+
 	private:
 		void ProcessResetQueue(float a_budget);
 
