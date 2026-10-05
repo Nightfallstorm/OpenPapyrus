@@ -81,20 +81,32 @@ namespace Source::BSScript::Internal
 		bool BindNativeMethod(IFunction* a_nativeFunc) override;
 		void SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable) override;
 		void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable) override;
-		STUB_VFUNC(0x12592E0, void, VirtualMachine, ForEachBoundObject, VMHandle, IForEachScriptObjectFunctor*)
-		STUB_CONST_VFUNC(0x12594D0, bool, VirtualMachine, FindBoundObject, VMHandle, const char*, BSTSmartPointer<Object>&)
-		STUB_VFUNC(0x1259580, void, VirtualMachine, MoveBoundObjects, VMHandle, VMHandle)
+		void ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor) override;
+		bool FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const override;
+		void MoveBoundObjects(VMHandle a_from, VMHandle a_to) override;
 		STUB_VFUNC(0x12598C0, void, VirtualMachine, ResetAllBoundObjects, VMHandle)
-		STUB_VFUNC(0x1259B00, bool, VirtualMachine, CastObject, const BSTSmartPointer<Object>&, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&, BSTSmartPointer<Object>&)
-		STUB_VFUNC(0x1259CE0, bool, VirtualMachine, SetPropertyValue, BSTSmartPointer<Object>&, const char*, Variable&)
-		STUB_VFUNC(0x125A200, bool, VirtualMachine, GetPropertyValue, BSTSmartPointer<Object>&, const char*, Variable&)
-		STUB_CONST_VFUNC(0x125A630, bool, VirtualMachine, GetVariableValue1, const BSTSmartPointer<Object>&, std::uint32_t, Variable&)
-		STUB_CONST_VFUNC(0x125A530, bool, VirtualMachine, GetVariableValue2, VMHandle, const BSFixedString&, std::int32_t, Variable&)
-		STUB_VFUNC(0x125A700, void, VirtualMachine, SendEvent, VMHandle, const BSFixedString&, IFunctionArguments*)
-		STUB_VFUNC(0x125AAB0, void, VirtualMachine, SendEventAll, const BSFixedString&, IFunctionArguments*)
-		STUB_VFUNC(0x125ABD0, bool, VirtualMachine, DispatchStaticCall, const BSFixedString&, const BSFixedString&, IFunctionArguments*, BSTSmartPointer<IStackCallbackFunctor>&)
-		STUB_VFUNC(0x125B0F0, bool, VirtualMachine, DispatchMethodCall1, BSTSmartPointer<Object>&, const BSFixedString&, IFunctionArguments*, BSTSmartPointer<IStackCallbackFunctor>&)
-		STUB_VFUNC(0x125B000, bool, VirtualMachine, DispatchMethodCall2, VMHandle, const BSFixedString&, const BSFixedString&, IFunctionArguments*, BSTSmartPointer<IStackCallbackFunctor>&);
+		bool CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr) override;
+		bool SetPropertyValue([[maybe_unused]] BSTSmartPointer<Object>& a_obj, [[maybe_unused]] const char* a_propertyName, [[maybe_unused]] Variable& a_setVal) override
+		{
+			STUB_PENDING_RE()
+		}
+		bool GetPropertyValue([[maybe_unused]] BSTSmartPointer<Object>& a_obj, [[maybe_unused]]  const char* a_propertyName, [[maybe_unused]] Variable& a_getVal) override
+		{
+			STUB_PENDING_RE()
+		}
+		bool GetVariableValue1(const BSTSmartPointer<Object>& a_obj, std::uint32_t a_index, Variable& a_out) const override;
+		bool GetVariableValue2(VMHandle a_handle, const BSFixedString& a_className, std::int32_t a_variableIndex, Variable& a_out) const override;
+		void SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args) override;
+		void SendEventAll([[maybe_unused]] const BSFixedString& a_eventName, [[maybe_unused]] IFunctionArguments* a_args) override
+		{
+			STUB_PENDING_RE()
+		}
+		bool DispatchStaticCall([[maybe_unused]] const BSFixedString& a_className, [[maybe_unused]] const BSFixedString& a_fnName, [[maybe_unused]] IFunctionArguments* a_args, [[maybe_unused]] BSTSmartPointer<IStackCallbackFunctor>& a_result) override
+		{
+			STUB_PENDING_RE()
+		}
+		bool DispatchMethodCall1(BSTSmartPointer<Object>& a_obj, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
+		bool DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
 
 		// TODO: Args need reversing
 	    bool DispatchUnboundMethodCall(void) override {
@@ -102,8 +114,7 @@ namespace Source::BSScript::Internal
 			return false;
 	    }
 		bool IsWaitingOnLatent(VMStackID a_stackID) const override;
-		STUB_VFUNC(0x125B9D0, void, VirtualMachine, ReturnFromLatent, VMStackID, const Variable&)
-
+		void ReturnFromLatent(VMStackID a_stackID, const Variable& a_val) override;
 		ErrorLogger* GetErrorLogger() override;
 		IObjectHandlePolicy* GetObjectHandlePolicy1() override;
 		IObjectHandlePolicy* GetObjectHandlePolicy2() const override;
@@ -192,7 +203,7 @@ namespace Source::BSScript::Internal
 		// Use Skyrim's MemoryManager for allocation
 		TES_HEAP_REDEFINE_NEW()
 
-		MFUNC(,, 0x1260F80, bool, VirtualMachine, GetMethod, BSTSmartPointer<ObjectTypeInfo>&, BSFixedString&, BSFixedString&, BSTSmartPointer<ObjectTypeInfo>&, BSTSmartPointer<IFunction>&)
+		MFUNC(,, 0x1260F80, bool, VirtualMachine, GetMethod, BSTSmartPointer<ObjectTypeInfo>&, const BSFixedString&, BSFixedString&, BSTSmartPointer<ObjectTypeInfo>&, BSTSmartPointer<IFunction>&)
 
 		bool GetObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo) const;
 		bool GetOrLoadObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo);
@@ -204,6 +215,8 @@ namespace Source::BSScript::Internal
 
 		MFUNC(,, 0x1262760, bool, VirtualMachine, AttemptFunctionReturn, RE::BSScript::Stack*, bool, bool)
 		MFUNC(,, 0x1261350, void, VirtualMachine, QueueReturn, Stack*)
+
+		bool FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const;
 
 
 	private:

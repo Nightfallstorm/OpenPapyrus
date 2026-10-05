@@ -1,8 +1,10 @@
 #include "VirtualMachine.h"
 
+#include "RawFuncCallQuery.h"
 #include "reference/TLSTaskFlagGuard.h"
 #include "reference/BSScript/Util.h"
 
+#undef GetObject // For BSScript::Variable::GetObject
 namespace
 {
 	void TaskProcess(Source::BSScript::Internal::CodeTasklet* a_tasklet)
@@ -483,10 +485,261 @@ namespace Source::BSScript::Internal
 		SetCallableFromTasklets1(a_className, nullptr, a_fnName, a_callable);
 	}
 
+	void VirtualMachine::ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor)
+	{
+		BSSpinLockGuard guard(attachedScriptsLock);
+		if (!attachedScripts.contains(a_handle)) {
+			return;
+		}
+
+		const auto attachedObjects = &attachedScripts.find(a_handle)->second;
+
+		auto result = IForEachScriptObjectFunctor::ForEachResult::kContinue;
+		for (const auto& object : *attachedObjects) {
+			if (result == IForEachScriptObjectFunctor::ForEachResult::kStop) {
+				break;
+			}
+			result = a_functor->Visit(object.get());
+		}
+	}
+
+	bool VirtualMachine::FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const
+	{
+		BSSpinLockGuard guard(attachedScriptsLock);
+		return FindBoundObjectNoLock(a_handle, a_className, a_result, false);
+	}
+
+	void VirtualMachine::MoveBoundObjects(VMHandle a_from, VMHandle a_to)
+	{
+		// TODO: Requires `BSTSmallSharedArray` to have proper ctor/dtor. Revisit on further RE
+		return CALL(0x1259580, void, VirtualMachine*, VMHandle, VMHandle)(this, a_from, a_to);
+		/*BSFixedString from_className = "";
+		BSFixedString to_className = "";
+		handlePolicy->ConvertHandleToString(a_from, from_className);
+		handlePolicy->ConvertHandleToString(a_to, to_className);
+
+		BREADCRUMB_WITH_DATA(std::format("Moving {} to {}", from_className.c_str(), to_className.c_str()));
+		if (a_from == a_to) {
+			// No work needed
+			return;
+		}
+
+		BSSpinLockGuard guard(attachedScriptsLock);
+
+		BSTSmallSharedArray<AttachedScript> attachedScriptsToMove {};
+
+		if (attachedScripts.erase(a_from)) {
+			attachedScriptsToMove = &attachedScripts.find(a_from)->second;
+			for ()
+		}
+		... TODO: Finish
+		*/
+
+
+	}
+
+	bool VirtualMachine::CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr)
+	{
+		a_toObjPtr = nullptr;
+
+		// First Pass: Static cast through parent hierarchy
+		auto currentType = a_fromObjPtr->type;
+
+		while (currentType != nullptr) {
+			if (currentType == a_toTypeInfoPtr) {
+				a_toObjPtr = a_fromObjPtr;
+				return true;
+			}
+
+			currentType = currentType->parentTypeInfo;
+		}
+
+		// Second Pass: Find a matching object attached to the original object's handle
+		VMHandle handle = a_fromObjPtr->GetHandle();
+		if (handle == handlePolicy->EmptyHandle()) {
+			return false;
+		}
+
+		bool objectFound = FindBoundObject(handle, a_toTypeInfoPtr->name.c_str(), a_toObjPtr);
+		if (objectFound && a_toObjPtr != nullptr) {
+			return true;
+		}
+
+		// Third pass: Create a new object for the handle
+		VMTypeID typeId { 0 };
+		if (GetTypeIDForScriptObject(a_toTypeInfoPtr->name, typeId) && handlePolicy->HandleIsType(typeId, handle)) {
+			bool created = CreateObject2(a_toTypeInfoPtr->name, a_toObjPtr);
+			if (created && a_toObjPtr != nullptr) {
+				objectBindPolicy->BindObject(a_toObjPtr, handle);
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool VirtualMachine::GetVariableValue1(const BSTSmartPointer<Object>& a_obj, const std::uint32_t a_index, Variable& a_out) const
+	{
+		// Set to NONE
+		a_out = Variable();
+
+		if (a_obj != nullptr && a_obj->valid) {
+			if (a_obj->type != nullptr && a_index < a_obj->type->GetTotalNumVariables()) {
+				a_out = a_obj->variables[a_index];
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool VirtualMachine::GetVariableValue2(VMHandle a_handle, const BSFixedString& a_className, std::int32_t a_variableIndex, Variable& a_out) const
+	{
+		// Reset to NONE
+		a_out = Variable();
+
+		BSTSmartPointer<Object> object = nullptr;
+
+		bool foundObject = FindBoundObject(a_handle, a_className.c_str(), object);
+
+		if (foundObject && object != nullptr) {
+			return GetVariableValue1(object, a_variableIndex, a_out);
+		}
+
+		return false;
+	}
+
+	void VirtualMachine::SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args)
+	{
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
+
+		BSScrapArray<BSTSmartPointer<Object>> targetObjects;
+		{
+			BSSpinLockGuard attachedScriptGuard(attachedScriptsLock);
+			if (!attachedScripts.contains(a_handle)) {
+				return;
+			}
+
+			for (const auto& object : attachedScripts.find(a_handle)->second) {
+				targetObjects.push_back(BSTSmartPointer(object.get()));
+			}
+		}
+
+		// callback is not used here
+		BSTSmartPointer<IStackCallbackFunctor> callback = nullptr;
+		for (auto& object : targetObjects) {
+			DispatchMethodCall1(object, a_eventName, a_args, callback);
+		}
+	}
+
+	bool VirtualMachine::DispatchMethodCall1(BSTSmartPointer<Object>& a_obj, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
+	{
+		if (a_obj == nullptr) {
+			return false;
+		}
+
+		auto type = BSTSmartPointer(reinterpret_cast<ObjectTypeInfo*>(a_obj->type.get()));
+
+		BSTSmartPointer<ObjectTypeInfo> methodOwnerType = nullptr;
+		BSTSmartPointer<IFunction> method = nullptr;
+
+		bool methodFound = GetMethod(type, a_fnName, a_obj->currentState, methodOwnerType, method);
+
+		if (!methodFound || method == nullptr) {
+			return false;
+		}
+
+		if (method->GetIsEmpty()) {
+			// Method is empty/stub, call with None result
+			if (a_result != nullptr) {
+				a_result->operator()(Variable());
+			}
+			return true;
+		}
+
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
+
+		BSScrapArray<Variable> argsArray;
+
+		bool argsCreated = a_args->operator()(argsArray);
+
+		if (!argsCreated) {
+			return false;
+		}
+
+		Variable selfVar {};
+		selfVar.SetObject(a_obj);
+		auto query = BSTSmartPointer(new RawFuncCallQuery(IFuncCallQuery::CallType::kMember, type, a_fnName, selfVar, argsArray));
+
+		BSTSmartPointer<Stack> stack = nullptr;
+		// CreateStack
+		CALL(0x12641F0, void, VirtualMachine*, int32_t, BSTSmartPointer<IStackCallbackFunctor>&, BSTSmartPointer<Stack>&)(this, 0, a_result, stack);
+
+		// QueueFunctionCall
+		bool queued = stack != nullptr && CALL(0x1261130, bool, VirtualMachine*, Stack*, BSTSmartPointer<RawFuncCallQuery>&)(this, stack.get(), query);
+
+		if (!queued) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Unable to call member function %s on object %s due to stack creation failure or queue full, call ignored.",
+					a_fnName.c_str(), type->name.c_str());
+			// CleanUpStack
+			CALL(0x12646F0, void, VirtualMachine*, Stack*)(this, stack.get());
+			return false;
+		}
+		return true;
+	}
+
+	bool VirtualMachine::DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
+	{
+		BSTSmartPointer<Object> boundObject = nullptr;
+		bool found = FindBoundObject(a_handle, a_className.c_str(), boundObject);
+
+		if (found && boundObject != nullptr) {
+			return DispatchMethodCall1(boundObject, a_fnName, a_args, a_result);
+		}
+		return false;
+	}
+
 	bool VirtualMachine::IsWaitingOnLatent(VMStackID a_stackID) const
 	{
 		BSSpinLockGuard guard(runningStacksLock);
 		return std::ranges::any_of(waitingLatentReturns, [a_stackID](const auto& pair) { return pair.first == a_stackID; });
+	}
+
+	void VirtualMachine::ReturnFromLatent(VMStackID a_stackID, const Variable& a_val)
+	{
+		BSSpinLockGuard guard(runningStacksLock);
+
+		if (!allRunningStacks.contains(a_stackID)) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Received a latent return for stack %d, but stack is no longer running - ignoring.", a_stackID);
+			return;
+		}
+
+		const auto stack = allRunningStacks.find(a_stackID)->second;
+
+		if (!waitingLatentReturns.contains(a_stackID)) {
+			FormatAndPostError(errorLogger, stack.get(), Severity::kError, "Received a latent return for stack %d, but stack is not waiting on a latent - ignoring.", a_stackID);
+		}
+
+		auto waitingStack = waitingLatentReturns.find(a_stackID)->second;
+		waitingLatentReturns.erase(a_stackID);
+
+		const auto topFrame = stack->top;
+		const auto previousFrame = topFrame->previousFrame;
+
+		if (previousFrame != nullptr) {
+			// Note: We are assuming that `self` is always an object
+			const auto topSelf = topFrame->self.GetObject();
+			auto previousSelf = previousFrame->self.GetObject();
+
+			if (topSelf != nullptr && previousSelf != nullptr && topSelf == previousSelf) {
+				topFrame->self = Variable(); // NONE
+			}
+		}
+
+		stack->state = Stack::State::kRunning;
+		stack->returnValue = a_val;
+
+		AttemptFunctionReturn(stack.get(), true, false);
 	}
 
 	ErrorLogger* VirtualMachine::GetErrorLogger() { return errorLogger; }
@@ -643,5 +896,34 @@ namespace Source::BSScript::Internal
 		frozenStacks = a_stack;
 
 		frozenStacksCount++;
+	}
+
+	bool VirtualMachine::FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const
+	{
+		a_result = nullptr;
+		if (!attachedScripts.contains(a_handle)) {
+			return false;
+		}
+
+		const auto attachedScriptObjects = &attachedScripts.find(a_handle)->second;
+
+		const BSFixedString className = a_className ? a_className : "";
+		for (const auto& scriptObject : *attachedScriptObjects) {
+			auto typeInfo = scriptObject->type;
+			while (typeInfo != nullptr) {
+				if (typeInfo->name == className) {
+					a_result = BSTSmartPointer(scriptObject.get());
+					return true;
+				}
+
+				typeInfo = typeInfo->parentTypeInfo;
+				if (requireExactMatch) {
+					// Exact match does not walk the parent chain
+					typeInfo = nullptr;
+				}
+			}
+		}
+
+		return false;
 	}
 }

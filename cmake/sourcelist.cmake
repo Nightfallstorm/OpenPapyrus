@@ -5,6 +5,7 @@ set(sources ${sources}
 	src/reference/BSScript/Internal/BSBitReader.cpp
 	src/reference/BSScript/Internal/CodeTasklet.cpp
 	src/reference/BSScript/Internal/LinkedType.cpp
+	src/reference/BSScript/Internal/RawFuncCallQuery.cpp
 	src/reference/BSScript/Internal/VirtualMachine.cpp
 	src/reference/BSScript/LinkerProcessor.cpp
 	src/reference/BSScript/ObjectTypeInfo.cpp

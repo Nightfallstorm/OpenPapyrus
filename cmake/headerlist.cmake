@@ -6,6 +6,7 @@ set(headers ${headers}
 	src/reference/BSScript/Internal/BSBitReader.h
 	src/reference/BSScript/Internal/CodeTasklet.h
 	src/reference/BSScript/Internal/LinkedType.h
+	src/reference/BSScript/Internal/RawFuncCallQuery.h
 	src/reference/BSScript/Internal/VirtualMachine.h
 	src/reference/BSScript/LinkerProcessor.h
 	src/reference/BSScript/ObjectTypeInfo.h
