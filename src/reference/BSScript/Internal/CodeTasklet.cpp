@@ -777,7 +777,6 @@ namespace Source::BSScript::Internal
 			}
 
 			if (sourceType == TypeInfo::RawType::kObject) {
-
 				BSTSmartPointer<Object> resultPtr = nullptr;
 				bool success = vm->CastObject(sourceVar.GetObject(), BSTSmartPointer(targetType.GetTypeInfo()), resultPtr);
 				if (success && resultPtr != nullptr) {
@@ -1604,20 +1603,29 @@ namespace Source::BSScript::Internal
 
 		topFrame->instructionPointer = callStartPosition;
 
-		IFuncCallQuery* unk = this; // TODO: Odd that we must do explicit cast here
-		// Enum of some type, TBD CodeTasklet passed for the `GetFunctionCallInfo` vfunc call
-		int32_t rbx = vm->AttemptFunctionCall(stack, unk, true);
+		BSTSmartPointer<IFuncCallQuery> a_query = BSTSmartPointer(this);
+		BSTSmartPointer<Stack> stackPtr = BSTSmartPointer(stack); // TODO: Should stack be BSTSmartPointer over raw ptr?
 
-		if (rbx == 0) {
+		switch (vm->AttemptFunctionCall(stackPtr, a_query, true)) {
+		case VirtualMachine::FunctionCallStatus::kRunning:
+		{
 			SetupFromStack(reader);
-		} else if (rbx == 1) {
+			return true;
+			break;
+		}
+		case VirtualMachine::FunctionCallStatus::kComplete:
+		{
 			reader.seek(instructionDataStart, callStartPosition);
 			CompleteFunctionCall(reader);
-		} else if (rbx == 2) {
-			return false;
+			return true;
+			break;
 		}
-
-		return true;
+		case VirtualMachine::FunctionCallStatus::kStalled:
+		{
+			return false;
+			break;
+		}
+		}
 	}
 
 	bool CodeTasklet::HandleRETURN(BSBitReader& reader)

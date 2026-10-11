@@ -4,7 +4,7 @@
 
 namespace Source::BSScript
 {
-	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
+	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, const RE::BSTSmartPointer<RE::BSScript::Stack>& a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
 	{
 		constexpr auto MAX_MESSAGE_SIZE = 0x400;
 		char rawMessage[MAX_MESSAGE_SIZE];
@@ -12,11 +12,11 @@ namespace Source::BSScript
 
 		va_list args;
 		va_start(args, format);
-		snprintf(rawMessage, sizeof(rawMessage), format, args);
+		vsnprintf(rawMessage, sizeof(rawMessage), format, args);
 		va_end(args);
 
 		CALL(0x1240A50, void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(
-			a_stack, rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
+			a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
 
 		a_logger->PostErrorImpl(formattedMessage, a_severity);
 	}
@@ -28,7 +28,7 @@ namespace Source::BSScript
 
 		va_list args;
 		va_start(args, format);
-		snprintf(message, sizeof(message), format, args);
+		vsnprintf(message, sizeof(message), format, args);
 		va_end(args);
 
 		a_logger->PostErrorImpl(message, a_severity);

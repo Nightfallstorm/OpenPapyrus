@@ -6,6 +6,7 @@
 #include "RE/C/CodeTasklet.h"
 #include "../../Stub.h"
 #include "reference/BSScript/LinkerProcessor.h"
+#include "RawFuncCallQuery.h"
 #include "CodeTasklet.h"
 
 namespace Source::BSScript::Internal
@@ -36,6 +37,13 @@ namespace Source::BSScript::Internal
 			kNotFrozen = 0,
 			kFreezing,
 			kFrozen
+		};
+
+		enum class FunctionCallStatus
+		{
+			kRunning = 0, // Call in new function without issue, setup for new function
+			kComplete = 1, // Call finished, whether success or failure. Setup return value and resume inside original function
+			kStalled = 2 // Call stalled (TODO: Or call in progress for latent functions?), stop processing until further notice
 		};
 
 		~VirtualMachine() override
@@ -129,15 +137,14 @@ namespace Source::BSScript::Internal
 		// IVMObjectBindInterface VFuncs
 		VMHandle GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const override;
 		bool TypeCanBeBound(const BSFixedString& a_className, VMHandle a_handle) override;
-		STUB_VFUNC(0x125C1F0, void, IVMObjectBindInterface, BindObject, BSTSmartPointer<Object>&, VMHandle, bool)
-		STUB_VFUNC(0x125C3A0, void, IVMObjectBindInterface, HandleLoadedBinding, BSTSmartPointer<Object>&, VMHandle, bool)
-		STUB_VFUNC(0x125CC00, void, IVMObjectBindInterface, RemoveAllBoundObjects, VMHandle)
-		STUB_VFUNC(0x125CDC0, void, IVMObjectBindInterface, RemoveAllDiskLoadedBoundObjects, VMHandle)
-		STUB_VFUNC(0x125D070, void, IVMObjectBindInterface, HandleCObjectDeletion, VMHandle)
+		void BindObject(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded) override;
+		void HandleLoadedBinding(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded) override;
+		void RemoveAllBoundObjects(VMHandle a_handle) override;
+		void RemoveAllDiskLoadedBoundObjects(VMHandle a_handle) override;
+		void HandleCObjectDeletion(VMHandle a_handle) override;
 		STUB_VFUNC(0x125D270, void, IVMObjectBindInterface, UnbindObject, const BSTSmartPointer<Object>&)
-		STUB_VFUNC(0x125DA20, bool, IVMObjectBindInterface, CreateObjectWithProperties, const BSFixedString&, std::uint32_t, BSTSmartPointer<Object>&)
-		STUB_VFUNC(0x125DBD0, bool, IVMObjectBindInterface, InitObjectProperties, BSTSmartPointer<Object>&, void*, bool)
-
+		bool CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr) override;
+		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTHashMap<BSFixedString, Variable>* a_propertyMap, bool a_arg3) override;
 		// IVMSaveLoadInterface
 		// TODO: Args may not be right, crashes upon calling
 		void SaveGame(SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool) override
@@ -203,92 +210,92 @@ namespace Source::BSScript::Internal
 		// Use Skyrim's MemoryManager for allocation
 		TES_HEAP_REDEFINE_NEW()
 
-		MFUNC(,, 0x1260F80, bool, VirtualMachine, GetMethod, BSTSmartPointer<ObjectTypeInfo>&, const BSFixedString&, BSFixedString&, BSTSmartPointer<ObjectTypeInfo>&, BSTSmartPointer<IFunction>&)
+		// TODO: Order member funcs by address, closer to source code accuracy and likely groups functions properly together
 
-		bool GetObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo) const;
-		bool GetOrLoadObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo);
+		FunctionCallStatus AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets);
+		bool AttemptFunctionReturn(BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets);
+		bool SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) const;
 		void PushTask(CodeTasklet* a_tasklet);
 		void FreezeStack(const BSTSmartPointer<Stack>& a_stack);
-
-		// TODO: int is actually an enum of 0,1,2. Needs reversing
-		MFUNC(,, 0x1261CB0, int, VirtualMachine, AttemptFunctionCall, RE::BSScript::Stack*, IFuncCallQuery*&, bool)
-
-		MFUNC(,, 0x1262760, bool, VirtualMachine, AttemptFunctionReturn, RE::BSScript::Stack*, bool, bool)
-		MFUNC(,, 0x1261350, void, VirtualMachine, QueueReturn, Stack*)
-
-		bool FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const;
-
-
+		void QueueReturn(const BSTSmartPointer<Stack>& a_stack);
 	private:
+		static bool GetPropertyInfo(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const char* a_propertyName, BSTSmartPointer<ObjectTypeInfo>& a_outType, PropertyTypeInfo& a_outInfo);
+		static bool GetMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>&);
+		bool GetObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo) const;
+		bool GetOrLoadObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo);
+		bool QueueFunctionCall(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query);
+		void CreateStack(Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack);
+		void CleanupStack(const BSTSmartPointer<Stack>& a_stack);
+		bool FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const;
 		void ProcessResetQueue(float a_budget);
 
 
 
 		// Members
-		ErrorLogger*                                                errorLogger;                 // 0080
-		IMemoryPagePolicy*                                          memoryPagePolicy;            // 0088
-		IObjectHandlePolicy*                                        handlePolicy;                // 0090
-		ObjectBindPolicy*                                           objectBindPolicy;            // 0098
-		IFreezeQuery*                                               freezeQuery;                 // 00A0
-		IStackCallbackSaveInterface*                                stackCallbackSaveInterface;  // 00A8
-		IProfilePolicy*                                             profilePolicy;               // 00B0
-		ISavePatcherInterface*                                      savePatcherInterface;        // 00B8
-		mutable BSSpinLock                                          typeInfoLock {};                // 00C0
-		LinkerProcessor                                             linker;                      // 00C8 -
-		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>  objectTypeMap {};               // 0158
-		BSTHashMap<VMTypeID, BSFixedString>                         typeIDToObjectType {};          // 0188
-		BSTHashMap<BSFixedString, VMTypeID>                         objectTypeToTypeID {};          // 01B8
-		BSTArray<BSTSmartPointer<ObjectTypeInfo>>                   typesToUnload;               // 01E8
-		mutable BSSpinLock                                          funcQueueLock;               // 0200
-		void*                    funcMsgPool[0x1003];                 // 0208 - TODO: Proper type requires proper VFuncs
-		void*                    funcMsgQueue[0x5] {};                // 8220 - TODO: Proper type requires proper VFuncs
-		BSTArray<FunctionMessage>                                   overflowFuncMsgs;            // 8248
-		BSTArray<CodeTasklet*>                                      vmTasks;                     // 8260
-		std::uint32_t                                               uiWaitingFunctionMessages { 0 };   // 8278
-		bool                                                        overstressed { false };                // 827C
-		bool                                                        initialized { false };                 // 827D
-		std::uint16_t                                               pad827E{};                     // 827E
-		void*            suspendQueue1[0x104] {};               // 8280 - TODO: Proper type requires proper VFuncs
-		void*            suspendQueue2[0x104] {};               // 8AA0 - TODO: Proper type requires proper VFuncs
-		BSTArray<SuspendedStack>                                    overflowSuspendArray1;       // 92C0
-		BSTArray<SuspendedStack>                                    overflowSuspendArray2;       // 92D8
-		mutable BSSpinLock                                          suspendQueueLock;            // 92F0
-		BSTCommonStaticMessageQueue<SuspendedStack, 128>*           stacksToResume;              // 92F8 - ref to suspendQueue1 (NOT 2 in SkyrimSE)
-		BSTArray<SuspendedStack>*                                   stacksToResumeOverflow { &overflowSuspendArray1 };      // 9300 - ref to overflowSuspendArray1 (NOT 2 in SkyrimSE)
-		BSTCommonStaticMessageQueue<SuspendedStack, 128>*           stacksToSuspend;             // 9308 - ref to suspendQueue2 (NOT 1 in SkyrimSE)
-		BSTArray<SuspendedStack>*                                   stacksToSuspendOverflow { &overflowSuspendArray2 };     // 9310 - ref to overflowSuspendArray2 (NOT 1 in SkyrimSE)
-		mutable BSSpinLock                                          runningStacksLock;           // 9318
-		BSTHashMap<VMStackID, BSTSmartPointer<Stack>>               allRunningStacks;            // 9320
-		BSTHashMap<VMStackID, BSTSmartPointer<Stack>>               waitingLatentReturns {};        // 9350
-		VMStackID                                                   nextStackID { 0 };                 // 9380
-		mutable BSSpinLock                                          frozenStacksLock;            // 9384
-		std::uint32_t                                               pad938C {};                     // 938C
-		BSTSmartPointer<Stack>										frozenStacks { nullptr };                // 9390
-		std::uint32_t                                               frozenStacksCount { 0 };           // 9398
-		REX::EnumSet<FreezeState, std::uint32_t>                    freezeState;                 // 939C
-		mutable BSSpinLock                                          attachedScriptsLock;         // 93A0
-		BSTHashMap<VMHandle, BSTSmallSharedArray<AttachedScript>>   attachedScripts {};             // 93A8
-		std::uint32_t                                               unk93D8;                     // 93D8
-		std::uint32_t                                               unk93DC {};                     // 93DC - Might be padding?
-		BSTArray<BSTSmartPointer<Object>>                           objectsAwaitingCleanup;      // 93E0
-		mutable BSSpinLock                                          arraysLock;                  // 93F8
-		std::uint32_t                                               nextArrayToClean { 0 };            // 9400
-		std::uint32_t                                               pad9404 {};                     // 9404
-		BSTArray<BSTSmartPointer<Array>>                            arrays;                      // 9408
-		mutable BSSpinLock                                          objectResetLock;             // 9420
-		BSTArray<BSTSmartPointer<Object>>                           objectsAwaitingReset;        // 9428
-		mutable BSSpinLock                                          objectLock;                  // 9440 - Used for objectTable/arrayTable
-		BSTHashMap<VMHandle, BSTSmartPointer<Object>>               objectTable;                 // 9448 - Used when loading a save
-		BSTHashMap<VMHandle, BSTSmartPointer<Array>>                arrayTable;                  // 9478 - Used when loading a save
-		mutable BSSpinLock                                          queuedUnbindLock;            // 94A8
-		BSTArray<QueuedUnbindRefs>                                  queuedUnbinds;               // 94B0
-		std::byte                                                   saveGameVersion { 0 };             // 94C8 - Set when loading a save
-		std::uint32_t                                               scriptCount { 0 };                 // 94CC - number of attached scripts
-		std::uint32_t                                               arrayCount { 0 };                  // 94D0 - number of arrays
-		WritableStringTable                                         writableStringTable {};         // 94D8 - Created/Used only while saving
-		ReadableStringTable                                         readableStringTable {};         // 94F0 - Created/Used only while loading a save
-		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* writeableTypeTable {};          // 9508 - Created/Used only while saving
-		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* readableTypeTable {};           // 9510 - Created/Used only while loading a save
+		ErrorLogger*                                                errorLogger;                                        // 0080
+		IMemoryPagePolicy*                                          memoryPagePolicy;                                   // 0088
+		IObjectHandlePolicy*                                        handlePolicy;                                       // 0090
+		ObjectBindPolicy*                                           objectBindPolicy;                                   // 0098
+		IFreezeQuery*                                               freezeQuery;                                        // 00A0
+		IStackCallbackSaveInterface*                                stackCallbackSaveInterface;                         // 00A8
+		IProfilePolicy*                                             profilePolicy;                                      // 00B0
+		ISavePatcherInterface*                                      savePatcherInterface;                               // 00B8
+		mutable BSSpinLock                                          typeInfoLock {};                                    // 00C0
+		LinkerProcessor                                             linker;                                             // 00C8 -
+		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>  objectTypeMap {};                                   // 0158
+		BSTHashMap<VMTypeID, BSFixedString>                         typeIDToObjectType {};                              // 0188
+		BSTHashMap<BSFixedString, VMTypeID>                         objectTypeToTypeID {};                              // 01B8
+		BSTArray<BSTSmartPointer<ObjectTypeInfo>>                   typesToUnload;                                      // 01E8
+		mutable BSSpinLock                                          funcQueueLock;                                      // 0200
+		void*                    funcMsgPool[0x1003];                                                                   // 0208 - TODO: Proper type requires proper VFuncs
+		void*                    funcMsgQueue[0x5] {};                                                                  // 8220 - TODO: Proper type requires proper VFuncs
+		BSTArray<FunctionMessage>                                   overflowFuncMsgs;                                   // 8248
+		BSTArray<CodeTasklet*>                                      vmTasks;                                            // 8260
+		std::uint32_t                                               uiWaitingFunctionMessages { 0 };                    // 8278
+		bool                                                        overstressed { false };                             // 827C
+		bool                                                        initialized { false };                              // 827D
+		std::uint16_t                                               pad827E{};                                          // 827E
+		void*            suspendQueue1[0x104] {};                                                                       // 8280 - TODO: Proper type requires proper VFuncs
+		void*            suspendQueue2[0x104] {};                                                                       // 8AA0 - TODO: Proper type requires proper VFuncs
+		BSTArray<SuspendedStack>                                    overflowSuspendArray1;                              // 92C0
+		BSTArray<SuspendedStack>                                    overflowSuspendArray2;                              // 92D8
+		mutable BSSpinLock                                          suspendQueueLock;                                   // 92F0
+		BSTCommonStaticMessageQueue<SuspendedStack, 128>*           stacksToResume;                                     // 92F8 - ref to suspendQueue1 (NOT 2 in SkyrimSE)
+		BSTArray<SuspendedStack>*                                   stacksToResumeOverflow { &overflowSuspendArray1 };  // 9300 - ref to overflowSuspendArray1 (NOT 2 in SkyrimSE)
+		BSTCommonStaticMessageQueue<SuspendedStack, 128>*           stacksToSuspend;                                    // 9308 - ref to suspendQueue2 (NOT 1 in SkyrimSE)
+		BSTArray<SuspendedStack>*                                   stacksToSuspendOverflow { &overflowSuspendArray2 }; // 9310 - ref to overflowSuspendArray2 (NOT 1 in SkyrimSE)
+		mutable BSSpinLock                                          runningStacksLock;                                  // 9318
+		BSTHashMap<VMStackID, BSTSmartPointer<Stack>>               allRunningStacks;                                   // 9320
+		BSTHashMap<VMStackID, BSTSmartPointer<Stack>>               waitingLatentReturns {};                            // 9350
+		VMStackID                                                   nextStackID { 0 };                                  // 9380
+		mutable BSSpinLock                                          frozenStacksLock;                                   // 9384
+		std::uint32_t                                               pad938C {};                                         // 938C
+		BSTSmartPointer<Stack>										frozenStacks { nullptr };                         // 9390
+		std::uint32_t                                               frozenStacksCount { 0 };                            // 9398
+		REX::EnumSet<FreezeState, std::uint32_t>                    freezeState;                                        // 939C
+		mutable BSSpinLock                                          attachedScriptsLock;                                // 93A0
+		BSTHashMap<VMHandle, BSTSmallSharedArray<AttachedScript>>   attachedScripts {};                     // 93A8
+		std::uint32_t                                               unk93D8;                                            // 93D8
+		std::uint32_t                                               unk93DC {};                                         // 93DC - Might be padding?
+		BSTArray<BSTSmartPointer<Object>>                           objectsAwaitingCleanup;                             // 93E0
+		mutable BSSpinLock                                          arraysLock;                                         // 93F8
+		std::uint32_t                                               nextArrayToClean { 0 };                             // 9400
+		std::uint32_t                                               pad9404 {};                                         // 9404
+		BSTArray<BSTSmartPointer<Array>>                            arrays;                                             // 9408
+		mutable BSSpinLock                                          objectResetLock;                                    // 9420
+		BSTArray<BSTSmartPointer<Object>>                           objectsAwaitingReset;                               // 9428
+		mutable BSSpinLock                                          objectLock;                                         // 9440 - Used for objectTable/arrayTable
+		BSTHashMap<VMHandle, BSTSmartPointer<Object>>               objectTable;                                        // 9448 - Used when loading a save
+		BSTHashMap<VMHandle, BSTSmartPointer<Array>>                arrayTable;                                         // 9478 - Used when loading a save
+		mutable BSSpinLock                                          queuedUnbindLock;                                   // 94A8
+		BSTArray<QueuedUnbindRefs>                                  queuedUnbinds;                                      // 94B0
+		std::byte                                                   saveGameVersion { 0 };                              // 94C8 - Set when loading a save
+		std::uint32_t                                               scriptCount { 0 };                                  // 94CC - number of attached scripts
+		std::uint32_t                                               arrayCount { 0 };                                   // 94D0 - number of arrays
+		WritableStringTable                                         writableStringTable {};                             // 94D8 - Created/Used only while saving
+		ReadableStringTable                                         readableStringTable {};                             // 94F0 - Created/Used only while loading a save
+		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* writeableTypeTable {};                              // 9508 - Created/Used only while saving
+		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* readableTypeTable {};                               // 9510 - Created/Used only while loading a save
 
 
 	};

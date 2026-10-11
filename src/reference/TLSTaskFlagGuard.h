@@ -10,7 +10,9 @@ public:
 	{
 		unk14 = 0x14,
 		unk15 = 0x15,
+		unk16 = 0x16,
 		unk17 = 0x17,
+		unk18 = 0x18,
 	};
 	TLSTaskFlagGuard() = delete;
 
