@@ -9,6 +9,8 @@
 #include "RawFuncCallQuery.h"
 #include "CodeTasklet.h"
 
+#include <csignal>
+
 namespace Source::BSScript::Internal
 {
 	using namespace RE;
@@ -92,7 +94,7 @@ namespace Source::BSScript::Internal
 		void ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor) override;
 		bool FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const override;
 		void MoveBoundObjects(VMHandle a_from, VMHandle a_to) override;
-		STUB_VFUNC(0x12598C0, void, VirtualMachine, ResetAllBoundObjects, VMHandle)
+		void ResetAllBoundObjects(VMHandle a_handle) override;
 		bool CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr) override;
 		bool SetPropertyValue([[maybe_unused]] BSTSmartPointer<Object>& a_obj, [[maybe_unused]] const char* a_propertyName, [[maybe_unused]] Variable& a_setVal) override
 		{
@@ -117,10 +119,10 @@ namespace Source::BSScript::Internal
 		bool DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
 
 		// TODO: Args need reversing
-	    bool DispatchUnboundMethodCall(void) override {
-	    	STUB_PENDING_RE()
+		bool DispatchUnboundMethodCall(void) override {
+			STUB_PENDING_RE()
 			return false;
-	    }
+		}
 		bool IsWaitingOnLatent(VMStackID a_stackID) const override;
 		void ReturnFromLatent(VMStackID a_stackID, const Variable& a_val) override;
 		ErrorLogger* GetErrorLogger() override;
@@ -142,70 +144,75 @@ namespace Source::BSScript::Internal
 		void RemoveAllBoundObjects(VMHandle a_handle) override;
 		void RemoveAllDiskLoadedBoundObjects(VMHandle a_handle) override;
 		void HandleCObjectDeletion(VMHandle a_handle) override;
-		STUB_VFUNC(0x125D270, void, IVMObjectBindInterface, UnbindObject, const BSTSmartPointer<Object>&)
+		void UnbindObject([[maybe_unused]] const BSTSmartPointer<Object>& a_objPtr) override
+		{
+			// TODO: Unbind object calls into `ObjectBindPolicy` on unknown vfuncs, difficult to RE at this time
+			STUB_PENDING_RE()
+		}
 		bool CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr) override;
 		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTHashMap<BSFixedString, Variable>* a_propertyMap, bool a_arg3) override;
 		// IVMSaveLoadInterface
 		// TODO: Args may not be right, crashes upon calling
-		void SaveGame(SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool) override
+		void SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState) override
 		{
+			return CALL(0x125E550, void, IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)(this, a_wrapper, a_handle, a_bForceResetState);
 			STUB_PENDING_RE()
 		}
 		// TODO: Args may not be right, crashes upon calling
-		void LoadGame(LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*) override
+		void LoadGame([[maybe_unused]] LoadStorageWrapper*, [[maybe_unused]] SkyrimScript::SaveFileHandleReaderWriter*) override
 		{
 			STUB_PENDING_RE()
 		}
-		STUB_VFUNC(0x125F5B0, void, IVMSaveLoadInterface, MarkSaveInvalid, BSStorage*)
+		void MarkSaveInvalid([[maybe_unused]] BSStorage* a_storage) override
+		{
+			STUB_PENDING_RE()
+		}
 		std::byte GetSaveGameVersion() override;
-		STUB_VFUNC(0x125F640, void, IVMSaveLoadInterface, CleanupSave)
-		void Unk_06(void) override
-	    {
+		void CleanupSave() override;
+		void CleanupObjects	() override;
+		void DropAllRunningData() override
+		{
 			STUB_PENDING_RE()
-	    }
-		STUB_VFUNC(0x125F7C0, void, IVMSaveLoadInterface, DropAllRunningData)
-		void Unk_08([[maybe_unused]] void* unk) override
-	    {
-			STUB_PENDING_RE()
-	    }
+		}
+		BSTSmartPointer<Object> Unk_08(BSTSmartPointer<Object> a_obj) override;
 		void Unk_09(void) override
-	    {
+		{
 			STUB_PENDING_RE()
-	    }
+		}
 		void Unk_0A([[maybe_unused]] VMHandle a_handle, [[maybe_unused]] Object** a_out) override
-	    {
+		{
 			STUB_PENDING_RE()
-	    }
-		void Unk_0B([[maybe_unused]] void* unk) override
-	    {
-			STUB_PENDING_RE()
-	    }
+		}
+		BSTSmartPointer<Array> Unk_0B(BSTSmartPointer<Array> a_array) override;
 		void Unk_0C(void) override
-	    {
+		{
 			STUB_PENDING_RE()
-	    }
+		}
 		void Unk_0D([[maybe_unused]] VMHandle a_handle, [[maybe_unused]] Array** a_out) override
-	    {
+		{
 			STUB_PENDING_RE()
-	    }
+		}
 		void Unk_0E([[maybe_unused]] LoadStorageWrapper* a_storage, [[maybe_unused]] void* unk) override
-	    {
+		{
 			STUB_PENDING_RE()
-	    }
-
-		STUB_VFUNC(0x12606C0, bool, IVMSaveLoadInterface, GetStackByID, VMStackID, Stack**)
-		STUB_VFUNC(0x1273940, WritableStringTable, IVMSaveLoadInterface, GetWritableStringTable)
-		STUB_VFUNC(0x1273930, const WritableStringTable, IVMSaveLoadInterface, GetWritableStringTable2)
-		STUB_VFUNC(0x1273910, ReadableStringTable, IVMSaveLoadInterface, GetReadableStringTable)
-		using typeTableMap = BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>*;
-		using constTypeTableMap = const BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>*;
-		STUB_VFUNC(0x1273960, typeTableMap, IVMSaveLoadInterface, GetWritableTypeTable)
-		STUB_VFUNC(0x1273950, constTypeTableMap, IVMSaveLoadInterface, GetWritableTypeTable2)
-		STUB_VFUNC(0x1273920, typeTableMap, IVMSaveLoadInterface, GetReadableTypeTable)
-		STUB_VFUNC(0x12607B0, bool, IVMSaveLoadInterface, CreateEmptyTasklet, Stack*, RE::BSScript::Internal::CodeTasklet**)
+		}
+		bool GetStackByID(VMStackID a_stackID, BSTSmartPointer<Stack>& a_out) override;
+		WritableStringTable* GetWritableStringTable() override;
+		const WritableStringTable* GetWritableStringTable2() override;
+		ReadableStringTable* GetReadableStringTable() override;
+		BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetWritableTypeTable() override;
+		const BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetWritableTypeTable2() override;
+		BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetReadableTypeTable() override;
+		bool CreateEmptyTasklet(Stack*, RE::BSScript::Internal::CodeTasklet**) override
+		{
+			STUB_PENDING_RE()
+		}
 
 		// IVMDebugInterface
-		STUB_VFUNC(0x12608A0, void, IVMDebugInterface, DumpRunningStacksToLog)
+		void DumpRunningStacksToLog() override
+		{
+			STUB_PENDING_RE()
+		}
 
 		// Use Skyrim's MemoryManager for allocation
 		TES_HEAP_REDEFINE_NEW()
@@ -294,8 +301,8 @@ namespace Source::BSScript::Internal
 		std::uint32_t                                               arrayCount { 0 };                                   // 94D0 - number of arrays
 		WritableStringTable                                         writableStringTable {};                             // 94D8 - Created/Used only while saving
 		ReadableStringTable                                         readableStringTable {};                             // 94F0 - Created/Used only while loading a save
-		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* writeableTypeTable {};                              // 9508 - Created/Used only while saving
-		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* readableTypeTable {};                               // 9510 - Created/Used only while loading a save
+		BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>* writeableTypeTable { nullptr };                // 9508 - Created/Used only while saving
+		BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>* readableTypeTable { nullptr };                 // 9510 - Created/Used only while loading a save
 
 
 	};

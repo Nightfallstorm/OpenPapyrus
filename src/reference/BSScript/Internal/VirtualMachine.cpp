@@ -539,6 +539,27 @@ namespace Source::BSScript::Internal
 		}
 	}
 
+	void VirtualMachine::ResetAllBoundObjects(const VMHandle a_handle)
+	{
+		if (a_handle == handlePolicy->EmptyHandle()) {
+			return;
+		}
+
+		BSSpinLockGuard resetGuard(objectResetLock);
+		BSSpinLockGuard attachedScriptsGuard(attachedScriptsLock);
+
+		if (attachedScripts.find(a_handle) != attachedScripts.end()) {
+			for (auto& script : attachedScripts.find(a_handle)->second) {
+				// TODO: This checks if structure is already locked, skipping if so. Needs proper helper methods
+				if (script.get() != nullptr && ((long long) script.get()->lockStructure & 1) == 0) {
+					// Object::Lock()
+					CALL(0x12348B0, void, Object*)(script.get());
+					objectsAwaitingReset.emplace_back(script.get());
+				}
+			}
+		}
+	}
+
 	bool VirtualMachine::CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr)
 	{
 		a_toObjPtr = nullptr;
@@ -1116,6 +1137,38 @@ namespace Source::BSScript::Internal
 		return saveGameVersion;
 	}
 
+	void VirtualMachine::CleanupSave()
+	{
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
+		scriptCount = 0;
+		arrayCount = 0;
+		// WritableStringTable::Clear()
+		CALL(0x12519D0, void, WritableStringTable*)(&writableStringTable);
+		writeableTypeTable->clear();
+	}
+
+	void VirtualMachine::CleanupObjects()
+	{
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
+		BSSpinLockGuard guard(objectLock);
+
+		objectTable.clear();
+		arrayTable.clear();
+
+		// ProcessArrayCleanup
+		CALL(0x1263840, void, VirtualMachine*, float)(this, 0.0f);
+	}
+
+	BSTSmartPointer<Object> VirtualMachine::Unk_08(BSTSmartPointer<Object> a_obj)
+	{
+		return a_obj;
+	}
+
+	BSTSmartPointer<Array> VirtualMachine::Unk_0B(BSTSmartPointer<Array> a_array)
+	{
+		return a_array;
+	}
+
 	bool VirtualMachine::GetPropertyInfo(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const char* a_propertyName, BSTSmartPointer<ObjectTypeInfo>& a_outType, PropertyTypeInfo& a_outInfo)
 	{
 		if (a_objectType == nullptr) {
@@ -1304,6 +1357,47 @@ namespace Source::BSScript::Internal
 		}
 
 		uiWaitingFunctionMessages += 1;
+	}
+
+	bool VirtualMachine::GetStackByID(VMStackID a_stackID, BSTSmartPointer<Stack>& a_out)
+	{
+		BSSpinLockGuard guard(runningStacksLock);
+		a_out = nullptr;
+
+		if (allRunningStacks.contains(a_stackID)) {
+			a_out = allRunningStacks.find(a_stackID)->second;
+			return true;
+		}
+		return false;
+	}
+
+	WritableStringTable* VirtualMachine::GetWritableStringTable()
+	{
+		return &writableStringTable;
+	}
+	const WritableStringTable* VirtualMachine::GetWritableStringTable2()
+	{
+		return GetWritableStringTable();
+	}
+
+	ReadableStringTable* VirtualMachine::GetReadableStringTable()
+	{
+		return &readableStringTable;
+	}
+
+	BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable()
+	{
+		return &writeableTypeTable;
+	}
+
+	const BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable2()
+	{
+		return const_cast<const BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo> >**>(GetWritableTypeTable());
+	}
+
+	BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** VirtualMachine::GetReadableTypeTable()
+	{
+		return &readableTypeTable;
 	}
 
 	// TODO: Simplify this spaghetti code. It works as-is currently

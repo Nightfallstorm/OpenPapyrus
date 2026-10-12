@@ -67,3 +67,5 @@
 #define STUB_PENDING_RE() stl::report_and_fail(std::format("{} -> {} line {} has not been reversed!", __FILE__, __FUNCTION__, __LINE__));
 
 #define SKYRIM_VARIABLE(addr, ret_type) REL::Relocation<ret_type>(addr).get();
+
+#define CRASH_FOR_RE() BREADCRUMB_WITH_DATA(*reinterpret_cast<char**>(-1));
