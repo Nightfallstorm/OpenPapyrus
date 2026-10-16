@@ -8,7 +8,8 @@ namespace Source::BSScript
 	public:
 		explicit ObjectTypeInfo(const RE::BSFixedString& a_className);
 
-		~ObjectTypeInfo();
+		// Falls through to `RE::BSScript::ObjectTypeInfo` dtor
+		~ObjectTypeInfo() = default;
 	};
 	static_assert(sizeof(ObjectTypeInfo) == sizeof(RE::BSScript::ObjectTypeInfo));
 }

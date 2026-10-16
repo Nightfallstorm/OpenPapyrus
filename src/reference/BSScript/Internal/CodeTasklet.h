@@ -64,6 +64,8 @@ namespace Source::BSScript::Internal
 			kARRAY_RFINDELEMENT
 		};
 
+		explicit CodeTasklet(RE::BSScript::Stack* a_stack, VirtualMachine* a_vm, RE::BSScript::ErrorLogger* a_errorLogger);
+
 		// override (IFuncCallQuery)
 		STUB_VFUNC(0x12787A0, bool, CodeTasklet, GetFunctionCallInfo, CallType&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&, BSFixedString&, RE::BSScript::Variable&, BSScrapArray<RE::BSScript::Variable>&)
 
@@ -117,20 +119,20 @@ namespace Source::BSScript::Internal
 		void HandleARRAY_FINDELEMENT(BSBitReader& reader, bool reverseFind) const;
 
 		// Members
-		BSTSmartPointer<RE::BSScript::Stack>                                    stack;                    // 10
+		BSTSmartPointer<RE::BSScript::Stack>      stack;                    // 10
 		VirtualMachine*                           vm;                       // 18
-		RE::BSScript::ErrorLogger*                              errorLogger;              // 20
+		RE::BSScript::ErrorLogger*                errorLogger;              // 20
 		REX::EnumSet<ResumeReason, std::uint32_t> resumeReason;             // 28
 		std::uint32_t                             pad2C;                    // 2C
-		RE::BSScript::StackFrame*                 topFrame;                 // 30
-		std::uint32_t                             frameMemoryPage;          // 38
-		std::int8_t                               jumpBitCount;             // 3C
-		std::int8_t                               localVarBitCount;         // 3D
-		std::int8_t                               memberVarBitCount;        // 3E
+		RE::BSScript::StackFrame*                 topFrame { nullptr };     // 30
+		std::uint32_t                             frameMemoryPage {};       // 38
+		std::int8_t                               jumpBitCount {};             // 3C
+		std::int8_t                               localVarBitCount {};         // 3D
+		std::int8_t                               memberVarBitCount {};        // 3E
 		std::uint8_t                              pad3F;                    // 3F
-		std::uint32_t                             instructionDataBitCount;  // 40
+		std::uint32_t                             instructionDataBitCount {};  // 40
 		std::uint32_t                             pad44;                    // 44
-		const void*                               instructionDataStart;     // 48
+		const void*                               instructionDataStart {};     // 48
 	};
 
 	static_assert(sizeof(CodeTasklet) == sizeof(RE::BSScript::Internal::CodeTasklet));

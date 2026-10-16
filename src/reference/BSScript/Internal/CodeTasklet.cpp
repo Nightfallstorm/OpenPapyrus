@@ -10,6 +10,13 @@ namespace Source::BSScript::Internal
 {
 	constexpr auto MAX_INSTRUCTIONS_PER_PROCESS = 100;
 
+	CodeTasklet::CodeTasklet(Stack* a_stack, VirtualMachine* a_vm, ErrorLogger* a_errorLogger) :
+		stack(a_stack), vm(a_vm), errorLogger(a_errorLogger)
+	{
+		resumeReason = ResumeReason::kInitialStart;
+		a_stack->owningTasklet = BSTSmartPointer(reinterpret_cast<RE::BSScript::Internal::CodeTasklet*>(this));
+	}
+
 	void CodeTasklet::Process()
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk15);

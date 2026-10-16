@@ -68,4 +68,7 @@
 
 #define SKYRIM_VARIABLE(addr, ret_type) REL::Relocation<ret_type>(addr).get();
 
-#define CRASH_FOR_RE() BREADCRUMB_WITH_DATA(*reinterpret_cast<char**>(-1));
+#define CRASH_FOR_RE() this->linker = *reinterpret_cast<LinkerProcessor*>(-1);
+
+// Tracker for methods which are practically identical to original logic when comparing disassembly for source <-> original
+#define RE_COMPLETE

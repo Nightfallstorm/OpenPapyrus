@@ -19,10 +19,5 @@ namespace Source::BSScript
 		namedStateCount = 0;
 		data = nullptr;
 	}
-
-	ObjectTypeInfo::~ObjectTypeInfo()
-	{
-		RE::BSScript::ObjectTypeInfo::~ObjectTypeInfo();
-	}
 }
 
