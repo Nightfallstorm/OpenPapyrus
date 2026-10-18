@@ -60,7 +60,8 @@ namespace Source::BSScript::Internal
 		// IVirtualMachine VFuncs
 		RE_COMPLETE void SetLinkedCallback(ILoader* a_callback) override;
 		void TraceStack(const char* a_str, VMStackID a_stackID, Severity a_severity) override;
-		STUB_VFUNC(0x1257700, void, VirtualMachine, FormatAndPostMessage, const char*, Severity)
+		// 14b0ab0 for AE 1.7 1257700 for SE
+		STUB_VFUNC(0x14b0ab0, void, VirtualMachine, FormatAndPostMessage, const char*, Severity)
 		void Update(float a_budget) override;
 		void UpdateTasklets(float a_budget) override;
 		RE_COMPLETE void SetOverstressed(bool a_set) override;
@@ -151,15 +152,17 @@ namespace Source::BSScript::Internal
 			STUB_PENDING_RE()
 		}
 		bool CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr) override;
-		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTHashMap<BSFixedString, Variable>* a_propertyMap, bool a_arg3) override;
+		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, bool a_arg3) override;
+
 		// IVMSaveLoadInterface
-		// TODO: Args may not be right, crashes upon calling
 		void SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState) override
 		{
+			BREADCRUMB()
 			return CALL(0x125E550, void, IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)(this, a_wrapper, a_handle, a_bForceResetState);
 		}
 		bool LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, void* UNK, void* UNK2) override
 		{
+			BREADCRUMB()
 			return CALL(0x125EA80, bool, IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, void*, void*)(this, a_wrapper, a_handle, UNK, UNK2);
 		}
 		void MarkSaveInvalid([[maybe_unused]] BSStorage* a_storage) override
@@ -211,7 +214,7 @@ namespace Source::BSScript::Internal
 		void QueueReturn(const BSTSmartPointer<Stack>& a_stack);
 	private:
 		static bool GetPropertyInfo(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const char* a_propertyName, BSTSmartPointer<ObjectTypeInfo>& a_outType, PropertyTypeInfo& a_outInfo);
-		static bool GetMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>&);
+		static bool GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc);
 		bool GetObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo) const;
 		bool GetOrLoadObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo);
 		bool QueueFunctionCall(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query);
@@ -228,7 +231,9 @@ namespace Source::BSScript::Internal
 		bool AllStacksFrozen() const;
 		bool PopNextFunctionMessage(FunctionMessage& a_functionMessage);
 		bool CreateArrayNoLock(TypeInfo a_elementType, uint32_t a_size, BSTSmartPointer<Array>& a_outArray);
-
+		bool AttemptStackThaw(const BSTSmartPointer<Stack>& a_frozenStack);
+		void CreateStackImpl(VMStackID a_stackID, Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack);
+		bool AttemptObjectReset(BSTSmartPointer<Object>& a_object);
 
 
 		// Members

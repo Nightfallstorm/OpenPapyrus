@@ -96,11 +96,19 @@ namespace hook
 		{
 			assert(REL::Module::IsSE());
 			// SkyrimVM::SkyrimVM <- constructor
-			const auto target = REL::Relocation(REL::Offset(0x9204A0 + 0xB6F));
-			util::write_thunk_call<VirtualMachineCtorHook>(target.address());
+			if (REL::Module::IsSE()) {
+				const auto target = REL::Relocation(REL::Offset(0x9204A0 + 0xB6F));
+				util::write_thunk_call<VirtualMachineCtorHook>(target.address());
 
-			logger::info("VirtualMachineCtorHook hooked at address {:x}", target.address());
-			logger::info("VirtualMachineCtorHook hooked at offset {:x}", target.offset());
+				logger::info("VirtualMachineCtorHook hooked at address {:x}", target.address());
+				logger::info("VirtualMachineCtorHook hooked at offset {:x}", target.offset());
+			} else if (REL::Module::IsAE()) {
+				const auto target = REL::Relocation(REL::Offset(0x9D5760 + 0xBA5));
+				util::write_thunk_call<VirtualMachineCtorHook>(target.address());
+
+				logger::info("VirtualMachineCtorHook hooked at address {:x}", target.address());
+				logger::info("VirtualMachineCtorHook hooked at offset {:x}", target.offset());
+			}
 		}
 	};
 

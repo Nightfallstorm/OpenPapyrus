@@ -12,6 +12,7 @@ namespace Source::BSScript::Internal
 		docString = "";
 		autoStateName = "";
 		// TODO: Hashmap deallocated here appear to break when clearing/dtoring manually
+		BREADCRUMB()
 		CALL(0x1287580, void, LinkedType*)(this);
 	}
 }

@@ -149,7 +149,7 @@
       }
     },
     {
-      "name": "build-debug-linux-se",
+      "name": "build-debug-linux-flatrim",
       "inherits": [
         "buildtype-debug",
         "architecture-x64",
@@ -157,13 +157,13 @@
         "generator-ninja",
         "compiler-linux-clangcl",
         "packaging-vcpkg-linux-clangcl",
-        "runtimes-se",
+        "runtimes-flatrim",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/debug-linux-se"
+      "binaryDir": "${sourceDir}/build/debug-linux-flatrim"
     },
     {
-      "name": "build-relwithdebinfo-linux-se",
+      "name": "build-relwithdebinfo-linux-flatrim",
       "inherits": [
         "buildtype-relwithdebinfo",
         "architecture-x64",
@@ -171,22 +171,22 @@
         "generator-ninja",
         "compiler-linux-clangcl",
         "packaging-vcpkg-linux-clangcl",
-        "runtimes-se",
+        "runtimes-flatrim",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/relwithdebinfo-linux-se"
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-linux-flatrim"
     }
   ],
   "buildPresets": [
     {
-      "name": "debug-linux-se",
+      "name": "debug-linux-flatrim",
       "displayName": "Release (Linux)",
-      "configurePreset": "build-debug-linux-se"
+      "configurePreset": "build-debug-linux-flatrim"
     },
     {
-      "name": "relwithdebinfo-linux-se",
+      "name": "relwithdebinfo-linux-flatrim",
       "displayName": "Release (Linux)",
-      "configurePreset": "build-relwithdebinfo-linux-se"
+      "configurePreset": "build-relwithdebinfo-linux-flatrim"
     }
   ]
 }

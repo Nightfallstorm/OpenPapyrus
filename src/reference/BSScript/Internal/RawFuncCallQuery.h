@@ -1,7 +1,5 @@
 #pragma once
 
-#include "../ObjectTypeInfo.h"
-
 namespace Source::BSScript::Internal
 {
 	using namespace RE;
@@ -15,7 +13,7 @@ namespace Source::BSScript::Internal
 		explicit RawFuncCallQuery(CallType callType, const BSTSmartPointer<ObjectTypeInfo>& objType, BSFixedString name, Variable& self, const BSScrapArray<Variable>& a_args);
 
 		// override (IFuncCallQuery)
-		bool GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, Variable& a_obj, BSScrapArray<Variable>& a_arg) override;  // 01
+		bool GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<ObjectTypeInfo>& a_objType, BSFixedString& a_name, Variable& a_obj, BSScrapArray<Variable>& a_arg) override;  // 01
 
 		// members
 		CallType                        callType; // 10

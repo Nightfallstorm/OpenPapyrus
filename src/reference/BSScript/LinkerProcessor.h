@@ -1,11 +1,11 @@
 #pragma once
 #include "IObjectProcessor.h"
-#include "ObjectTypeInfo.h"
 #include "Internal/LinkedType.h"
 
 namespace Source::BSScript
 {
 	using namespace RE;
+	using namespace RE::BSScript;
 
 	class LinkerProcessor : public IObjectProcessor
 	{

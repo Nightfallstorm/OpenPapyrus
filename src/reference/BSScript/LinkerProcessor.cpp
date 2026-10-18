@@ -1,6 +1,5 @@
 #include "LinkerProcessor.h"
 
-#include "ObjectTypeInfo.h"
 #include "Internal/LinkedType.h"
 #include "reference/Stub.h"
 #include "reference/TLSTaskFlagGuard.h"
@@ -36,6 +35,9 @@ namespace Source::BSScript
 
 	bool LinkerProcessor::Process(const BSFixedString& a_className)
 	{
+		if (REL::Module::IsAE()) {
+			return CALL(0x14de9a0, bool, LinkerProcessor*, const BSFixedString&)(this, a_className);
+		}
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::TaskFlag::unk17);
 		if (!loader) {
 			char message[0x400];

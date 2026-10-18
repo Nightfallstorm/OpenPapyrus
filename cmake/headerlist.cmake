@@ -9,7 +9,6 @@ set(headers ${headers}
 	src/reference/BSScript/Internal/RawFuncCallQuery.h
 	src/reference/BSScript/Internal/VirtualMachine.h
 	src/reference/BSScript/LinkerProcessor.h
-	src/reference/BSScript/ObjectTypeInfo.h
 	src/reference/BSScript/Util.h
 	src/reference/Stub.h
 	src/reference/TLSTaskFlagGuard.h

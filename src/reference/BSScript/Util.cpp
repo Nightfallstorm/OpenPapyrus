@@ -15,8 +15,16 @@ namespace Source::BSScript
 		vsnprintf(rawMessage, sizeof(rawMessage), format, args);
 		va_end(args);
 
-		CALL(0x1240A50, void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(
-			a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
+		if (REL::Module::IsSE()) {
+			CALL(0x1240A50, void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(
+	a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
+		} else if (REL::Module::IsAE()) {
+			CALL(0x149ab10, void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(
+	a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
+		} else {
+			util::report_and_fail("FormatAndPostError not reversed yet");
+		}
+
 
 		a_logger->PostErrorImpl(formattedMessage, a_severity);
 	}
@@ -131,7 +139,12 @@ namespace Source::BSScript
 
 	void FormatVariableValueName(const RE::BSScript::Variable& a_variable, [[maybe_unused]] RE::BSScript::IVirtualMachine* a_vm, char* buffer, size_t bufferSize, bool unk, bool unk2)
 	{
-		return CALL(0x1236A10, void, const RE::BSScript::Variable&, char*, uint32_t, bool, bool)(a_variable, buffer, bufferSize, unk, unk2);
+		// TODO:
+		if (REL::Module::IsSE()) {
+			return CALL(0x1236A10, void, const RE::BSScript::Variable&, char*, uint32_t, bool, bool)(a_variable, buffer, bufferSize, unk, unk2);
+		} else if (REL::Module::IsAE()) {
+			return CALL(0x14915c0, void, const RE::BSScript::Variable&, char*, uint32_t, bool, bool)(a_variable, buffer, bufferSize, unk, unk2);
+		}
 
 		util::report_and_fail("FormatVariableValueName is not implemented for this type of variable");
 		// TODO: Finish
