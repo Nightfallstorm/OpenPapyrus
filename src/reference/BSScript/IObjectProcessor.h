@@ -9,7 +9,7 @@ namespace Source::BSScript
 	class IObjectProcessor
 	{
 	public:
-		virtual ~IObjectProcessor();  // 00
+		virtual ~IObjectProcessor() = default;  // 00
 
 		// add
 		virtual IObjectProcessor* Clone() = 0;                                   // 01

@@ -434,7 +434,7 @@ namespace Source::BSScript::Internal
 			const auto leftFloat = left.GetFloat();
 			const auto rightFloat = right.GetFloat();
 			const auto rawResult = leftFloat - rightFloat;
-			if (rawResult <= FLOAT_MINIMUM) {
+			if (fabs(rawResult) <= FLOAT_MINIMUM) {
 				return 0;
 			}
 			if (rawResult > 0) {
@@ -470,7 +470,7 @@ namespace Source::BSScript::Internal
 
 			// TODO: LockGuard over manual locking/unlocking
 			leftArray->getLock().Lock();
-			rightArray->getLock().Unlock();
+			rightArray->getLock().Lock();
 			std::int32_t compareResult = 0;
 			for (size_t i = 0; i < leftArray->size(); i++) {
 				auto leftValue = leftArray->operator[](i);
@@ -709,7 +709,8 @@ namespace Source::BSScript::Internal
 				const bool sourceHasNoObject = a_variable.IsNoneObject() || (a_variable.IsObject() && a_variable.GetObject() == nullptr);
 
 				if (resetOnMismatch || sourceHasNoObject) {
-					destVariable->ResetValue();
+					// Reset value, keep type
+					*destVariable = Variable(destVariable->GetType());
 				} else {
 					*destVariable = a_variable;
 				}
@@ -778,8 +779,7 @@ namespace Source::BSScript::Internal
 		{
 			if (sourceType == TypeInfo::RawType::kNone || (sourceVar.IsObject() && sourceVar.GetObject() == nullptr)) {
 				// None value, but retains target type
-				a_result.SetObject(nullptr, targetType.GetRawType());
-				a_result.ResetValue();
+				a_result = Variable(targetType);
 				return a_result;
 			}
 
@@ -793,8 +793,7 @@ namespace Source::BSScript::Internal
 				}
 
 				// None value, but retains target type
-				a_result.SetObject(sourceVar.GetObject(), targetType.GetRawType());
-				a_result.ResetValue();
+				a_result = Variable(targetType);
 				return a_result;
 			}
 			// All other types fall through to error
@@ -1875,6 +1874,7 @@ namespace Source::BSScript::Internal
 
 			if (!itemToSearchVar.IsNoneObject() && itemToSearchVar.GetType() != outVariablePtr->GetArray()->type_info()) {
 				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Type of element to find doesn't match array element type");
+				return;
 			}
 
 			auto array = outVariablePtr->GetArray();

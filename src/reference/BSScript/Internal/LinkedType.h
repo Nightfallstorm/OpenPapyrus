@@ -10,7 +10,7 @@ namespace Source::BSScript::Internal
 		~LinkedType();
 
 		// members
-		bool unk1;
+		bool valid;
 		BSFixedString className;
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> parentTypeInfo;
 		uint32_t userFlags;
@@ -19,8 +19,8 @@ namespace Source::BSScript::Internal
 		BSTScrapHashMap<BSFixedString, RE::BSScript::TypeInfo> variableTypeMap;
 		BSTScrapHashMap<BSFixedString, uint64_t> variableFlagsMap;
 		BSTScrapHashMap<BSFixedString, uint32_t> variableSlotMap;
-		BSTScrapHashMap<UnkKey, UnkValue> unk14;
-		BSTScrapHashMap<UnkKey, UnkValue> unk15;
+		BSTScrapHashMap<UnkKey, UnkValue> properties;
+		BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction>> staticFunctions;
 		BSTScrapHashMap<UnkKey, UnkValue> unk16;
 		BSTScrapHashMap<BSFixedString, UnkValue> unk17;
 		BSFixedString autoStateName;

@@ -20,6 +20,8 @@ namespace Source::BSScript
 		void SetLoader(RE::BSScript::ILoader* a_loader) override;
 		bool Process(const BSFixedString& a_className) override;
 
+		bool ConvertVariableType(const BSFixedString& a_typeName, TypeInfo& a_outType);
+
 		// members
 		RE::BSScript::IVirtualMachine* vm;                                                   // 08
 		RE::BSScript::ErrorLogger* errorHandler;                                             // 10
@@ -32,10 +34,15 @@ namespace Source::BSScript
 
 		TES_HEAP_REDEFINE_NEW()
 	private:
+		// TODO: Sort by address to keep properly organized
 		void LoadAndLinkClass(BSFixedString& a_className, bool relink);
 		bool LinkParentClass(Internal::LinkedType& a_linkedType, BSFixedString& a_parentClassName);
 		bool ConvertObjectVariables(RE::BSScript::UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
-		bool ConvertProperties(RE::BSScript::UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
+
+		bool ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
+
+		// TODO: Supposed to be part of `UnlinkedTypes::Function`
+		static bool ConvertFunction(UnlinkedTypes::Function* a_this, UnlinkedTypes::Object& a_obj, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, void* a_unkSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint16_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction);
 	};
 
 	static_assert(sizeof(LinkerProcessor) == 0x90);

@@ -30,7 +30,6 @@ namespace Source::BSScript::Internal
 			// members
 			BSTSmartPointer<Object> obj;       // 00
 			std::uint32_t           refCount;  // 08
-			std::uint32_t           pad0C;     // 0C
 		};
 		static_assert(sizeof(QueuedUnbindRefs) == 0x10);
 
@@ -50,7 +49,8 @@ namespace Source::BSScript::Internal
 
 		~VirtualMachine() override
 		{
-			STUB_PENDING_RE()
+			BREADCRUMB()
+			// Should only trigger when quitting the game, no need for any special cleanup logic
 		}
 
 		explicit VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
@@ -61,7 +61,7 @@ namespace Source::BSScript::Internal
 		RE_COMPLETE void SetLinkedCallback(ILoader* a_callback) override;
 		void TraceStack(const char* a_str, VMStackID a_stackID, Severity a_severity) override;
 		// 14b0ab0 for AE 1.7 1257700 for SE
-		STUB_VFUNC(0x14b0ab0, void, VirtualMachine, FormatAndPostMessage, const char*, Severity)
+		STUB_VFUNC(0x1257700, void, VirtualMachine, FormatAndPostMessage, const char*, Severity)
 		void Update(float a_budget) override;
 		void UpdateTasklets(float a_budget) override;
 		RE_COMPLETE void SetOverstressed(bool a_set) override;
@@ -83,11 +83,8 @@ namespace Source::BSScript::Internal
 		{
 			STUB_PENDING_RE()
 		}
-		bool CreateObject1([[maybe_unused]] const BSFixedString& a_className, [[maybe_unused]] void* data, [[maybe_unused]] BSTSmartPointer<Object>&) override
-		{
-			STUB_PENDING_RE()
-		}
-		bool CreateObject2(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result) override;
+		bool CreateObjectWithProperties(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result) override;
+		bool CreateObjectWithoutProperties(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result) override;
 		bool CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr) override;
 		bool CreateArray2(TypeInfo::RawType a_elementTypeID, const BSFixedString& a_className, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr) override;
 		bool BindNativeMethod(IFunction* a_nativeFunc) override;
@@ -109,22 +106,13 @@ namespace Source::BSScript::Internal
 		bool GetVariableValue1(const BSTSmartPointer<Object>& a_obj, std::uint32_t a_index, Variable& a_out) const override;
 		bool GetVariableValue2(VMHandle a_handle, const BSFixedString& a_className, std::int32_t a_variableIndex, Variable& a_out) const override;
 		void SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args) override;
-		void SendEventAll([[maybe_unused]] const BSFixedString& a_eventName, [[maybe_unused]] IFunctionArguments* a_args) override
-		{
-			STUB_PENDING_RE()
-		}
-		bool DispatchStaticCall([[maybe_unused]] const BSFixedString& a_className, [[maybe_unused]] const BSFixedString& a_fnName, [[maybe_unused]] IFunctionArguments* a_args, [[maybe_unused]] BSTSmartPointer<IStackCallbackFunctor>& a_result) override
-		{
-			STUB_PENDING_RE()
-		}
+		void SendEventAll(const BSFixedString& a_eventName, IFunctionArguments* a_args) override;
+		bool DispatchStaticCall(const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
 		bool DispatchMethodCall1(BSTSmartPointer<Object>& a_obj, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
 		bool DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
 
 		// TODO: Args need reversing
-		bool DispatchUnboundMethodCall(void) override {
-			STUB_PENDING_RE()
-			return false;
-		}
+		bool DispatchUnboundMethodCall(VMHandle a_handle, void* unk, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
 		bool IsWaitingOnLatent(VMStackID a_stackID) const override;
 		void ReturnFromLatent(VMStackID a_stackID, const Variable& a_val) override;
 		RE_COMPLETE ErrorLogger* GetErrorLogger() override;
@@ -146,11 +134,7 @@ namespace Source::BSScript::Internal
 		void RemoveAllBoundObjects(VMHandle a_handle) override;
 		void RemoveAllDiskLoadedBoundObjects(VMHandle a_handle) override;
 		void HandleCObjectDeletion(VMHandle a_handle) override;
-		void UnbindObject([[maybe_unused]] const BSTSmartPointer<Object>& a_objPtr) override
-		{
-			// TODO: Unbind object calls into `ObjectBindPolicy` on unknown vfuncs, difficult to RE at this time
-			STUB_PENDING_RE()
-		}
+		void UnbindObject([[maybe_unused]] const BSTSmartPointer<Object>& a_objPtr) override;
 		bool CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr) override;
 		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, bool a_arg3) override;
 
@@ -174,16 +158,10 @@ namespace Source::BSScript::Internal
 		void CleanupObjects() override;
 		void DropAllRunningData() override;
 		RE_COMPLETE Object* Unk_08(Object* a_obj) override;
-		void Unk_09(void) override
-		{
-			STUB_PENDING_RE()
-		}
+		RE_COMPLETE void Unk_09(void) override;
 		bool GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out) override;
 		RE_COMPLETE Array* Unk_0B(Array* a_array) override;
-		void Unk_0C(void) override
-		{
-			STUB_PENDING_RE()
-		}
+		RE_COMPLETE void Unk_0C(void) override;
 		bool GetSavedArray(VMHandle a_handle, BSTSmartPointer<Array>& a_out) override;
 		bool ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle) override;
 		bool GetStackByID(VMStackID a_stackID, BSTSmartPointer<Stack>& a_out) override;
@@ -208,7 +186,8 @@ namespace Source::BSScript::Internal
 
 		FunctionCallStatus AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets);
 		bool AttemptFunctionReturn(BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets);
-		bool SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) const;
+		// DIVERGENCE: Original returns `bool` type, but is always true. Simplifying to `void` prevents needing additional branching for the unreachable `false` case
+		void SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) const;
 		RE_COMPLETE void PushTask(CodeTasklet* a_tasklet);
 		void FreezeStack(const BSTSmartPointer<Stack>& a_stack);
 		void QueueReturn(const BSTSmartPointer<Stack>& a_stack);

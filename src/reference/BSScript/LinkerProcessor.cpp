@@ -1,10 +1,9 @@
 #include "LinkerProcessor.h"
 
+#include "Util.h"
 #include "Internal/LinkedType.h"
 #include "reference/Stub.h"
 #include "reference/TLSTaskFlagGuard.h"
-
-#include <catch2/generators/catch_generators.hpp>
 
 namespace Source::BSScript
 {
@@ -27,6 +26,7 @@ namespace Source::BSScript
 		const auto originalFlag = GetStaticTLSData()->taskFlag;
 		GetStaticTLSData()->taskFlag = 0x14;
 		const auto newLinkerProcessor = new LinkerProcessor(errorHandler, classMap);
+		newLinkerProcessor->loader = loader;
 		GetStaticTLSData()->taskFlag = originalFlag;
 		return newLinkerProcessor;
 	}
@@ -101,62 +101,60 @@ namespace Source::BSScript
 			// ObjectTypeInfo::Clear(bool)
 			CALL(0x12386d0, void, RE::BSScript::ObjectTypeInfo*, bool)(objectTypeInfo.get(), true);
 			Internal::LinkedType linkedType{};
-			linkedType.unk1 = false;
+			linkedType.valid = false;
 			linkedType.className = a_className;
 			linkedType.userFlags = 0;
 
 			objectTypeInfo->linkedValid = ObjectTypeInfo::LinkValidState::kCurrentlyLinking;
-			RE::BSScript::UnlinkedTypes::Object unlinkedObject{};
-			// BSScript::UnlinkedTypes::Object constructor
-			CALL(0x128CCE0, void, RE::BSScript::UnlinkedTypes::Object*)(&unlinkedObject);
-			bool success = this->loader->GetClass(a_className.c_str(), unlinkedObject);
+			const auto unlinkedObject = UnlinkedTypes::Object::Create();
+			bool success = this->loader->GetClass(a_className.c_str(), *unlinkedObject);
 			if (!success) {
-				linkedType.unk1 = false;
+				linkedType.valid = false;
 			} else {
-				linkedType.unk1 = true;
-				linkedType.unk1 &= LinkParentClass(linkedType, unlinkedObject.parentClassName);
-				linkedType.userFlags = unlinkedObject.userFlags;
-				linkedType.docString = unlinkedObject.docString;
-				linkedType.autoStateName = unlinkedObject.autoStateName;
+				linkedType.valid = true;
+				linkedType.valid &= LinkParentClass(linkedType, unlinkedObject->parentClassName);
+				linkedType.userFlags = unlinkedObject->userFlags;
+				linkedType.docString = unlinkedObject->docString;
+				linkedType.autoStateName = unlinkedObject->autoStateName;
 				linkedType.userFlagMap.clear();
-				for (const auto& [flag, data] : unlinkedObject.userFlagMap) {
+				for (const auto& [flag, data] : unlinkedObject->userFlagMap) {
 					linkedType.userFlagMap.emplace(flag, data);
 				}
 				// BSScript::LinkerProcessor::ConvertObjectVariables
-				linkedType.unk1 &= ConvertObjectVariables(unlinkedObject, linkedType);
+				linkedType.valid &= ConvertObjectVariables(*unlinkedObject, linkedType);
 
 				// Logic looks to be pre-emptive hashmap reservation, but requires private member access
 				// Probably safe to keep commented out, at cost of some performance during link time
 				// ReverseImpl_14128E90(linkedType.unk16, (unlinkedObject.properties.size() * 2 - unlinkedObject.memberFunctions.free))
-				linkedType.unk16.reserve(unlinkedObject.properties.size());
+				linkedType.unk16.reserve(unlinkedObject->properties.size());
 
 				// BSScript::LinkerProcessor::ConvertProperties
 				//linkedType.unk1 &= ConvertProperties(unlinkedObject, linkedType);
-				linkedType.unk1 &= CALL(0x12896E0, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(this, &unlinkedObject, &linkedType);
+				linkedType.valid &= CALL(0x12896E0, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(this, unlinkedObject, &linkedType);
 
 				// BSScript::LinkerProcessor::ConvertStaticFunctions
-				linkedType.unk1 &= CALL(0x1289EC0, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(
-					this, &unlinkedObject, &linkedType);
+				linkedType.valid &= ConvertStaticFunction(*unlinkedObject, linkedType);
 
 				// BSScript::LinkerProcessor::ConvertState <- using `sEmptyStateNameC_1431D0C58
 				const auto emptyString = BSFixedString("");
-				linkedType.unk1 &= CALL(0x128A250, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, BSFixedString, Internal::LinkedType*)(
-					this, &unlinkedObject, emptyString, &linkedType);
+				linkedType.valid &= CALL(0x128A250, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, BSFixedString, Internal::LinkedType*)(
+					this, unlinkedObject, emptyString, &linkedType);
 				/*
 				*+0x37e                BSTHashMap::ReverseImpl_14128e2f0(this: &linkedType.unk17._pad_08,
 				+0x37e                    unlinkedObject.stateMap._capacity - unlinkedObject.stateMap._free)
 				*/
 
-				for (const auto& [stateName, functionMap] : unlinkedObject.stateMap) {
+				for (const auto& [stateName, functionMap] : unlinkedObject->stateMap) {
 					// BSScript::LinkerProcessor::ConvertState
-					linkedType.unk1 &= CALL(0x128A250, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, BSFixedString, Internal::LinkedType*)(
-						this, &unlinkedObject, stateName, &linkedType);
+					linkedType.valid &= CALL(0x128A250, bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, BSFixedString, Internal::LinkedType*)(
+						this, unlinkedObject, stateName, &linkedType);
 				}
 
 				if (objectTypeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid) {
-					objectsToTypecheck.push_back(unlinkedObject.className);
+					objectsToTypecheck.push_back(unlinkedObject->className);
 				}
 			}
+			delete unlinkedObject;
 			// BSScript::ObjectTypeInfo::CopyFromLinkedType
 			CALL(0x1238E00, void, RE::BSScript::ObjectTypeInfo*, Internal::LinkedType*, RE::BSScript::ErrorLogger*)(
 				objectTypeInfo.get(), &linkedType, errorHandler);
@@ -253,8 +251,7 @@ namespace Source::BSScript
 
 			RE::BSScript::TypeInfo declaredType;
 			// LinkerProcessor::ConvertVariableType
-			const bool convertVariableTypeResult = CALL(0x12877C0, bool, BSScript::LinkerProcessor*, BSFixedString&, RE::BSScript::TypeInfo& declaredType)(
-				this, typeName, declaredType);
+			const bool convertVariableTypeResult = ConvertVariableType(typeName, declaredType);
 
 			if (!convertVariableTypeResult) {
 				char message[0x400];
@@ -336,5 +333,148 @@ namespace Source::BSScript
 		}
 
 		return result;
+	}
+
+	namespace
+	{
+		// TODO: Use the CLIB type over this temporary one
+		class LinkerConvertTypeFunctor : public UnlinkedTypes::ConvertTypeFunctor
+		{
+		public:
+			~LinkerConvertTypeFunctor() override = default; // 00
+
+			explicit LinkerConvertTypeFunctor(LinkerProcessor* a_linkerProcessor) :
+				linker(a_linkerProcessor) {}
+
+			bool ConvertVariableType(BSFixedString* a_typeAsString, TypeInfo& a_typeOut) override
+			{
+				return linker->ConvertVariableType(*a_typeAsString, a_typeOut);
+			}; // 01 - This just jumps to LinkerProcessor::ConvertVariableType
+
+			// members
+			LinkerProcessor* linker; // 08
+		};
+	}
+
+	static_assert(sizeof(LinkerConvertTypeFunctor) == 0x10);
+
+	bool LinkerProcessor::ConvertVariableType(const BSFixedString& a_typeName, TypeInfo& a_outType)
+	{
+		static const BSFixedString kNone("NONE");
+		static const BSFixedString kString("STRING");
+		static const BSFixedString kInt("INT");
+		static const BSFixedString kFloat("FLOAT");
+		static const BSFixedString kBool("BOOL");
+
+		BSFixedString baseName = a_typeName;
+		bool isArray = false;
+		if (a_typeName.contains("[]")) {
+			isArray = true;
+			baseName = std::string(a_typeName.c_str(), a_typeName.length() - 2);
+		}
+
+		if (baseName == kNone) {
+			a_outType = TypeInfo{};
+			return true;
+		}
+		if (baseName == kString) {
+			a_outType = TypeInfo(isArray ? TypeInfo::RawType::kStringArray : TypeInfo::RawType::kString);
+			return true;
+		}
+		if (baseName == kInt) {
+			a_outType = TypeInfo(isArray ? TypeInfo::RawType::kIntArray : TypeInfo::RawType::kInt);
+			return true;
+		}
+		if (baseName == kFloat) {
+			a_outType = TypeInfo(isArray ? TypeInfo::RawType::kFloatArray : TypeInfo::RawType::kFloat);
+			return true;
+		}
+		if (baseName == kBool) {
+			a_outType = TypeInfo(isArray ? TypeInfo::RawType::kBoolArray : TypeInfo::RawType::kBool);
+			return true;
+		}
+
+		// Custom class
+		BSTSmartPointer<ObjectTypeInfo> resolvedType = nullptr;
+
+		if (const auto it = classMap->find(baseName); it != classMap->end() && it->second != nullptr) {
+			resolvedType = it->second;
+		} else {
+			resolvedType = BSTSmartPointer(new ObjectTypeInfo(baseName));
+			classMap->emplace(baseName, resolvedType);
+			processQueue.push_back(baseName);
+		}
+
+		if (resolvedType && resolvedType->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedInvalid) {
+			a_outType = TypeInfo{};
+			return false;
+		}
+
+		auto typePtr = static_cast<std::uintptr_t>(resolvedType->GetRawType());
+		if (isArray) {
+			typePtr = typePtr |= 1;
+		}
+		a_outType = TypeInfo(static_cast<TypeInfo::RawType>(typePtr));
+		return true;
+	}
+
+	bool LinkerProcessor::ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType)
+	{
+		a_linkedType.staticFunctions.reserve(a_unlinkedObject.staticFunctions.size());
+
+		bool result = true;
+
+		for (auto& [fnName, function] : a_unlinkedObject.staticFunctions) {
+			// find debug info for this static function, if the object was compiled with it
+			auto findDebugInfo = [&]() -> BSScrapArray<uint16_t>* {
+				if (!static_cast<bool>(a_unlinkedObject.loadDebugInformation)) {
+					return nullptr;
+				}
+				for (const auto& info : a_unlinkedObject.functionDebugInfoList) {
+					if (info->className == a_unlinkedObject.className &&
+					    info->stateName.empty() &&
+					    info->functionName == fnName &&
+					    info->functionType == function->isPropertyFunction) {
+						return &info->instructionLineNumbers;
+					}
+				}
+				return nullptr;
+			};
+
+			// "just calls ConvertVariableType when invoked" -- injected so ConvertFunction can resolve
+			// the return type, every parameter's type, and every local variable's type without needing
+			// a direct dependency on LinkerProcessor itself
+			auto typeFunctor = LinkerConvertTypeFunctor(this);
+
+			BSTSmartPointer<IFunction> convertedFunction;
+			bool converted = ConvertFunction(
+				function,         // this -- the UnlinkedTypes::Function being converted
+				a_unlinkedObject, // a_className's owning object
+				a_unlinkedObject.className,
+				"",           // a_stateName -- static functions live in the empty state
+				fnName,       // a_functionName
+				nullptr,      // variable slot map -- static functions have no `self`
+				&typeFunctor, // type-name -> TypeInfo resolver, called once per return/param/local type
+				findDebugInfo(),
+				errorHandler,
+				convertedFunction);
+
+			if (!converted) {
+				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Unable to link types associated with static function "%s" on object "%s".)", fnName.c_str(), a_unlinkedObject.className.c_str());
+				result = false;
+			} else if (result) {
+				a_linkedType.staticFunctions.emplace(fnName, convertedFunction);
+			}
+		}
+
+		return result;
+	}
+
+	// TODO
+	bool LinkerProcessor::ConvertFunction(UnlinkedTypes::Function* a_this, UnlinkedTypes::Object& a_obj, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, void* a_unkSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint16_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction)
+	{
+		using func_t = decltype(&LinkerProcessor::ConvertFunction);
+		static REL::Relocation<func_t> func{ REL::Offset(0x1282A30) };
+		return func(a_this, a_obj, a_typeName, a_stateName, a_fnName, a_unkSlotMap, a_functor, a_debugLines, a_logger, a_convertedFunction);
 	}
 }

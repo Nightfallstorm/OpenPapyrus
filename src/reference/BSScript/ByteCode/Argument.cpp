@@ -87,7 +87,7 @@ namespace Source::BSScript::ByteCode
 		case Type::kString:
 		{
 			// Read 62 bits to establish the string ptr, than shift it to a full 64-bit pointer
-			// Consequently, this means all strings have to be 8-byte aligned which is the case anyway
+			// Consequently, this means all strings have to be 4-byte aligned which is the case anyway
 			const auto* stringPtr = reinterpret_cast<const char*>(reader.readRawBits(62) << 2);
 			value.string = stringPtr;
 			break;
