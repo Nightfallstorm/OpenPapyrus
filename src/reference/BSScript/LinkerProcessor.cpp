@@ -5,6 +5,41 @@
 #include "reference/Stub.h"
 #include "reference/TLSTaskFlagGuard.h"
 
+namespace
+{
+	template <typename T>
+	void SortByName(T* array, std::uint32_t count)
+	{
+		std::sort(array, array + count, [](const T& a, const T& b) {
+			return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
+		});
+	}
+
+	template <typename T>
+	void SortFuncByName(T* array, std::uint32_t count)
+	{
+		std::sort(array, array + count, [](const T& a, const T& b) {
+			return _stricmp(a.func->GetName().c_str(), b.func->GetName().c_str()) < 0;
+		});
+	}
+
+	// Writes the low `width` bits of `value` into `buffer`, starting at bit `bitPos`
+	// (little-endian within each 64-bit word, matching the engine's packing).
+	void WriteBits(std::uint64_t* buffer, std::uint64_t bitPos, std::uint64_t value, std::uint32_t width)
+	{
+		const std::uint64_t mask = (1ull << width) - 1;  // width is at most 63 (variableUserFlagCount is a 6-bit field), so no shift-by-64 case exists
+		value &= mask;
+
+		const std::uint32_t wordIndex = static_cast<std::uint32_t>(bitPos >> 6);
+		const std::uint32_t bitInWord = static_cast<std::uint32_t>(bitPos & 0x3f);
+
+		buffer[wordIndex] = (buffer[wordIndex] & ~(mask << bitInWord)) | (value << bitInWord);
+
+		if (bitInWord + width > 64) {
+			buffer[wordIndex + 1] = (buffer[wordIndex + 1] & ~(mask >> (64 - bitInWord))) | (value >> (64 - bitInWord));
+		}
+	}
+}
 namespace Source::BSScript
 {
 	LinkerProcessor::~LinkerProcessor()
@@ -126,7 +161,7 @@ namespace Source::BSScript
 				// Logic looks to be pre-emptive hashmap reservation, but requires private member access
 				// Probably safe to keep commented out, at cost of some performance during link time
 				// ReverseImpl_14128E90(linkedType.unk16, (unlinkedObject.properties.size() * 2 - unlinkedObject.memberFunctions.free))
-				linkedType.unk16.reserve(unlinkedObject->properties.size());
+				linkedType.memberFunctionsMap.reserve(unlinkedObject->properties.size());
 
 				// BSScript::LinkerProcessor::ConvertProperties
 				//linkedType.unk1 &= ConvertProperties(unlinkedObject, linkedType);
@@ -155,9 +190,7 @@ namespace Source::BSScript
 				}
 			}
 			delete unlinkedObject;
-			// BSScript::ObjectTypeInfo::CopyFromLinkedType
-			CALL(0x1238E00, void, RE::BSScript::ObjectTypeInfo*, Internal::LinkedType*, RE::BSScript::ErrorLogger*)(
-				objectTypeInfo.get(), &linkedType, errorHandler);
+			CopyFromLinkedType(objectTypeInfo, linkedType, errorHandler);
 		}
 	}
 
@@ -227,7 +260,7 @@ namespace Source::BSScript
 
 		a_linkedType.variableTypeMap.reserve(variableCount);
 		a_linkedType.variableFlagsMap.reserve(variableCount);
-		a_linkedType.initialValueMap.reserve(initialValueCount);
+		a_linkedType.initialValuesMap.reserve(initialValueCount);
 
 		BSTArray<BSFixedString> declaredNames;
 		declaredNames.reserve(variableCount);
@@ -302,7 +335,7 @@ namespace Source::BSScript
 				a_linkedType.variableFlagsMap.emplace(variableName, variableFlags);
 
 			if (initialValue.IsType(declaredType) && !initialValue.IsNoneObject())
-				a_linkedType.initialValueMap.emplace(variableName, initialValue);
+				a_linkedType.initialValuesMap.emplace(variableName, initialValue);
 
 			declaredNames.push_back(variableName);
 		}
@@ -420,7 +453,7 @@ namespace Source::BSScript
 
 	bool LinkerProcessor::ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType)
 	{
-		a_linkedType.staticFunctions.reserve(a_unlinkedObject.staticFunctions.size());
+		a_linkedType.staticFunctionsMap.reserve(a_unlinkedObject.staticFunctions.size());
 
 		bool result = true;
 
@@ -463,7 +496,7 @@ namespace Source::BSScript
 				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Unable to link types associated with static function "%s" on object "%s".)", fnName.c_str(), a_unlinkedObject.className.c_str());
 				result = false;
 			} else if (result) {
-				a_linkedType.staticFunctions.emplace(fnName, convertedFunction);
+				a_linkedType.staticFunctionsMap.emplace(fnName, convertedFunction);
 			}
 		}
 
@@ -476,5 +509,323 @@ namespace Source::BSScript
 		using func_t = decltype(&LinkerProcessor::ConvertFunction);
 		static REL::Relocation<func_t> func{ REL::Offset(0x1282A30) };
 		return func(a_this, a_obj, a_typeName, a_stateName, a_fnName, a_unkSlotMap, a_functor, a_debugLines, a_logger, a_convertedFunction);
+	}
+
+	void LinkerProcessor::CopyFromLinkedType(BSTSmartPointer<ObjectTypeInfo>& a_this, Internal::LinkedType& a_linkedType, ErrorLogger* a_errorLogger)
+	{
+		if (a_this->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedInvalid || a_this->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid) {
+			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError, R"(error: Trying to link class %s that's already linked. Ignoring second attempt. Use Clear(true) if you really want to replace the data.)", a_this->name.c_str());
+			return;
+		}
+
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk17);
+		auto originalData = a_this->GetUnlinkedFunctionIter();
+		a_this->data = nullptr;
+
+		a_this->parentTypeInfo = a_linkedType.parentTypeInfo;
+		BSScrapArray<BSFixedString> userFlagNamesByBitIndex;
+		userFlagNamesByBitIndex.reserve(a_linkedType.userFlagMap.size());
+
+		for (auto& [flagName, bitIndex] : a_linkedType.userFlagMap) {
+			const auto index = static_cast<std::uint32_t>(bitIndex);
+
+			while (userFlagNamesByBitIndex.size() <= index) {
+				userFlagNamesByBitIndex.emplace_back();
+			}
+
+			userFlagNamesByBitIndex[index] = flagName;
+		}
+
+		a_this->docString = a_linkedType.docString;
+		a_this->userFlagCount = userFlagNamesByBitIndex.size();
+		a_this->variableCount = a_linkedType.variableTypeMap.size();
+		a_this->propertyCount       = a_linkedType.propertiesMap.size();
+		a_this->staticFunctionCount = a_linkedType.staticFunctionsMap.size();
+		a_this->emptyStateMemberFunctionCount = a_linkedType.memberFunctionsMap.size();
+		a_this->namedStateCount               = a_linkedType.stateMap.size();
+		a_this->initialValueCount = a_linkedType.initialValuesMap.size();
+		a_this->autoStateIndex = a_this->namedStateCount;  // placeholder; overwritten later by the binary search for a_linkedType->autoStateName
+
+		bool allCountsFit = true;
+
+		if (a_this->userFlagCount != userFlagNamesByBitIndex.size()) {
+			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+				"error: Class %s overflowed the user flag count field while linking. The class is "
+				"marked as invalid. A programmer must adjust the bit field sizes",
+				a_this->name.c_str());
+			allCountsFit = false;
+		}
+
+		if (a_this->variableCount != a_linkedType.variableTypeMap.size()) {
+			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+				"error: Class %s overflowed the variable count field while linking. The class is "
+				"marked as invalid. A programmer must adjust the bit field sizes",
+				a_this->name.c_str());
+			allCountsFit = false;
+		}
+
+		if (a_this->propertyCount != a_linkedType.propertiesMap.size()) {
+			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+				"error: Class %s overflowed the property count field while linking. The class is "
+				"marked as invalid. A programmer must adjust the bit field sizes",
+				a_this->name.c_str());
+			allCountsFit = false;
+		}
+
+		if (a_this->staticFunctionCount != a_linkedType.staticFunctionsMap.size()) {
+			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+				"error: Class %s overflowed the static count field while linking. The class is "
+				"marked as invalid. A programmer must adjust the bit field sizes",
+				a_this->name.c_str());
+			allCountsFit = false;
+		}
+
+		if (a_this->emptyStateMemberFunctionCount != a_linkedType.memberFunctionsMap.size()) {
+			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+				"error: Class %s overflowed the empty state function count field while linking. "
+				"The class is marked as invalid. A programmer must adjust the bit field sizes",
+				a_this->name.c_str());
+			allCountsFit = false;
+		}
+
+		if (a_this->namedStateCount != a_linkedType.stateMap.size() ||
+	a_this->autoStateIndex /* still == namedStateCount here, pre-binary-search placeholder */ != a_this->namedStateCount) {
+			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+				"error: Class %s overflowed the named state count field(s) while linking. The "
+				"class is marked as invalid. A programmer must adjust the bit field sizes",
+				a_this->name.c_str());
+			allCountsFit = false;
+	}
+
+		if (a_this->initialValueCount != a_linkedType.initialValuesMap.size()) {
+			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+				"error: Class %s overflowed the initial value count field while linking. The "
+				"class is marked as invalid. A programmer must adjust the bit field sizes",
+				a_this->name.c_str());
+			allCountsFit = false;
+		}
+
+		std::uint32_t variableFlagsUnion = 0;
+		for (auto& [varName, flagsValue] : a_linkedType.variableFlagsMap) {
+			variableFlagsUnion |= flagsValue;
+		}
+
+		a_this->variableUserFlagCount = static_cast<std::uint32_t>(std::bit_width(variableFlagsUnion));
+
+		// Total data-blob size: sum of every region's slot count (*8 bytes/slot),
+		// plus the bit-packed per-variable-flags region appended at the end.
+		std::uint32_t totalDataSize =
+			((a_this->propertyCount * 3 + a_this->initialValueCount) * 3
+				+ ((a_this->namedStateCount + a_this->variableCount) << 1)
+				+ a_this->staticFunctionCount
+				+ a_this->userFlagCount
+				+ a_this->emptyStateMemberFunctionCount) << 3;
+
+		// Bit-packed variable-flags region, rounded up to a 4-byte boundary.
+		totalDataSize += ((a_this->variableCount * a_this->variableUserFlagCount) + 31) >> 3 & ~3;
+
+		for (auto& [stateName, stateFunctions] : a_linkedType.stateMap) {
+			const auto stateFunctionCount = stateFunctions->size();
+
+			if (stateFunctionCount > 0x1ff) {
+				FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+					"error: Class %s overflowed the function count field of state '%s' while "
+					"linking. The class is marked as invalid. A programmer must adjust the "
+					"bit field sizes",
+					a_this->name.c_str(), stateName.c_str());
+				allCountsFit = false;
+			}
+
+			totalDataSize += stateFunctionCount << 3;  // append this state's function-pointer slots to the running total
+		}
+
+		if (allCountsFit) {
+			a_this->data = (totalDataSize == 0) ? nullptr : RE::malloc(totalDataSize);
+			if (a_this->data) {
+				std::memset(a_this->data, 0, totalDataSize);
+			}
+
+
+			for (std::uint32_t flagIndex = 0; flagIndex < a_this->GetNumUserFlags(); ++flagIndex) {
+				auto* slot = &a_this->GetUserFlagIter()[flagIndex];
+				if (slot != nullptr) {
+					reinterpret_cast<BSFixedString&>(slot->data) = userFlagNamesByBitIndex[flagIndex];
+					if (((a_linkedType.userFlags >> flagIndex) & 1) != 0) {
+						slot->data |= ObjectTypeInfo::UserFlagInfo::kSetOnObject;
+					}
+				}
+			}
+
+			// Only region 8 has no accessor — still manual:
+			auto* variableFlagsBitArray = reinterpret_cast<std::uint64_t*>(a_this->GetNamedStateIter() + a_this->GetNumNamedStates());
+
+			auto* variableInfo = a_this->GetVariableIter();  // i_9
+
+			std::size_t index = 0;
+			for (auto& [varName, varType] : a_linkedType.variableTypeMap) {
+				variableInfo[index].name = varName;
+				variableInfo[index].type = varType;
+				++index;
+			}
+
+			if (a_this->GetNumVariables() > 1) {
+				SortByName(variableInfo, a_this->GetNumVariables());
+			}
+
+			auto* initialValueInfo = a_this->GetInitialValueIter();
+
+			index = 0;
+			for (auto& [varName, initialArg] : a_linkedType.initialValuesMap) {
+				std::uint32_t variableIndex = 0;
+				if (auto it = a_linkedType.variableSlotMap.find(varName); it != a_linkedType.variableSlotMap.end()) {
+					variableIndex = it->second;
+				}
+
+				initialValueInfo[index].variableIndex = variableIndex;
+				initialValueInfo[index].initialValue  = initialArg;
+				++index;
+			}
+
+			auto* propertyInfo = a_this->GetPropertyIter();
+
+			index = 0;
+			for (auto& [propName, propTypeInfo] : a_linkedType.propertiesMap) {
+				propertyInfo[index].name = propName;
+				propertyInfo[index].info = propTypeInfo;
+				++index;
+			}
+
+			if (a_this->GetNumProperties() > 1) {
+				SortByName(propertyInfo, a_this->GetNumProperties());
+			}
+
+			auto* globalFuncInfo = a_this->GetGlobalFuncIter();
+
+			index = 0;
+			for (auto& [funcName, func] : a_linkedType.staticFunctionsMap) {
+				globalFuncInfo[index].func = func;
+				++index;
+			}
+
+			if (a_this->GetNumGlobalFuncs() > 1) {
+				SortFuncByName(globalFuncInfo, a_this->GetNumGlobalFuncs());
+			}
+
+			auto* memberFuncInfo = a_this->GetMemberFuncIter();
+
+			index = 0;
+			for (auto& [funcName, func] : a_linkedType.memberFunctionsMap) {
+				memberFuncInfo[index].func = func;
+				++index;
+			}
+
+			if (a_this->GetNumMemberFuncs() > 1) {
+				SortFuncByName(memberFuncInfo, a_this->GetNumMemberFuncs());
+			}
+
+			if (a_this->variableUserFlagCount != 0) {
+				const std::uint32_t W = a_this->variableUserFlagCount;
+				auto* bitArray = variableFlagsBitArray;
+
+				std::uint64_t bitPos = 0;
+				for (std::uint32_t i = 0; i < a_this->GetNumVariables(); ++i) {
+					std::uint32_t flags = 0;
+					if (auto it = a_linkedType.variableFlagsMap.find(variableInfo[i].name); it != a_linkedType.variableFlagsMap.end()) {
+						flags = it->second;
+					}
+
+					WriteBits(bitArray, bitPos, flags, W);
+					bitPos += W;
+				}
+			}
+
+			auto* namedStateInfo = a_this->GetNamedStateIter();  // rcx_88
+
+			index = 0;
+			for (auto& [stateName, stateFunctions] : a_linkedType.stateMap) {
+				namedStateInfo[index].name = stateName;
+				++index;
+			}
+
+			if (a_this->GetNumNamedStates() > 1) {
+				SortByName(namedStateInfo, a_this->GetNumNamedStates());  // sub_14123b4f0
+			}
+
+			const std::uint32_t W = a_this->variableUserFlagCount;
+			const std::uint32_t byteSize = ((a_this->GetNumVariables() * W + 31) >> 3) & ~3u;
+			auto* functionCursor = reinterpret_cast<ObjectTypeInfo::NamedStateInfo::Func*>(
+	reinterpret_cast<std::byte*>(variableFlagsBitArray) + byteSize);
+
+			for (std::uint32_t i = 0; i < a_this->GetNumNamedStates(); ++i) {
+				auto& stateEntry = namedStateInfo[i];
+
+				BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction>>* stateFunctions = nullptr;
+				if (auto it = a_linkedType.stateMap.find(stateEntry.name); it != a_linkedType.stateMap.end()) {
+					stateFunctions = it->second;
+				}
+
+				const auto funcCount = stateFunctions->size();
+
+				stateEntry.memberFunctionCount  = funcCount;
+				stateEntry.memberFunctionOffset = static_cast<std::uint32_t>(
+					reinterpret_cast<std::uintptr_t>(functionCursor) - reinterpret_cast<std::uintptr_t>(&stateEntry));
+
+				std::size_t funcIndex = 0;
+				for (auto& [funcName, func] : *stateFunctions) {
+					functionCursor[funcIndex].func = func;
+					++funcIndex;
+				}
+
+				if (funcCount > 1) {
+					SortFuncByName(functionCursor, funcCount);
+				}
+
+				functionCursor += funcCount;
+			}
+
+			if (!a_linkedType.autoStateName.empty()) {
+				std::uint32_t lo = 0, hi = a_this->GetNumNamedStates();
+				const ObjectTypeInfo::NamedStateInfo* found = nullptr;
+
+				while (lo < hi) {
+					const auto mid = (lo + hi) / 2;
+					const int cmp = _stricmp(a_linkedType.autoStateName.c_str(), namedStateInfo[mid].name.c_str());
+					if (cmp < 0)       hi = mid;
+					else if (cmp == 0) { found = &namedStateInfo[mid]; break; }
+					else               lo = mid + 1;
+				}
+
+				if (found != nullptr) {
+					a_this->autoStateIndex = static_cast<std::uint32_t>(found - namedStateInfo);
+				}
+			}
+
+			if (!a_linkedType.valid) {
+				a_this->linkedValid = RE::BSScript::ObjectTypeInfo::LinkValidState::kLinkedInvalid;
+			} else {
+				a_this->linkedValid = RE::BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid;
+			}
+		} else {
+			a_this->userFlagCount = 0;
+			a_this->variableCount = 0;
+			a_this->variableUserFlagCount = 0;
+			a_this->initialValueCount = 0;
+			a_this->propertyCount = 0;
+			a_this->staticFunctionCount = 0;
+			a_this->emptyStateMemberFunctionCount = 0;
+			a_this->namedStateCount = 0;
+			a_this->autoStateIndex = 0;
+			a_this->linkedValid = ObjectTypeInfo::LinkValidState::kLinkedInvalid;
+		}
+
+		for (auto* node = originalData; node != nullptr; ) {
+			if (allCountsFit) {
+				a_this->BindNativeMethod(node->func.get(), a_errorLogger);
+			}
+			auto* next = node->next;
+			node->func = nullptr;
+			RE::free(node);
+			node = next;
+		}
 	}
 }

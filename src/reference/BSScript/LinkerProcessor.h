@@ -43,6 +43,10 @@ namespace Source::BSScript
 
 		// TODO: Supposed to be part of `UnlinkedTypes::Function`
 		static bool ConvertFunction(UnlinkedTypes::Function* a_this, UnlinkedTypes::Object& a_obj, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, void* a_unkSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint16_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction);
+
+		// TODO: Supposed to be part of `ObjectTypeInfo`
+		static void CopyFromLinkedType(BSTSmartPointer<ObjectTypeInfo>& a_this, Internal::LinkedType& a_linkedType, ErrorLogger* a_errorLogger);
+
 	};
 
 	static_assert(sizeof(LinkerProcessor) == 0x90);
