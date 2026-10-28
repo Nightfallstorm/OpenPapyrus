@@ -6,10 +6,12 @@
 #include "RE/C/CodeTasklet.h"
 #include "../../Stub.h"
 #include "reference/BSScript/LinkerProcessor.h"
-#include "RawFuncCallQuery.h"
 #include "CodeTasklet.h"
+#include "reference/BSScript/IVirtualMachine.h"
 
 #include <csignal>
+
+// #define STRICT_VM_ACCESS
 
 namespace Source::BSScript::Internal
 {
@@ -60,8 +62,11 @@ namespace Source::BSScript::Internal
 		// IVirtualMachine VFuncs
 		RE_COMPLETE void SetLinkedCallback(ILoader* a_callback) override;
 		void TraceStack(const char* a_str, VMStackID a_stackID, Severity a_severity) override;
-		// 14b0ab0 for AE 1.7 1257700 for SE
-		STUB_VFUNC(0x1257700, void, VirtualMachine, FormatAndPostMessage, const char*, Severity)
+		void FormatAndPostMessage(const char* a_message, Severity a_severity) override
+		{
+			// TODO: Flesh out properly
+			errorLogger->PostErrorImpl(a_message, a_severity);
+		}
 		void Update(float a_budget) override;
 		void UpdateTasklets(float a_budget) override;
 		RE_COMPLETE void SetOverstressed(bool a_set) override;
@@ -90,19 +95,25 @@ namespace Source::BSScript::Internal
 		bool BindNativeMethod(IFunction* a_nativeFunc) override;
 		void SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable) override;
 		void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable) override;
+#if defined(EXCLUSIVE_SKYRIM_VR)
+		void* New_1B([[maybe_unused]] std::uint64_t a_unk1, [[maybe_unused]] std::uint64_t a_unk2, [[maybe_unused]] std::uint64_t a_unk3) override
+		{
+			STUB_PENDING_RE()
+		};
+#endif
 		void ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor) override;
+#if defined(EXCLUSIVE_SKYRIM_VR)
+		void* New_1D([[maybe_unused]] std::uint64_t a_unk1, [[maybe_unused]] std::uint64_t a_unk2, [[maybe_unused]] std::uint64_t a_unk3) override
+		{
+			STUB_PENDING_RE()
+		};
+#endif
 		bool FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const override;
 		void MoveBoundObjects(VMHandle a_from, VMHandle a_to) override;
 		void ResetAllBoundObjects(VMHandle a_handle) override;
 		bool CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr) override;
-		bool SetPropertyValue([[maybe_unused]] BSTSmartPointer<Object>& a_obj, [[maybe_unused]] const char* a_propertyName, [[maybe_unused]] Variable& a_setVal) override
-		{
-			STUB_PENDING_RE()
-		}
-		bool GetPropertyValue([[maybe_unused]] BSTSmartPointer<Object>& a_obj, [[maybe_unused]]  const char* a_propertyName, [[maybe_unused]] Variable& a_getVal) override
-		{
-			STUB_PENDING_RE()
-		}
+		bool SetPropertyValue([[maybe_unused]] BSTSmartPointer<Object>& a_obj, [[maybe_unused]] const char* a_propertyName, [[maybe_unused]] Variable& a_setVal) override;
+		bool GetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, BSTSmartPointer<IStackCallbackFunctor>& a_callback) override;
 		bool GetVariableValue1(const BSTSmartPointer<Object>& a_obj, std::uint32_t a_index, Variable& a_out) const override;
 		bool GetVariableValue2(VMHandle a_handle, const BSFixedString& a_className, std::int32_t a_variableIndex, Variable& a_out) const override;
 		void SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args) override;
@@ -141,13 +152,14 @@ namespace Source::BSScript::Internal
 		// IVMSaveLoadInterface
 		void SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState) override
 		{
+			DumpRunningStacksToLog();
 			BREADCRUMB()
-			return CALL(0x125E550, void, IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)(this, a_wrapper, a_handle, a_bForceResetState);
+			return CALL(REL::VariantID(98105, 104828, 0x127dfe0).offset(), void, IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)(this, a_wrapper, a_handle, a_bForceResetState);
 		}
 		bool LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, void* UNK, void* UNK2) override
 		{
 			BREADCRUMB()
-			return CALL(0x125EA80, bool, IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, void*, void*)(this, a_wrapper, a_handle, UNK, UNK2);
+			return CALL(REL::VariantID(98106, 104829, 0x127e560).offset(), bool, IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, void*, void*)(this, a_wrapper, a_handle, UNK, UNK2);
 		}
 		void MarkSaveInvalid([[maybe_unused]] BSStorage* a_storage) override
 		{
@@ -174,13 +186,31 @@ namespace Source::BSScript::Internal
 		bool CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet) override;
 
 		// IVMDebugInterface
-		void DumpRunningStacksToLog() override
+		void DumpRunningStacksToLog() override;
+
+#ifdef STRICT_VM_ACCESS
+		// Trap logic to catch and break any VM accesses not from the source port
+		static constexpr std::size_t kPageSize  = 0x1000;
+		static constexpr std::size_t kTrapOffset = 0x80;    // first original data member (errorLogger)
+		static constexpr std::size_t kTrapSize   = 0xA000;  // round_up(0x9518 - 0x80, kPageSize)
+
+		// Object lands at (page boundary - 0x80) so originalLayoutTrap starts exactly on a page
+		static void* operator new(std::size_t a_size)
 		{
-			STUB_PENDING_RE()
+			const std::size_t total = (kPageSize - kTrapOffset + a_size + kPageSize - 1) & ~(kPageSize - 1);
+			auto* base = static_cast<std::byte*>(VirtualAlloc(nullptr, total, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+			return base ? base + (kPageSize - kTrapOffset) : nullptr;
 		}
 
-		// Use Skyrim's MemoryManager for allocation
+		static void operator delete(void* a_ptr)
+		{
+			if (a_ptr) {
+				VirtualFree(static_cast<std::byte*>(a_ptr) - (kPageSize - kTrapOffset), 0, MEM_RELEASE);
+			}
+		}
+#else
 		TES_HEAP_REDEFINE_NEW()
+#endif
 
 		// TODO: Order member funcs by address, closer to source code accuracy and likely groups functions properly together
 
@@ -216,6 +246,23 @@ namespace Source::BSScript::Internal
 
 
 		// Members
+#ifdef STRICT_VM_ACCESS
+		/*LONG CALLBACK TrapAnnotator(EXCEPTION_POINTERS* a_info)
+		{
+			const auto* record = a_info->ExceptionRecord;
+			if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2) {
+				const auto address = record->ExceptionInformation[1];
+				const auto begin   = reinterpret_cast<std::uintptr_t>(g_trappedVM->originalLayoutTrap);
+				if (address >= begin && address < begin + kTrapSize) {
+					const auto kind = record->ExceptionInformation[0];  // 0 read, 1 write, 8 execute
+					logger::critical("VM layout trap: {} of VM+0x{:X} from {}", kind == 0 ? "read" : "write",
+						address - begin + kTrapOffset, record->ExceptionAddress);
+				}
+			}
+			return EXCEPTION_CONTINUE_SEARCH;
+		}*/
+		alignas(8) std::byte originalLayoutTrap[kTrapSize];  // occupies original offsets 0x80..0xA080
+#endif
 		ErrorLogger*                                                errorLogger;                                        // 0080
 		IMemoryPagePolicy*                                          memoryPagePolicy;                                   // 0088
 		IObjectHandlePolicy*                                        handlePolicy;                                       // 0090
@@ -284,7 +331,9 @@ namespace Source::BSScript::Internal
 
 	};
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");
+#ifndef STRICT_VM_ACCESS
 	static_assert(sizeof(VirtualMachine) == 0x9518);
+#endif
 }
 
 inline RE::BSScript::IVMDebugInterface::~IVMDebugInterface() = default;

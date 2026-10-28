@@ -4,6 +4,8 @@
 
 namespace Source::BSScript
 {
+	class IVirtualMachine;
+
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, const RE::BSTSmartPointer<RE::BSScript::Stack>& a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
 	{
 		constexpr auto MAX_MESSAGE_SIZE = 0x400;
@@ -15,17 +17,8 @@ namespace Source::BSScript
 		vsnprintf(rawMessage, sizeof(rawMessage), format, args);
 		va_end(args);
 
-		if (REL::Module::IsSE()) {
-			CALL(0x1240A50, void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(
+		CALL(REL::VariantID(97701, 104444, 0x12a1560).offset(), void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(
 	a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
-		} else if (REL::Module::IsAE()) {
-			CALL(0x149ab10, void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(
-	a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
-		} else {
-			util::report_and_fail("FormatAndPostError not reversed yet");
-		}
-
-
 		a_logger->PostErrorImpl(formattedMessage, a_severity);
 	}
 
@@ -137,14 +130,10 @@ namespace Source::BSScript
 		}
 	}
 
-	void FormatVariableValueName(const RE::BSScript::Variable& a_variable, [[maybe_unused]] RE::BSScript::IVirtualMachine* a_vm, char* buffer, size_t bufferSize, bool unk, bool unk2)
+	void FormatVariableValueName(const RE::BSScript::Variable& a_variable, [[maybe_unused]] BSScript::IVirtualMachine* a_vm, char* buffer, size_t bufferSize, bool unk, bool unk2)
 	{
-		// TODO:
-		if (REL::Module::IsSE()) {
-			return CALL(0x1236A10, void, const RE::BSScript::Variable&, char*, uint32_t, bool, bool)(a_variable, buffer, bufferSize, unk, unk2);
-		} else if (REL::Module::IsAE()) {
-			return CALL(0x14915c0, void, const RE::BSScript::Variable&, char*, uint32_t, bool, bool)(a_variable, buffer, bufferSize, unk, unk2);
-		}
+		return CALL(REL::VariantID(97507, 104295, 0x126eec0).offset(), void, const RE::BSScript::Variable&, char*, uint32_t, bool, bool)(a_variable, buffer, bufferSize, unk, unk2);
+
 
 		util::report_and_fail("FormatVariableValueName is not implemented for this type of variable");
 		// TODO: Finish

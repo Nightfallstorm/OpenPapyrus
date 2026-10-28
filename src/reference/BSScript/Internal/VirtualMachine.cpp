@@ -172,30 +172,20 @@ namespace Source::BSScript::Internal
 		}
 
 		// --- TODO: These require real VTables, and CLIB-NG does not implement the VFuncs so we must do hacky workarounds for now ----
-		long long BSTCommonLLMessageQueueVtblAddr = 0;
-		if (REL::Module::IsSE()) {
-			BSTCommonLLMessageQueueVtblAddr = 0x18476C0;
-		} else if (REL::Module::IsAE()) {
-			BSTCommonLLMessageQueueVtblAddr = 0x1B298F8;
-		}
+		auto BSTCommonLLMessageQueueVtblAddr = REL::VariantID(302431, 252617, 0x18e2058);
 
 		const auto funcMsgQueuePtr = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
-		*(reinterpret_cast<void**>(&funcMsgQueue)) = REL::Relocation<void*>(REL::Offset(BSTCommonLLMessageQueueVtblAddr)).get();
+		*(reinterpret_cast<void**>(&funcMsgQueue)) = REL::Relocation<void*>(REL::Offset(BSTCommonLLMessageQueueVtblAddr.offset())).get();
 		funcMsgQueuePtr->lock = 0;
 		funcMsgQueuePtr->freeList = &funcMsgPool;
 		funcMsgQueuePtr->head = nullptr;
 		funcMsgQueuePtr->tail = &funcMsgQueuePtr->head;
 
-		long long BSTCommonStaticMessageQueueVtblAddr = 0;
-		if (REL::Module::IsSE()) {
-			BSTCommonStaticMessageQueueVtblAddr = 0x1847770;
-		} else if (REL::Module::IsAE()) {
-			BSTCommonStaticMessageQueueVtblAddr = 0x1B299A8;
-		}
+		auto BSTCommonStaticMessageQueueVtblAddr = REL::VariantID(302433, 252629, 0x18e2108);
 		std::memset(&suspendQueue1, 0, sizeof(suspendQueue1));
 		std::memset(&suspendQueue2, 0, sizeof(suspendQueue2));
-		*(reinterpret_cast<void**>(&suspendQueue1)) = REL::Relocation<void*>(REL::Offset(BSTCommonStaticMessageQueueVtblAddr)).get();
-		*(reinterpret_cast<void**>(&suspendQueue2)) = REL::Relocation<void*>(REL::Offset(BSTCommonStaticMessageQueueVtblAddr)).get();
+		*(reinterpret_cast<void**>(&suspendQueue1)) = REL::Relocation<void*>(REL::Offset(BSTCommonStaticMessageQueueVtblAddr.offset())).get();
+		*(reinterpret_cast<void**>(&suspendQueue2)) = REL::Relocation<void*>(REL::Offset(BSTCommonStaticMessageQueueVtblAddr.offset())).get();
 		// -----------------------------------------------------------------------------
 
 		uiWaitingFunctionMessages = 0;
@@ -213,10 +203,20 @@ namespace Source::BSScript::Internal
 
 		writableStringTable.indexSize = StringIndexSize::kLarge; // Table fully 0-initialized, outside of this
 
-		objectBindPolicy->vm = this;
+		objectBindPolicy->vm = reinterpret_cast<RE::BSScript::IVirtualMachine*>(this);
 		objectBindPolicy->bindInterface = static_cast<IVMObjectBindInterface*>(this);
 		initialized = true;
 		linker.vm = this;
+
+#ifdef STRICT_VM_ACCESS
+			auto* trapStart = originalLayoutTrap;
+			assert(reinterpret_cast<std::byte*>(trapStart) - reinterpret_cast<std::byte*>(this) == kTrapOffset);  // bases end at 0x80
+			assert(reinterpret_cast<std::uintptr_t>(trapStart) % kPageSize == 0);
+
+			DWORD old;
+			VirtualProtect(trapStart, kTrapSize, PAGE_NOACCESS, &old);
+			//AddVectoredExceptionHandler(1, &TrapAnnotator);
+#endif
 	}
 
 	RE_COMPLETE void VirtualMachine::SetLinkedCallback(ILoader* a_callback)
@@ -736,6 +736,99 @@ namespace Source::BSScript::Internal
 		}
 
 		return false;
+	}
+
+	bool VirtualMachine::SetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, Variable& a_setVal)
+	{
+		BREADCRUMB()
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
+
+		if (a_obj == nullptr) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, R"(Cannot set property "%s" on a None object.)", a_propertyName);
+			return false;
+		}
+
+		BSTSmartPointer<ObjectTypeInfo> owningType = nullptr;
+		PropertyTypeInfo                propertyInfo {};
+
+		if (!GetPropertyInfo(a_obj->type, a_propertyName, owningType, propertyInfo)) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "%s does not have a property named %s.", a_obj->type->GetName(), a_propertyName);
+			return false;
+		}
+
+		if (propertyInfo.permissions == PropertyTypeInfo::Permissions::kReadOnly) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "Property %s on object %s is read-only, cannot set a value.", a_propertyName, a_obj->type->GetName());
+			return false;
+		}
+
+		Variable valueToSet = a_setVal;
+
+		if (a_setVal.GetType() != propertyInfo.type) {
+			bool coerced = false;
+
+			if (propertyInfo.type.IsObject() && a_setVal.GetType().IsObject()) {
+				BSTSmartPointer targetType((propertyInfo.type.GetTypeInfo()));
+				BSTSmartPointer<Object>         castedObject = nullptr;
+
+				if (CastObject(a_setVal.GetObject(), targetType, castedObject)) {
+					valueToSet.SetObject(castedObject, targetType->GetRawType());  // AssignObjectWithType
+					coerced = true;
+				}
+			}
+
+			if (!coerced) {
+				FormatAndPostErrorNoStack(errorLogger, Severity::kError, "The type of property %s on object %s does not match the passed-in type.", a_propertyName, a_obj->type->GetName());
+				return false;
+			}
+		}
+
+		struct OneArg : IFunctionArguments
+		{
+			explicit OneArg(Variable& a_var) : IFunctionArguments(), setValue(a_var) {}
+			bool operator()(BSScrapArray<Variable>& a_dst) const override
+			{
+				a_dst.resize(1);
+				a_dst[0] = setValue;
+				return true;
+			}
+			Variable setValue = valueToSet;
+		};
+		auto args = OneArg(valueToSet);
+		BSTSmartPointer<IStackCallbackFunctor> noCallback = nullptr;
+		const BSFixedString                 propertyName(a_propertyName ? a_propertyName : "");
+
+		return CALL(REL::VariantID(98157, 104881, 0x1284fb0).offset(), bool, VirtualMachine*, int, BSTSmartPointer<Object>&, const BSFixedString&, IFunctionArguments*, BSTSmartPointer<IStackCallbackFunctor>&)(
+			this, 0, a_obj, propertyName, &args, noCallback);  // sub_1412654e0
+	}
+
+	bool VirtualMachine::GetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, BSTSmartPointer<IStackCallbackFunctor>& a_callback)
+	{
+		BREADCRUMB()
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
+
+		if (a_obj == nullptr) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, R"(Cannot get property "%s" on a None object.)", a_propertyName);
+			return false;
+		}
+
+		BSTSmartPointer<ObjectTypeInfo> owningType = nullptr;
+		PropertyTypeInfo                propertyInfo {};
+
+		if (!GetPropertyInfo(a_obj->type, a_propertyName, owningType, propertyInfo)) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "%s does not have a property named %s.", a_obj->type->GetName(), a_propertyName);
+			return false;
+		}
+
+		if (propertyInfo.permissions == PropertyTypeInfo::Permissions::kWriteOnly) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "Property %s on object %s is write-only, cannot obtain a value.", a_propertyName, a_obj->type->GetName());
+			return false;
+		}
+
+		const BSFixedString propertyName(a_propertyName ? a_propertyName : "");
+		ZeroFunctionArguments args;  // the engine's ZeroArguments
+
+		return CALL(REL::VariantID(98157, 104881, 0x0).offset(), bool, VirtualMachine*, int, BSTSmartPointer<Object>&, const BSFixedString&, IFunctionArguments*, BSTSmartPointer<IStackCallbackFunctor>&)(
+			this, 1, a_obj, propertyName, &args, a_callback);  // sub_1412654e0
 	}
 
 	bool VirtualMachine::GetVariableValue1(const BSTSmartPointer<Object>& a_obj, const std::uint32_t a_index, Variable& a_out) const
@@ -1417,7 +1510,7 @@ namespace Source::BSScript::Internal
 		arrayCount = 0;
 		// WritableStringTable::Clear()
 		BREADCRUMB()
-		CALL(0x12519D0, void, WritableStringTable*)(&writableStringTable);
+		CALL(REL::VariantID(97946, 104678, 0x0).offset(), void, WritableStringTable*)(&writableStringTable);
 		if (writeableTypeTable != nullptr) {
 			writeableTypeTable->clear();
 		}
@@ -1620,6 +1713,98 @@ namespace Source::BSScript::Internal
 		return true;
 	}
 
+	namespace
+	{
+		// Same locking as the message queues' own Push/Pop: CAS 0 -> 1 to acquire, 1 -> 0 to release
+		class MessageQueueLockGuard
+		{
+		public:
+			explicit MessageQueueLockGuard(volatile std::uint32_t& a_lock) :
+				lock(reinterpret_cast<volatile long*>(&a_lock))
+			{
+				while (_InterlockedCompareExchange(lock, 1, 0) != 0) {
+					_mm_pause();
+				}
+			}
+
+			~MessageQueueLockGuard() { _InterlockedCompareExchange(lock, 0, 1); }
+
+			MessageQueueLockGuard(const MessageQueueLockGuard&) = delete;
+			MessageQueueLockGuard& operator=(const MessageQueueLockGuard&) = delete;
+
+		private:
+			volatile long* lock;
+		};
+	}
+
+	void VirtualMachine::DumpRunningStacksToLog()
+	{
+		// Original: BSTScrapSet<VMStackID> on the thread scrap heap
+		std::unordered_set<VMStackID> dumpedStacks;
+
+		// Zero-frame stacks are calls that haven't started: dump them with their pending call and remember them
+		// so the running-stacks pass skips them. Stacks that already have frames are left to that pass.
+		const auto dumpIfPending = [&](Stack* a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) {
+			if (a_stack->frames == 0) {
+				dumpedStacks.insert(a_stack->stackID);
+				CALL(REL::VariantID(97754, 104492, 0x129bd90).offset(), void, Stack*, const BSTSmartPointer<IFuncCallQuery>&, ErrorLogger*)(a_stack, a_query, errorLogger);  // Stack::DumpDebugInfo
+			}
+		};
+
+		// sub_14126b390 followed by the matching overflow array
+		const auto dumpSuspendQueue = [&](BSTCommonStaticMessageQueue<SuspendedStack, 128>& a_queue, BSTArray<SuspendedStack>& a_overflow) {
+			{
+				MessageQueueLockGuard queueGuard(a_queue.lock);
+
+				auto*         entries = reinterpret_cast<SuspendedStack*>(a_queue.queueBuffer);
+				std::uint32_t index = a_queue.popIdx;
+				for (std::uint32_t remaining = a_queue.numEntries; remaining > 0; --remaining) {
+					dumpIfPending(entries[index].stack.get(), entries[index].funcCallQuery);
+					index = (index + 1) & 0x7f;
+				}
+			}
+
+			for (auto& suspended : a_overflow) {
+				dumpIfPending(suspended.stack.get(), suspended.funcCallQuery);
+			}
+		};
+
+		{
+			BSSpinLockGuard queueGuard(funcQueueLock);
+
+			auto* queue = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
+			{
+				MessageQueueLockGuard listGuard(queue->lock);
+				for (auto* node = queue->head; node != nullptr; node = node->next) {
+					auto& message = *reinterpret_cast<FunctionMessage*>(node->elem);
+					if (message.type == FunctionMessage::Type::kCall) {
+						dumpIfPending(message.stack.get(), message.funcQuery);
+					}
+				}
+			}
+
+			for (auto& message : overflowFuncMsgs) {
+				if (message.type == FunctionMessage::Type::kCall) {
+					dumpIfPending(message.stack.get(), message.funcQuery);
+				}
+			}
+		}
+
+		{
+			BSSpinLockGuard suspendGuard(suspendQueueLock);
+			dumpSuspendQueue(*stacksToResume, *stacksToResumeOverflow);
+			dumpSuspendQueue(*stacksToSuspend, *stacksToSuspendOverflow);
+		}
+
+		{
+			BSSpinLockGuard runningGuard(runningStacksLock);
+			for (auto& [stackID, stack] : allRunningStacks) {
+				if (!dumpedStacks.contains(stackID)) {
+					CALL(REL::VariantID(97753, 104491, 0x129b890).offset(), void, Stack*, ErrorLogger*)(stack.get(), errorLogger);  // PrintStackTrace
+				}
+			}
+		}
+	}
 	bool VirtualMachine::GetPropertyInfo(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const char* a_propertyName, BSTSmartPointer<ObjectTypeInfo>& a_outType, PropertyTypeInfo& a_outInfo)
 	{
 		if (a_objectType == nullptr) {

@@ -52,7 +52,6 @@
 
 #define MFUNC(prefix, suffix, addr, ret_type, clazz, name, ...) GET_MACRO(__VA_ARGS__ __VA_OPT__(,) NA, MFUNC_5, MFUNC_4, MFUNC_3, MFUNC_2, MFUNC_1, MFUNC_0)(prefix, suffix, addr, ret_type, clazz, name, __VA_ARGS__)
 #define STUB_VFUNC(addr, ret_type, clazz, name, ...) MFUNC(, override, addr, ret_type, clazz, name, __VA_ARGS__)
-#define STUB_CONST_VFUNC(addr, ret_type, clazz, name, ...) MFUNC(, const override, addr, ret_type, clazz, name, __VA_ARGS__)
 
 #define CALL_0(addr, ret_type) REL::Relocation<ret_type (*)()>(REL::Offset(addr)).get()
 #define CALL_1(addr, ret_type, type_1) REL::Relocation<ret_type (*)(type_1)>(REL::Offset(addr)).get()

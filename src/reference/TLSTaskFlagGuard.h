@@ -8,11 +8,11 @@ public:
 	// TODO: Reverse what these flags even means
 	enum TaskFlag
 	{
-		unk14 = 0x14,
-		unk15 = 0x15,
-		unk16 = 0x16,
-		unk17 = 0x17,
-		unk18 = 0x18,
+		unk14 = 0x14, // Default
+		unk15 = 0x15, // Tasklet
+		unk16 = 0x16, // Objects & Arrays
+		unk17 = 0x17, // Classes and Types
+		unk18 = 0x18, // Handle->Object logic
 		unk59 = 0x59
 	};
 	TLSTaskFlagGuard() = delete;

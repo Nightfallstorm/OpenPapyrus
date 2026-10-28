@@ -66,8 +66,10 @@ namespace Source::BSScript::Internal
 
 		explicit CodeTasklet(RE::BSScript::Stack* a_stack, VirtualMachine* a_vm, RE::BSScript::ErrorLogger* a_errorLogger);
 
+		~CodeTasklet() override = default;
+
 		// override (IFuncCallQuery)
-		STUB_VFUNC(0x12787A0, bool, CodeTasklet, GetFunctionCallInfo, CallType&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&, BSFixedString&, RE::BSScript::Variable&, BSScrapArray<RE::BSScript::Variable>&)
+		STUB_VFUNC(REL::VariantID(98523, 105179, 0x12b1a10).offset(), bool, CodeTasklet, GetFunctionCallInfo, CallType&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&, BSFixedString&, RE::BSScript::Variable&, BSScrapArray<RE::BSScript::Variable>&)
 
 		void Process();
 

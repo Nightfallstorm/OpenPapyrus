@@ -3,55 +3,10 @@
 
 namespace hook
 {
-	/*struct VirtualMachineSwapHook
-	{
-		static auto constexpr trampolineHookCount = 6;
-		static RE::SkyrimVM* thunk(RE::SkyrimVM* skyrimVM)
-		{
-			auto result = func(skyrimVM);
-			logger::info("VirtualMachineSwapHook invoked!");
-			// Swap the fully fleshed out skyrimVM with out own
-			auto stubVM = new Source::BSScript::Internal::VirtualMachine();
-			stubVM->IncRef();
-			stubVM->IncRef();
-			stubVM->IncRef();
-			result->GetVMRuntimeData().impl->IncRef();
-			result->GetVMRuntimeData().impl->IncRef();
-			result->GetVMRuntimeData().impl->IncRef();
-			result->GetVMRuntimeData().impl->IncRef();
-
-			logger::info("VirtualMachineSwap created");
-			result->GetVMRuntimeData().impl = RE::BSTSmartPointer(static_cast<RE::BSScript::IVirtualMachine*>(stubVM));
-			logger::info("VirtualMachineSwapHook swapped!");
-			return  result;
-		}
-
-		static inline REL::Relocation<decltype(thunk)> func;
-
-
-		static void Install()
-		{
-
-			assert(REL::Module::IsSE());
-			// SkyrimVM::SkyrimVM <- constructor
-			const auto target = REL::Relocation(REL::Offset(0x5BEBF0 + 0x60));
-			util::write_thunk_call<VirtualMachineSwapHook>(target.address());
-
-			logger::info("VirtualMachineSwapHook hooked at address {:x}", target.address());
-			logger::info("VirtualMachineSwapHook hooked at offset {:x}", target.offset());
-
-			const auto target2 = REL::Relocation(REL::Offset(0x5B5490 + 0x4D3));
-			util::write_thunk_call<VirtualMachineSwapHook>(target2.address());
-
-			logger::info("VirtualMachineSwapHook2 hooked at address {:x}", target.address());
-			logger::info("VirtualMachineSwapHook2 hooked at offset {:x}", target.offset());
-		}
-	};*/
-
 	struct VirtualMachineCtorHook
 	{
 		// Replace the original `VirtualMachine` creation with our own
-		static bool thunk(RE::BSTSmartPointer<RE::BSScript::IVirtualMachine>* instance,
+		static bool thunk(RE::BSTSmartPointer<Source::BSScript::IVirtualMachine>* instance,
 			RE::BSScript::IVMSaveLoadInterface** out_saveLoadInterface,
 			RE::BSScript::IVMDebugInterface** out_debugInterface,
 			RE::BSScript::ErrorLogger* a_errorLogger,
@@ -94,21 +49,13 @@ namespace hook
 
 		static void Install()
 		{
-			assert(REL::Module::IsSE());
+			// TODO: VR validation
+			auto target = REL::Relocation(REL::RelocationID(53108, 53919), REL::VariantOffset(0xB6F, 0xBA5, 0xBA2));
 			// SkyrimVM::SkyrimVM <- constructor
-			if (REL::Module::IsSE()) {
-				const auto target = REL::Relocation(REL::Offset(0x9204A0 + 0xB6F));
-				util::write_thunk_call<VirtualMachineCtorHook>(target.address());
+			util::write_thunk_call<VirtualMachineCtorHook>(target.address());
 
-				logger::info("VirtualMachineCtorHook hooked at address {:x}", target.address());
-				logger::info("VirtualMachineCtorHook hooked at offset {:x}", target.offset());
-			} else if (REL::Module::IsAE()) {
-				const auto target = REL::Relocation(REL::Offset(0x9D5760 + 0xBA5));
-				util::write_thunk_call<VirtualMachineCtorHook>(target.address());
-
-				logger::info("VirtualMachineCtorHook hooked at address {:x}", target.address());
-				logger::info("VirtualMachineCtorHook hooked at offset {:x}", target.offset());
-			}
+			logger::info("VirtualMachineCtorHook hooked at address {:x}", target.address());
+			logger::info("VirtualMachineCtorHook hooked at offset {:x}", target.offset());
 		}
 	};
 

@@ -3,6 +3,7 @@ set(headers ${headers}
 	src/hook/hooks.h
 	src/reference/BSScript/ByteCode/Argument.h
 	src/reference/BSScript/IObjectProcessor.h
+	src/reference/BSScript/IVirtualMachine.h
 	src/reference/BSScript/Internal/BSBitReader.h
 	src/reference/BSScript/Internal/CodeTasklet.h
 	src/reference/BSScript/Internal/LinkedType.h

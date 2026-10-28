@@ -27,4 +27,3 @@ namespace Source::BSScript::Internal
 	};
 	static_assert(sizeof(RawFuncCallQuery) == 0x50);
 }
-inline RE::BSScript::Internal::IFuncCallQuery::~IFuncCallQuery() = default;
