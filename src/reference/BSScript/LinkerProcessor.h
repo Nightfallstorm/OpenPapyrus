@@ -8,6 +8,16 @@ namespace Source::BSScript
 	using namespace RE;
 	using namespace RE::BSScript;
 
+	struct NameIndexTable
+	{
+		static constexpr std::uint32_t kEmptySlot = 0x1FFFF;
+
+		std::uint32_t* slots;     // 00 - scrap-heap allocated, capacity entries
+		std::uint32_t  capacity;  // 08 - power of two, or 0 when the source is empty
+		// 0C - never written here (likely pad, struct probably 0x10)
+	};
+	static_assert(sizeof(NameIndexTable) == 0x10);
+
 	class LinkerProcessor : public IObjectProcessor
 	{
 	public:
@@ -49,6 +59,19 @@ namespace Source::BSScript
 		// TODO: Supposed to be part of `ObjectTypeInfo`
 		static void CopyFromLinkedType(BSTSmartPointer<ObjectTypeInfo>& a_this, Internal::LinkedType& a_linkedType, ErrorLogger* a_errorLogger);
 
+		// TODO: Should be part of InstructionStream
+		static void ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const NameIndexTable& a_indexTable, BSTScrapHashMap<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName);
+
+		void AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, Internal::LinkedType& a_linkedType) const;
+
+		static bool IFunctionSignaturesMatch(const BSTSmartPointer<IFunction>&  a_lhs, const BSTSmartPointer<IFunction>& a_rhs);
+
+		bool ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
+
+		void ProcessDeferredTypeChecks() const;
+
+		// TODO: Supposed to be part of `ObjectTypeInfo` (sub_1412380e0), also used in LoadGame somewhere
+		static void PopulateVariableSlotMap(BSTSmartPointer<ObjectTypeInfo>& a_this, BSTScrapHashMap<BSFixedString, std::uint32_t>& a_slotMap, bool a_includeInherited);
 	};
 
 	static_assert(sizeof(LinkerProcessor) == 0x90);

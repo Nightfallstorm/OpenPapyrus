@@ -209,13 +209,13 @@ namespace Source::BSScript::Internal
 		linker.vm = this;
 
 #ifdef STRICT_VM_ACCESS
-			auto* trapStart = originalLayoutTrap;
-			assert(reinterpret_cast<std::byte*>(trapStart) - reinterpret_cast<std::byte*>(this) == kTrapOffset);  // bases end at 0x80
-			assert(reinterpret_cast<std::uintptr_t>(trapStart) % kPageSize == 0);
+		auto* trapStart = originalLayoutTrap;
+		assert(reinterpret_cast<std::byte*>(trapStart) - reinterpret_cast<std::byte*>(this) == kTrapOffset);  // bases end at 0x80
+		assert(reinterpret_cast<std::uintptr_t>(trapStart) % kPageSize == 0);
 
-			DWORD old;
-			VirtualProtect(trapStart, kTrapSize, PAGE_NOACCESS, &old);
-			//AddVectoredExceptionHandler(1, &TrapAnnotator);
+		DWORD old;
+		VirtualProtect(trapStart, kTrapSize, PAGE_NOACCESS, &old);
+		//AddVectoredExceptionHandler(1, &TrapAnnotator);
 #endif
 	}
 
@@ -1970,6 +1970,19 @@ namespace Source::BSScript::Internal
 		uiWaitingFunctionMessages += 1;
 	}
 
+	bool VirtualMachine::StartScriptExecution(const BSTSmartPointer<Stack>& a_stack)
+	{
+		if (a_stack->owningTasklet != nullptr) {
+			a_stack->owningTasklet->resumeReason = ::Internal::CodeTasklet::ResumeReason::kFunctionCall;
+		} else {
+			const auto newTasklet = new CodeTasklet(a_stack.get(), this, errorLogger);
+			a_stack->owningTasklet = BSTSmartPointer(reinterpret_cast<RE::BSScript::Internal::CodeTasklet*>(newTasklet));
+		}
+
+		PushTask(reinterpret_cast<CodeTasklet*>(a_stack->owningTasklet.get()));
+		return true;
+	}
+
 	// TODO: Simplify this spaghetti code. It works as-is currently
 	VirtualMachine::FunctionCallStatus VirtualMachine::AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets)
 	{
@@ -2572,7 +2585,6 @@ namespace Source::BSScript::Internal
 		auto startIndex = nextObjectToClean;
 		nextObjectToClean++;
 		long long microSecondsElapsed = 0;
-		BREADCRUMB_WITH_DATA(objectsAwaitingCleanup.size())
 		while (microSecondsElapsed < totalBudgetMicroseconds && !objectsAwaitingCleanup.empty() && nextObjectToClean != startIndex) {
 			if (startIndex >= objectsAwaitingCleanup.size()) {
 				startIndex = 0;

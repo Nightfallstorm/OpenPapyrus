@@ -1,7 +1,10 @@
 #include "LinkerProcessor.h"
 
 #include "Util.h"
+#include "ByteCode/Argument.h"
 #include "Internal/LinkedType.h"
+#include "Internal/NativeFunctionStub.h"
+#include "Internal/ScriptFunction.h"
 #include "reference/Stub.h"
 #include "reference/TLSTaskFlagGuard.h"
 
@@ -48,7 +51,7 @@ namespace
 		}
 		for (auto* info : a_object.functionDebugInfoList) {
 			if (info->className == a_object.className && info->stateName == a_stateName &&
-				info->functionName == a_fnName && info->functionType == a_function->isPropertyFunction) {
+				info->functionName == a_fnName && info->functionType == a_function->functionType) {
 				return &info->instructionLineNumbers;
 				}
 		}
@@ -60,6 +63,107 @@ namespace
 	{
 		CALL(REL::Relocation(REL::VariantID(98624, 105278, 0x12c1550)).offset(), void, BSScript::UnlinkedTypes::InstructionStream*)(&a_function->instructionStream);
 		std::destroy_at(a_function);
+	}
+
+	// Matches sub_140c061c0 with mode 2: CRC32 (init 0, no final XOR) over upper-cased chars
+	std::uint32_t HashNameUpper(const char* a_name)
+	{
+		std::string upper = a_name ? a_name : "";
+		for (auto& c : upper) {
+			c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+		}
+		return RE::detail::GenerateCRC32({ reinterpret_cast<const std::uint8_t*>(upper.data()), upper.size() });
+	}
+
+	void BuildNameIndexTable(Source::BSScript::NameIndexTable& a_out, const RE::BSScript::Internal::VDescTable& a_source)
+	{
+		a_out.slots = nullptr;
+
+		const std::uint32_t entryCount = a_source.totalEntries;
+		a_out.capacity = entryCount == 0 ? 0 : std::bit_ceil(entryCount);
+		if (a_out.capacity == 0) {
+			return;
+		}
+
+		auto* scrapHeap = RE::MemoryManager::GetSingleton()->GetThreadScrapHeap();
+		a_out.slots = static_cast<std::uint32_t*>(scrapHeap->Allocate(a_out.capacity * sizeof(std::uint32_t), 8));
+		std::fill_n(a_out.slots, a_out.capacity, Source::BSScript::NameIndexTable::kEmptySlot);
+
+		const std::uint32_t mask = a_out.capacity - 1;
+		for (std::uint32_t i = 0; i < entryCount; ++i) {
+			std::uint32_t slot = HashNameUpper(a_source.entries[i].first.c_str()) & mask;
+			while (a_out.slots[slot] != Source::BSScript::NameIndexTable::kEmptySlot) {
+				slot = (slot + 1) & mask;
+			}
+			a_out.slots[slot] = i;
+		}
+	}
+
+	bool FindInNameIndexTable(const Source::BSScript::NameIndexTable& a_table, const RE::BSScript::Internal::VDescTable& a_descTable, const BSFixedString& a_name, std::uint32_t& a_idxOut)
+	{
+		a_idxOut = 0;
+		if (!a_table.slots) {
+			return false;
+		}
+
+		const std::uint32_t mask = a_table.capacity - 1;
+		const std::uint32_t start = HashNameUpper(a_name.c_str()) & mask;
+
+		std::uint32_t slot = start;
+		do {
+			const std::uint32_t entryIdx = a_table.slots[slot];
+			if (entryIdx == Source::BSScript::NameIndexTable::kEmptySlot) {
+				return false;
+			}
+
+			if (entryIdx < a_descTable.totalEntries && a_descTable.entries[entryIdx].first == a_name) {
+				a_idxOut = entryIdx;
+				return true;
+			}
+
+			slot = (slot + 1) & mask;
+		} while (slot != start);  // table can be 100% full, so wrap-around is the only other terminator
+
+		return false;
+	}
+
+	void TeardownNameIndexTable(Source::BSScript::NameIndexTable& a_out)
+	{
+		MemoryManager::GetSingleton()->GetThreadScrapHeap()->Deallocate(a_out.slots);
+	}
+
+	enum class VariableWalkMode : std::int32_t  // sub_14123b290 `arg3`
+{
+		kAncestorsFirst = 0,      // recurse to the parent first, then own: slots ascend from the root
+		kSelfOnly = 1,
+		kSelfThenAncestors = 2    // own, then up the chain, child-first
+	};
+
+	template <class Visitor>
+	void ForEachVariable(BSScript::ObjectTypeInfo* a_object, VariableWalkMode a_mode, Visitor&& a_visit)  // sub_14123B290
+	{
+		for (auto* obj = a_object; obj;) {
+			if (obj->linkedValid != BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid) {
+				return;  // an invalid object ends the walk; its ancestors are not visited either
+			}
+
+			if (a_mode == VariableWalkMode::kAncestorsFirst) {
+				if (auto* parent = obj->parentTypeInfo.get()) {
+					ForEachVariable(parent, a_mode, a_visit);
+				}
+			}
+
+			// The original also advances a per-variable user-flag bit cursor here, but discards the values
+			auto* variable = obj->GetVariableIter();
+			for (std::uint32_t n = 0; n < obj->GetNumVariables(); ++n, ++variable) {
+				a_visit(*variable);
+			}
+
+			if (a_mode != VariableWalkMode::kSelfThenAncestors) {
+				return;
+			}
+			obj = obj->parentTypeInfo.get();
+		}
 	}
 }
 namespace Source::BSScript
@@ -127,8 +231,7 @@ namespace Source::BSScript
 			first = false;
 		}
 
-		// Processes objectsToTypeCheck, likely this checks objects marked for checking by the original class?
-		CALL(REL::Relocation(REL::VariantID(98726, 105389, 0x12bcb70)).offset(), void, LinkerProcessor*)(this);
+		ProcessDeferredTypeChecks();
 
 		loadedParents.clear();
 		objectsToTypecheck.clear();
@@ -182,8 +285,7 @@ namespace Source::BSScript
 				// ReverseImpl_14128E90(linkedType.unk16, (unlinkedObject.properties.size() * 2 - unlinkedObject.memberFunctions.free))
 				linkedType.memberFunctionsMap.reserve(unlinkedObject->properties.size());
 
-				// BSScript::LinkerProcessor::ConvertProperties
-				linkedType.valid &= CALL(REL::Relocation(REL::VariantID(98722, 105385, 0x12bb700)).offset(), bool, LinkerProcessor*, RE::BSScript::UnlinkedTypes::Object*, Internal::LinkedType*)(this, unlinkedObject, &linkedType);
+				linkedType.valid &= ConvertProperties(*unlinkedObject, linkedType);
 
 				linkedType.valid &= ConvertStaticFunction(*unlinkedObject, linkedType);
 
@@ -200,8 +302,8 @@ namespace Source::BSScript
 					objectsToTypecheck.push_back(unlinkedObject->className);
 				}
 			}
-			delete unlinkedObject;
 			CopyFromLinkedType(objectTypeInfo, linkedType, errorHandler);
+			delete unlinkedObject;
 		}
 	}
 
@@ -351,15 +453,13 @@ namespace Source::BSScript
 			declaredNames.push_back(variableName);
 		}
 
-		const BSTSmartPointer<RE::BSScript::ObjectTypeInfo> parentInfo = a_linkedType.parentTypeInfo;
+		BSTSmartPointer<ObjectTypeInfo> parentInfo = a_linkedType.parentTypeInfo;
 		const auto parentValid = parentInfo != nullptr && parentInfo->linkedValid == BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid;
 		const uint32_t parentVariableCount = parentValid ? parentInfo->GetTotalNumVariables() : 0;
 
 		a_linkedType.variableSlotMap.reserve(variableCount + parentVariableCount);
 		if (parentInfo != nullptr) {
-			// Injects parent's own variable first, before this object
-			CALL(REL::Relocation(REL::VariantID(97533, 104318, 0x1270590)).offset(), void, RE::BSScript::ObjectTypeInfo*, BSTScrapHashMap<BSFixedString, uint32_t>*, bool)(
-				parentInfo.get(), &a_linkedType.variableSlotMap, true);
+			PopulateVariableSlotMap(parentInfo, a_linkedType.variableSlotMap, true);
 		}
 
 		auto case_insensitive_less = [](const BSFixedString& a, const BSFixedString& b) {
@@ -549,7 +649,7 @@ namespace Source::BSScript
 					FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Unable to link types associated with function "%s" in state "%s" on object "%s".)", fnName.c_str(), a_stateName.c_str(), a_unlinkedObject.className.c_str());
 					result = false;
 				} else if (result) {
-					CALL(REL::Relocation(REL::VariantID(98729, 105392, 0x12bd160)).offset(), void, LinkerProcessor*, BSTSmartPointer<IFunction>*, Internal::LinkedType*)(this, &convertedFunction, &a_linkedType);  // sub_14128b140
+					AddConvertedFunction(convertedFunction, a_linkedType);
 				}
 			}
 
@@ -559,12 +659,79 @@ namespace Source::BSScript
 		return result;
 	}
 
-	// TODO
+	// TODO: Should be part of unlinked function class, not here
 	bool LinkerProcessor::ConvertFunction(UnlinkedTypes::Function* a_this, UnlinkedTypes::Object& a_obj, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, BSTScrapHashMap<BSFixedString, uint32_t>* a_variableSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint16_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction)
 	{
-		using func_t = decltype(&LinkerProcessor::ConvertFunction);
-		static REL::Relocation<func_t> func{ REL::VariantID(98647, 105302, 0x12c3a80) };
-		return func(a_this, a_obj, a_typeName, a_stateName, a_fnName, a_variableSlotMap, a_functor, a_debugLines, a_logger, a_convertedFunction);
+		a_convertedFunction = nullptr;
+
+		TypeInfo returnType {};
+		bool returnTypeConverted = a_functor->ConvertVariableType(&a_this->returnTypeName, returnType);
+
+		if (!returnTypeConverted) {
+			return false;
+		}
+
+		bool success = true;
+
+		auto newTable = RE::BSScript::Internal::VDescTable(a_this->paramNameArray.size(), a_this->localNameArray.size());
+		for (uint32_t i = 0; i < newTable.paramCount; i++) {
+			newTable.entries[i].first = a_this->paramNameArray[i];
+
+			success &= a_functor->ConvertVariableType(&a_this->paramTypeArray[i], newTable.entries[i].second);
+			if (!success) {
+				return false;
+			}
+		}
+
+		for (uint32_t i = 0; i < newTable.totalEntries - newTable.paramCount; i++) {
+			newTable.entries[newTable.paramCount + i].first = a_this->localNameArray[i];
+
+			success &= a_functor->ConvertVariableType(&a_this->localTypeArray[i], newTable.entries[newTable.paramCount + i].second);
+			if (!success) {
+				return false;
+			}
+		}
+
+		if (a_this->isNative == false) {
+			NameIndexTable indexTable {};
+			BuildNameIndexTable(indexTable, newTable);
+			ResolveVariableReferences(a_this->instructionStream, newTable, indexTable, a_variableSlotMap, a_logger, a_typeName, a_fnName);
+			TeardownNameIndexTable(indexTable);
+			auto data = Internal::ScriptFunctionData();
+			data.name = a_fnName;
+			data.typeName = a_typeName;
+			data.stateName = a_stateName;
+			data.retType = returnType;
+			data.descTable = std::move(newTable);
+			data.sourceFileName = a_obj.fileName;
+			data.isStatic = a_this->isGlobal;
+			data.functionType = a_this->functionType;
+			data.flags = a_this->userFlags;
+			data.docString = a_this->docString;
+			CALL(REL::VariantID(98629, 105283, 0x12c1ed0).offset(), void, void*, void*)(&a_this->instructionStream, &data.instructionStream);
+			if (a_debugLines != nullptr) {
+				data.debugLines = std::move(*a_debugLines);
+			}
+			a_convertedFunction = BSTSmartPointer(new Internal::ScriptFunction(data));
+		} else {
+			if (a_this->functionType != IFunction::FunctionType::kNormal) {
+				FormatAndPostErrorNoStack(a_logger, ErrorLogger::Severity::kError, R"(%s.%s() is flagged as a non-normal function. Native functions must be normal.)", a_typeName.c_str(), a_fnName.c_str());
+				return false;
+			}
+
+			Internal::NativeFunctionStubData data;
+			data.name = a_fnName;
+			data.typeName = a_typeName;
+			data.stateName = a_stateName;
+			data.retType = returnType;
+			data.descTable = std::move(newTable);
+			data.isGlobal = a_this->isGlobal;
+			data.userFlags = a_this->userFlags;
+			data.docString = a_this->docString;
+			a_convertedFunction = BSTSmartPointer(new Internal::NativeFunctionStub(data));
+		}
+
+		return success;
 	}
 
 	void LinkerProcessor::CopyFromLinkedType(BSTSmartPointer<ObjectTypeInfo>& a_this, Internal::LinkedType& a_linkedType, ErrorLogger* a_errorLogger)
@@ -883,5 +1050,259 @@ namespace Source::BSScript
 			RE::free(node);
 			node = next;
 		}
+	}
+
+	void LinkerProcessor::ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const NameIndexTable& a_indexTable, BSTScrapHashMap<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName)
+	{
+		std::uint32_t maxLocalIdx = 0;
+		std::uint32_t maxMemberIdx = 0;
+
+		for (const auto* instruction = a_this.instructionListHead; instruction; instruction = instruction->next) {
+			for (std::uint32_t j = 0; j < instruction->argCount; ++j) {
+				auto& arg = *reinterpret_cast<ByteCode::Argument*>(&instruction->args[j]);
+				if (!arg.IsIdentifier()) {
+					continue;
+				}
+
+				const BSFixedString name = arg.GetString();
+				bool                resolved = true;
+				std::uint32_t       idx = 0;
+
+				if (name == "self") {
+					arg.SetMemberVarIdx(0);
+				} else if (name == "::State") {
+					arg.SetMemberVarIdx(1);
+				} else if (FindInNameIndexTable(a_indexTable, a_descTable, name, idx)) {  // sub_141286a60
+					maxLocalIdx = std::max(maxLocalIdx, idx);
+					arg.SetLocalVarIdx(idx);
+				} else if (a_variableSlotMap) {
+					const auto it = a_variableSlotMap->find(name);
+					if (it != a_variableSlotMap->end()) {
+						const std::uint32_t slot = it->second + 2;  // 0 = self, 1 = ::State
+						maxMemberIdx = std::max(maxMemberIdx, slot);
+						arg.SetMemberVarIdx(slot);
+					} else {
+						resolved = false;
+					}
+				} else {
+					resolved = false;
+				}
+
+				if (!resolved) {
+					FormatAndPostErrorNoStack(a_logger, ErrorLogger::Severity::kError, "Failed to find variable %s used in %s.%s()", name.c_str(), a_typeName.c_str(), a_fnName.c_str());
+				}
+			}
+		}
+
+		// smallest n >= 1 with (1 << n) >= maxIdx + 1
+		const auto bitsFor = [](std::uint32_t a_maxIdx) { return std::max(1u, static_cast<std::uint32_t>(std::bit_width(a_maxIdx))); };
+
+		a_this.localVarBitCount = a_descTable.totalEntries != 0 ? bitsFor(maxLocalIdx) : 0;
+		a_this.memberVarBitCount = a_variableSlotMap ? bitsFor(maxMemberIdx) : 0;
+	}
+
+	void LinkerProcessor::AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, Internal::LinkedType& a_linkedType) const
+	{
+		using FunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction>>;
+
+		if (a_function == nullptr) {
+			return;
+		}
+
+		const BSFixedString& fnName = a_function->GetName();
+		const BSFixedString& stateName = a_function->GetStateName();
+		const BSFixedString& className = a_linkedType.className;
+
+		FunctionMap* targetMap = nullptr;
+		if (stateName.empty()) {
+			targetMap = &a_linkedType.memberFunctionsMap;
+		} else {
+			const auto stateIt = a_linkedType.stateMap.find(stateName);
+			if (stateIt == a_linkedType.stateMap.end() || stateIt->second == nullptr) {
+				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kWarning, R"(Warning: Function "%s" has no state "%s" in object "%s".)", fnName.c_str(), stateName.c_str(), className.c_str());
+				return;
+			}
+			targetMap = stateIt->second;
+		}
+
+		// Strong ref so the replacing insert below can't free it while we still use it (original bumps the refcount by hand)
+		BSTSmartPointer<IFunction> existing;
+		if (const auto it = targetMap->find(fnName); it != targetMap->end()) {
+			existing = it->second;
+		}
+
+		if (existing != nullptr) {
+			if (!existing->GetIsNative()) {
+				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kWarning, R"(Warning: Function "%s" in state "%s" in object "%s" multiply defined - second definition ignored.)", fnName.c_str(), stateName.c_str(), className.c_str());
+				return;
+			}
+
+			if (!a_function->GetIsNative()) {
+				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kWarning, R"(Warning: Function "%s" in state "%s" in object "%s" already defined as native, replacing native definition.)", fnName.c_str(), stateName.c_str(), className.c_str());
+			} else if (IFunctionSignaturesMatch(a_function, existing)) {
+				return;  // identical native signature: keep the already-bound function
+			} else {
+				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Native function "%s" in state "%s" in object "%s" doesn't match already bound native function. Unbinding function.)", fnName.c_str(), stateName.c_str(), className.c_str());
+			}
+
+			targetMap->find(fnName)->second = a_function;  // replace
+			return;
+		}
+
+		targetMap->emplace(fnName, a_function);
+	}
+
+	bool LinkerProcessor::IFunctionSignaturesMatch(const BSTSmartPointer<IFunction>& a_lhs, const BSTSmartPointer<IFunction>& a_rhs)  // sub_14128b010 (original has an unused `this`)
+	{
+		if (a_lhs->GetReturnType() != a_rhs->GetReturnType() ||
+			a_lhs->GetIsStatic() != a_rhs->GetIsStatic() ||
+			a_lhs->GetParamCount() != a_rhs->GetParamCount()) {
+			return false;
+			}
+
+		for (std::uint32_t i = 0; i < a_lhs->GetParamCount(); ++i) {
+			BSFixedString name;
+			TypeInfo      lhsType;
+			TypeInfo      rhsType;
+
+			a_lhs->GetParam(i, name, lhsType);
+			a_rhs->GetParam(i, name, rhsType);
+
+			if (rhsType != lhsType) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	bool LinkerProcessor::ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType)  // sub_1412896E0
+	{
+		a_linkedType.propertiesMap.reserve(a_unlinkedObject.properties.size());
+
+		bool                 result = true;
+		const BSFixedString& className = a_unlinkedObject.className;
+
+		for (auto& [propName, property] : a_unlinkedObject.properties) {
+			if (!property) {
+				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Property "%s" missing on unlinked object "%s".)", propName.c_str(), className.c_str());
+				result = false;
+				continue;
+			}
+
+			TypeInfo propType;
+			if (!ConvertVariableType(property->typeName, propType)) {
+				// no trailing period in the original string; processing continues with whatever propType holds
+				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Unable to link type of property "%s" on object "%s")", propName.c_str(), className.c_str());
+				result = false;
+			}
+
+			std::int32_t autoVarIndex = -1;
+			if (!property->autoVarName.empty()) {
+				const BSFixedString& varName = property->autoVarName;
+
+				const auto slotIt = a_linkedType.variableSlotMap.find(varName);
+				if (slotIt == a_linkedType.variableSlotMap.end()) {
+					FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Auto Property "%s" on object "%s" uses variable "%s" which does not exist.)", propName.c_str(), className.c_str(), varName.c_str());
+					result = false;
+				} else {
+					autoVarIndex = static_cast<std::int32_t>(slotIt->second);  // set even if the type lookup below fails
+
+					const auto typeIt = a_linkedType.variableTypeMap.find(varName);
+					if (typeIt == a_linkedType.variableTypeMap.end()) {
+						FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Auto Property "%s" on object "%s" uses variable "%s" which does not exist.)", propName.c_str(), className.c_str(), varName.c_str());
+						result = false;
+					} else if (propType != typeIt->second) {
+						FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Auto Property "%s" on object "%s" uses variable "%s" whose type does not match the property.)", propName.c_str(), className.c_str(), varName.c_str());
+						result = false;
+					}
+				}
+			}
+
+			BSTSmartPointer<IFunction> getter;
+			BSTSmartPointer<IFunction> setter;
+
+			// NOTE: the original assigns (`result = ConvertFunction(...)`), it does not AND. A successful
+			// handler conversion therefore wipes out any earlier failure (this property's or a previous one's).
+			// Kept as-is to match original behavior
+			if (property->readHandler) {
+				auto typeFunctor = LinkerConvertTypeFunctor(this);
+				result = ConvertFunction(
+					property->readHandler, a_unlinkedObject, className, "", propName,
+					&a_linkedType.variableSlotMap, &typeFunctor,
+					FindFunctionDebugLines(a_unlinkedObject, "", propName, property->readHandler),
+					errorHandler, getter);
+			}
+
+			if (property->writeHandler) {
+				auto typeFunctor = LinkerConvertTypeFunctor(this);
+				result = ConvertFunction(
+					property->writeHandler, a_unlinkedObject, className, "", propName,
+					&a_linkedType.variableSlotMap, &typeFunctor,
+					FindFunctionDebugLines(a_unlinkedObject, "", propName, property->writeHandler),
+					errorHandler, setter);
+			}
+
+			PropertyTypeInfo info{};
+			info.parentObjName = className;
+			info.propertyName = propName;
+			info.type = propType;
+			info.permissions = static_cast<PropertyTypeInfo::Permissions>(property->flags);  // see note 1
+			info.autoVarIndex = autoVarIndex;                                                // see note 1
+			info.userFlags = property->userFlags;
+			info.docString = property->docString;
+
+			const auto flags = property->flags;
+			if ((flags == 1 || flags == 3) && autoVarIndex == -1) {
+				info.getFunction = getter;
+			}
+			if ((flags == 2 || flags == 3) && autoVarIndex == -1) {
+				info.setFunction = setter;
+			}
+
+			a_linkedType.propertiesMap.emplace(propName, info);
+		}
+
+		return result;
+	}
+
+	void LinkerProcessor::ProcessDeferredTypeChecks() const
+	{
+		// TODO: This might likely always be empty, keeping this stub tracker to verify
+		if (!objectsToTypecheck.empty()) {
+			BREADCRUMB_WITH_DATA("objectsToTypeCheck not empty! Stub function will need to be reversed!")
+			STUB_PENDING_RE()
+		}
+	}
+
+	void LinkerProcessor::PopulateVariableSlotMap(BSTSmartPointer<ObjectTypeInfo>& a_this, BSTScrapHashMap<BSFixedString, std::uint32_t>& a_slotMap, bool a_includeInherited)  // sub_1412380E0
+	{
+		std::uint32_t reserveCount = 0;
+		std::uint32_t startSlot = 0;
+
+		if (!a_includeInherited) {
+			// own variables only, slots placed after every contiguous valid ancestor
+			for (auto* p = a_this->parentTypeInfo.get(); p && p->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid; p = p->parentTypeInfo.get()) {
+				startSlot += p->variableCount;
+			}
+			reserveCount = a_this->variableCount;
+		} else {
+			// whole chain, slots from 0
+			for (auto p = a_this; p && p->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid; p = p->parentTypeInfo) {
+				reserveCount += p->variableCount;
+			}
+		}
+
+		a_slotMap.reserve(reserveCount);  // BSTHashMap::InitWithSize_14123CA50
+
+		// InsertAndIncrement_14123bf40: insert name -> nextSlot, then ++nextSlot.
+		// The increment must be unconditional: a slot is a position in the flat variable array, so it advances even on a duplicate key.
+		std::uint32_t nextSlot = startSlot;
+		ForEachVariable(a_this.get(),
+			a_includeInherited ? VariableWalkMode::kAncestorsFirst : VariableWalkMode::kSelfOnly,
+			[&](const ObjectTypeInfo::VariableInfo& a_variable) {
+				a_slotMap.emplace(a_variable.name, nextSlot);
+				++nextSlot;
+			});
 	}
 }

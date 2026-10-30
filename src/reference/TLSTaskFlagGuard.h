@@ -5,7 +5,7 @@
 class TLSTaskFlagGuard final
 {
 public:
-	// TODO: Reverse what these flags even means
+	// TODO: Reverse what these flags even means, flags are used for memory allocation heaps so far
 	enum TaskFlag
 	{
 		unk14 = 0x14, // Default

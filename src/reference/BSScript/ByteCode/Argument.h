@@ -39,6 +39,8 @@ namespace Source::BSScript::ByteCode
 
 		~Argument();
 
+		bool IsIdentifier() const;
+
 		[[nodiscard]] Type GetType() const;
 
 		[[nodiscard]] BSFixedString GetString() const;
@@ -53,6 +55,9 @@ namespace Source::BSScript::ByteCode
 
 		[[nodiscard]] std::uint32_t GetMemberVarIdx() const;
 
+		void SetLocalVarIdx(std::uint32_t idx);
+
+		void SetMemberVarIdx(std::uint32_t idx);
 
 		bool ReadFromBitStream(Internal::BSBitReader& reader, std::uint32_t localVarBitCount, std::uint32_t memberVarBitCount);
 

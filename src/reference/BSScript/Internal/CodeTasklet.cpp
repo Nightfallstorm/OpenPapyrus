@@ -17,6 +17,121 @@ namespace Source::BSScript::Internal
 		a_stack->owningTasklet = BSTSmartPointer(reinterpret_cast<RE::BSScript::Internal::CodeTasklet*>(this));
 	}
 
+	bool CodeTasklet::GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, RE::BSScript::Variable& a_obj, BSScrapArray<RE::BSScript::Variable>& a_arg)
+	{
+		if (topFrame->instructionPointer > instructionDataBitCount) {
+			return false;
+		}
+
+		BSBitReader instructionReader{};
+		instructionReader.seek(instructionDataStart, topFrame->instructionPointer);
+
+		const auto opCode = static_cast<OpCode>(instructionReader.readRawBits(6));
+
+		ByteCode::Argument nameArg {};
+		ByteCode::Argument secondArg {};
+
+		bool result = true;
+		bool skipArgRead = true;
+		std::uint32_t argCount = 0;
+		switch (opCode) {
+		case OpCode::kCALLMETHOD:
+		{
+			argCount = instructionReader.readRawBits(9);
+			a_callType = CallType::kMember;
+
+			result &= nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
+
+			if (result && secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
+				result = true;
+				if (ConvertArgumentToVariable(secondArg, a_obj)) {
+					if (a_obj.IsObject() && a_obj.GetObject() != nullptr) {
+						a_objType = a_obj.GetObject()->type;
+					}
+				}
+			}
+			break;
+		}
+		case OpCode::kCALLPARENT:
+		{
+			argCount = instructionReader.readRawBits(9);
+			a_callType = CallType::kMember;
+			result &= nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
+			a_obj = topFrame->self;
+			a_objType = topFrame->owningObjectType;
+			a_objType = a_objType->parentTypeInfo;
+			break;
+		}
+		case OpCode::kCALLSTATIC:
+		{
+			argCount = instructionReader.readRawBits(9);
+			a_callType = CallType::kStatic;
+			a_obj = Variable();
+
+			if (secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
+				if (vm->GetScriptObjectType1(secondArg.GetString(), a_objType)) {
+					result &= nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
+				}
+			}
+			break;
+		}
+		case OpCode::kPROPGET:
+		{
+			a_callType = CallType::kGetter;
+			if (nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
+				if (secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
+					result = true;
+					if (ConvertArgumentToVariable(secondArg, a_obj)) {
+						if (a_obj.IsObject() && a_obj.GetObject() != nullptr) {
+							a_objType = a_obj.GetObject()->type;
+						}
+					}
+				}
+			}
+			break;
+		}
+		case OpCode::kPROPSET:
+		{
+			argCount = 1;
+			skipArgRead = false;
+			a_callType = CallType::kSetter;
+			if (nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
+				if (secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
+					result = true;
+					if (ConvertArgumentToVariable(secondArg, a_obj)) {
+						if (a_obj.IsObject() && a_obj.GetObject() != nullptr) {
+							a_objType = a_obj.GetObject()->type;
+						}
+					}
+				}
+			}
+			break;
+		}
+		default:
+		{
+			return false;
+		}
+		}
+
+		if (result != 0) {
+			if (skipArgRead) {
+				ByteCode::Argument::SkipFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
+			}
+			TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk17);
+			a_name = nameArg.GetString();
+			a_arg.resize(argCount);
+			for (auto& var : a_arg) {
+				ByteCode::Argument arg {};
+				result &= arg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount) && ConvertArgumentToVariable(arg, var);
+				if (!result) {
+					break;
+				}
+			}
+		}
+
+		return result;
+	}
+
 	void CodeTasklet::Process()
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk15);
@@ -673,7 +788,9 @@ namespace Source::BSScript::Internal
 						else if (memberVarIdx == 1)
 							destVarName = "::State"; // TODO: May need to be a constant
 						else if (this->topFrame->self.IsObject() && this->topFrame->self.GetObject() != nullptr) {
-							destVarName = this->topFrame->self.GetObject()->type->GetVariableIter()[memberVarIdx - 2].name;
+							ObjectTypeInfo::VariableInfo info;
+							this->topFrame->self.GetObject()->type->LookupMemberVariable(info, memberVarIdx - 2);
+							destVarName = info.name;
 						}
 						resetOnMismatch = false;
 						break;

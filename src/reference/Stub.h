@@ -5,7 +5,7 @@
  * for reversing/implementing the logic of the specified address
  */
 
-#define GET_MACRO(_0, _1, _2, _3, _4, _5, NAME, ...) NAME
+#define GET_MACRO(_0, _1, _2, _3, _4, _5, _6, NAME, ...) NAME
 
 #define MFUNC_0(prefix, suffix, addr, ret_type, clazz, name) \
 	prefix ret_type name() suffix { \
@@ -60,8 +60,9 @@
 #define CALL_4(addr, ret_type, type_1, type_2, type_3, type_4) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4)>(REL::Offset(addr)).get()
 #define CALL_5(addr, ret_type, type_1, type_2, type_3, type_4, type_5) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4, type_5)>(REL::Offset(addr)).get()
 #define CALL_6(addr, ret_type, type_1, type_2, type_3, type_4, type_5, type_6) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4, type_5, type_6)>(REL::Offset(addr)).get()
+#define CALL_7(addr, ret_type, type_1, type_2, type_3, type_4, type_5, type_6, type_7) REL::Relocation<ret_type (*)(type_1, type_2, type_3, type_4, type_5, type_6, type_7)>(REL::Offset(addr)).get()
 
-#define CALL(addr, ret_type, ...) GET_MACRO(__VA_ARGS__ __VA_OPT(,) NA, CALL_6, CALL_5, CALL_4, CALL_3, CALL_2, CALL_1, CALL_0)(addr, ret_type, __VA_ARGS__)
+#define CALL(addr, ret_type, ...) GET_MACRO(__VA_ARGS__ __VA_OPT__(,) CALL_7, CALL_6, CALL_5, CALL_4, CALL_3, CALL_2, CALL_1, CALL_0)(addr, ret_type, __VA_ARGS__)
 
 #define STUB_PENDING_RE() stl::report_and_fail(std::format("{} -> {} line {} has not been reversed!", __FILE__, __FUNCTION__, __LINE__));
 

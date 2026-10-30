@@ -22,6 +22,11 @@ namespace Source::BSScript::ByteCode
 		type = Type::kNone;
 	}
 
+	bool Argument::IsIdentifier() const
+	{
+		return type == Type::kIdentifier;
+	}
+
 	Argument::Type Argument::GetType() const
 	{
 		return type;
@@ -61,6 +66,20 @@ namespace Source::BSScript::ByteCode
 	{
 		assert(type == Type::kMemberVarIdx);
 		return value.idx;
+	}
+
+	void Argument::SetLocalVarIdx(const std::uint32_t idx)
+	{
+		Reset();
+		type = Type::kLocalVarIdx;
+		value.idx = idx;
+	}
+
+	void Argument::SetMemberVarIdx(const std::uint32_t idx)
+	{
+		Reset();
+		type = Type::kMemberVarIdx;
+		value.idx = idx;
 	}
 
 	// Read the "Type" from the stream, then read variable amount of bits for the value

@@ -68,8 +68,7 @@ namespace Source::BSScript::Internal
 
 		~CodeTasklet() override = default;
 
-		// override (IFuncCallQuery)
-		STUB_VFUNC(REL::VariantID(98523, 105179, 0x12b1a10).offset(), bool, CodeTasklet, GetFunctionCallInfo, CallType&, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>&, BSFixedString&, RE::BSScript::Variable&, BSScrapArray<RE::BSScript::Variable>&)
+		bool GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, RE::BSScript::Variable& a_obj, BSScrapArray<RE::BSScript::Variable>& a_arg) override;
 
 		void Process();
 

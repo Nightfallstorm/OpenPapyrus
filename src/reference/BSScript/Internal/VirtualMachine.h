@@ -11,6 +11,7 @@
 
 #include <csignal>
 
+// TODO: Native functions call `SetWaitingOnLatent` outside of this repo's access. Possibly hook?
 // #define STRICT_VM_ACCESS
 
 namespace Source::BSScript::Internal
@@ -221,6 +222,7 @@ namespace Source::BSScript::Internal
 		RE_COMPLETE void PushTask(CodeTasklet* a_tasklet);
 		void FreezeStack(const BSTSmartPointer<Stack>& a_stack);
 		void QueueReturn(const BSTSmartPointer<Stack>& a_stack);
+		bool StartScriptExecution(const BSTSmartPointer<Stack>& a_stack);
 	private:
 		static bool GetPropertyInfo(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const char* a_propertyName, BSTSmartPointer<ObjectTypeInfo>& a_outType, PropertyTypeInfo& a_outInfo);
 		static bool GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc);
