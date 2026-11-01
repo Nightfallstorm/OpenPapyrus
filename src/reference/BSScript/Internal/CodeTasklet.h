@@ -1,15 +1,14 @@
 #pragma once
 
-#include "BSBitReader.h"
 #include "RE/I/IFuncCallQuery.h"
-#include "reference/Stub.h"
-#include "reference/BSScript/ByteCode/Argument.h"
-
 
 namespace Source::BSScript::Internal
 {
 	class VirtualMachine;
 	using namespace RE;
+
+	using BSBitReader = RE::BSScript::BSBitReader;
+	using Argument = RE::BSScript::ByteCode::Argument;
 
 	class CodeTasklet : public RE::BSScript::Internal::IFuncCallQuery
 	{
@@ -74,15 +73,15 @@ namespace Source::BSScript::Internal
 
 		void SetupFromStack(BSBitReader& reader);
 
-		bool ConvertArgumentToVariable(const ByteCode::Argument& argument, RE::BSScript::Variable& outVariable) const;
+		bool ConvertArgumentToVariable(const Argument& argument, RE::BSScript::Variable& outVariable) const;
 
 		static std::int32_t CompareVariables(const RE::BSScript::Variable& left, const RE::BSScript::Variable& right);
-		bool GetVarForArgument(const ByteCode::Argument& argument, bool& isSelf, bool& isStateTBD, RE::BSScript::Variable*& outVariable) const;
+		bool GetVarForArgument(const Argument& argument, bool& isSelf, bool& isStateTBD, RE::BSScript::Variable*& outVariable) const;
 		bool GetVarFromArray(const RE::BSScript::Variable& arrayVariable, int32_t arrayIndex, RE::BSScript::Variable*& outVariable) const;
 
 		// TODO: Improve name when fully reversed
-		void StoreVariable(ByteCode::Argument& a_argIdentifier, RE::BSScript::Variable& a_variable, bool allowTypeMismatchAsWarning, bool isArrayIndexed, std::int32_t arrayIndex) const;
-		void CastAndStoreVariable(const ByteCode::Argument& a_argIdentifier, RE::BSScript::Variable& a_variable);
+		void StoreVariable(Argument& a_argIdentifier, RE::BSScript::Variable& a_variable, bool allowTypeMismatchAsWarning, bool isArrayIndexed, std::int32_t arrayIndex) const;
+		void CastAndStoreVariable(const Argument& a_argIdentifier, RE::BSScript::Variable& a_variable);
 		RE::BSScript::Variable& ConvertVariable(RE::BSScript::Variable& a_result, const RE::BSScript::Variable& varWithTargetType, const RE::BSScript::Variable& sourceVar);
 		void CompleteFunctionCall(BSBitReader& reader) const;
 		bool ReturnValueAndResumeCaller(const RE::BSScript::Variable& returnValue, BSBitReader& reader);

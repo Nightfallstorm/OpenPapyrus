@@ -260,55 +260,77 @@ namespace Source::BSScript::Internal
 
 		StatsEvent event {};
 
-		BSSpinLockGuard freezeGuard(frozenStacksLock);
-		const bool isFreezingOrFrozen = freezeState == FreezeState::kFreezing || freezeState == FreezeState::kFrozen;
+		{
+			BSSpinLockGuard freezeGuard(frozenStacksLock);
+			const bool isFreezingOrFrozen = freezeState == FreezeState::kFreezing || freezeState == FreezeState::kFrozen;
 
-		if (!freezeQuery->GetIsFrozen()) {
-			if (isFreezingOrFrozen) {
-				errorLogger->PostErrorImpl("VM is thawing...", Severity::kInfo);
+			if (!freezeQuery->GetIsFrozen()) {
+				if (isFreezingOrFrozen) {
+					errorLogger->PostErrorImpl("VM is thawing...", Severity::kInfo);
 
-				BSSpinLockGuard runningStacksGuard(runningStacksLock);
-				for (const auto& [stackID, stack] : allRunningStacks) {
-					if (stack->state != Stack::State::kRunning) {
-						stack->freezeState = Stack::FreezeState::kUnfrozen;
+					BSSpinLockGuard runningStacksGuard(runningStacksLock);
+					for (const auto& [stackID, stack] : allRunningStacks) {
+						if (stack->state != Stack::State::kRunning) {
+							stack->freezeState = Stack::FreezeState::kUnfrozen;
+						}
 					}
+
+					freezeState = FreezeState::kNotFrozen;
 				}
 
-				freezeState = FreezeState::kNotFrozen;
+				ProcessResetQueue(resetBudget);
+
+				ProcessMessageQueue(messageBudget, event.runningStacksCount, event.functionMsgCount);
+
+				ProcessResumeQueue(resumeBudget, event.suspendedStacksCount);
+
+				ProcessArrayCleanup(arrayCleanupBudget);
+
+				ProcessObjectCleanup(objectCleanupBudget, event.detachedObjectCount);
+
+				BSSpinLockGuard typeInfoGuard(typeInfoLock);
+
+				// A queued type is only unloaded once nothing else references it (the queue and objectTypeMap each hold one reference).
+				// Types still in use stay queued for a later pass.
+				for (std::uint32_t i = 0; i < typesToUnload.size();) {
+					if (typesToUnload[i]->GetRefCount() > 2) {
+						++i;
+						continue;
+					}
+
+					// Original takes a reference on the mapped value so it survives both erases below
+					BSTSmartPointer<ObjectTypeInfo> mapped = nullptr;
+					if (const auto it = objectTypeMap.find(typesToUnload[i]->name); it != objectTypeMap.end()) {
+						mapped = it->second;
+					}
+					// Only erase the map entry if it is this very type (a newer link of the same name must survive)
+					if (mapped == typesToUnload[i]) {
+						objectTypeMap.erase(typesToUnload[i]->name);
+					}
+
+					typesToUnload.erase(&typesToUnload[i]);
+				}
+
+				if (typesToUnload.empty()) {
+					typesToUnload.shrink_to_fit();  // original releases the array storage once empty
+				}
+
+				shouldSendStatsEvent = true;
+			} else if (!isFreezingOrFrozen) {
+				errorLogger->PostErrorImpl("VM is freezing...", Severity::kInfo);
+				BSSpinLockGuard runningStacksGuard(runningStacksLock);
+
+				for (const auto& [stackID, stack] : allRunningStacks) {
+					stack->freezeState = Stack::FreezeState::kFreezing;
+				}
+
+				freezeState = FreezeState::kFreezing;
+			} else if (AllStacksFrozen() && freezeState != FreezeState::kFrozen) {
+				errorLogger->PostErrorImpl("VM is frozen", Severity::kInfo);
+				freezeState = FreezeState::kFrozen;
 			}
-
-			ProcessResetQueue(resetBudget);
-
-			ProcessMessageQueue(messageBudget, event.runningStacksCount, event.functionMsgCount);
-
-			ProcessResumeQueue(resumeBudget, event.suspendedStacksCount);
-
-			ProcessArrayCleanup(arrayCleanupBudget);
-
-			ProcessObjectCleanup(objectCleanupBudget, event.detachedObjectCount);
-
-			BSSpinLockGuard typeInfoGuard(typeInfoLock);
-
-			for (const auto& typeInfo : typesToUnload) {
-				objectTypeMap.erase(typeInfo->name);
-			}
-
-			typesToUnload.clear();
-
-			shouldSendStatsEvent = true;
-		} else if (!isFreezingOrFrozen) {
-			errorLogger->PostErrorImpl("VM is freezing...", Severity::kInfo);
-			BSSpinLockGuard runningStacksGuard(runningStacksLock);
-
-			for (const auto& [stackID, stack] : allRunningStacks) {
-				stack->freezeState = Stack::FreezeState::kFreezing;
-			}
-
-			freezeState = FreezeState::kFreezing;
-		} else if (AllStacksFrozen() && freezeState != FreezeState::kFrozen) {
-			errorLogger->PostErrorImpl("VM is frozen", Severity::kInfo);
-			freezeState = FreezeState::kFrozen;
 		}
+
 
 		if (shouldSendStatsEvent) {
 			static_cast<BSTEventSource*>(this)->SendEvent(&event);
@@ -567,7 +589,7 @@ namespace Source::BSScript::Internal
 		} else {
 			auto newTypeInfo = new ObjectTypeInfo(className);
 			typeInfo = BSTSmartPointer(newTypeInfo);
-			objectTypeMap.emplace(className, newTypeInfo);
+			objectTypeMap.insert_or_assign(className, typeInfo);
 		}
 
 		return typeInfo->BindNativeMethod(a_nativeFunc, errorLogger);
@@ -1075,6 +1097,7 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard guard(runningStacksLock);
 
 		if (!allRunningStacks.contains(a_stackID)) {
+			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Received a latent return for stack %d, but stack is no longer running - ignoring.", a_stackID);
 			return;
 		}
@@ -1082,7 +1105,9 @@ namespace Source::BSScript::Internal
 		auto stack = allRunningStacks.find(a_stackID)->second;
 
 		if (!waitingLatentReturns.contains(a_stackID)) {
+			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 			FormatAndPostError(errorLogger, stack, Severity::kError, "Received a latent return for stack %d, but stack is not waiting on a latent - ignoring.", a_stackID);
+			return;
 		}
 
 		auto waitingStack = waitingLatentReturns.find(a_stackID)->second;
@@ -1496,7 +1521,122 @@ namespace Source::BSScript::Internal
 		return true;
 	}
 
+	bool VirtualMachine::SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState)
+	{
+		// TODO: SE only track for source port as we complete saving
 
+		if (REL::Module::IsSE()) {
+			return CALL(REL::VariantID(98105, 104828, 0x127dfe0).offset(), bool, IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)(this, a_wrapper, a_handle, a_bForceResetState);
+		}
+
+		using ErrorCode = BSStorageDefs::ErrorCode;
+		constexpr std::uint16_t kSaveVersion = 6;
+		static_assert(sizeof(kSaveVersion) == 0x2);
+		// Section 0: header (inlined Write<u16>; original has a buffered fast path and a virtual Write path)
+		{
+			std::uint16_t version = kSaveVersion;
+			if (a_wrapper->swapBytes) {
+				version = _byteswap_ushort(version);  // 0x600
+			}
+			ErrorCode ec;
+			if (!a_wrapper->bWriteToBuffer || a_wrapper->buffer == nullptr) {
+				ec = a_wrapper->Write(sizeof(version), reinterpret_cast<const std::byte*>(&version));
+			} else {
+				ec = a_wrapper->ReserveWriteBuffer(sizeof(version));
+				if (ec == ErrorCode::kSuccess) {
+					auto* cur = static_cast<std::byte*>(a_wrapper->buffer->curPtr);
+					std::memcpy(cur, &version, sizeof(version));
+					a_wrapper->buffer->curPtr = cur + sizeof(version);
+				}
+			}
+			if (ec != ErrorCode::kSuccess) {
+				return false;
+			}
+		}
+
+		// Section 1: (re)build the writable tables if needed
+		if (a_bForceResetState || scriptCount == 0 || arrayCount == 0 ||
+			writableStringTable.stringArray == nullptr || writableStringTable.stringArray->count == 0 ||
+			writeableTypeTable == nullptr || writeableTypeTable->empty()) {
+			PrepareSaveTables(); // CALL(0x12658D0, void, VirtualMachine*)(this);  // sub_1412658D0 - name TBD
+		}
+
+		// Section 2: string + type tables
+		bool ok = CALL(0x1251A50, bool, WritableStringTable*, SaveStorageWrapper*)(&writableStringTable, a_wrapper);  // sub_141251a50
+		if (ok) {
+			if (!CALL(0x1253280, bool, BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>**, SaveStorageWrapper*, IVMSaveLoadInterface*)(&writeableTypeTable, a_wrapper, this)) {  // sub_141253280
+				ok = false;
+				errorLogger->PostErrorImpl("Failed to write type table for internal VM save data", Severity::kError);
+			}
+		} else {
+			errorLogger->PostErrorImpl("Failed to write string table for internal VM save data", Severity::kError);
+		}
+		using HandleRW = SkyrimScript::SaveFileHandleReaderWriter;
+
+		// Section 3: attached scripts, running stacks, arrays (guards release in reverse: arrays, running, attached)
+		{
+			BSSpinLockGuard attachedGuard(attachedScriptsLock);
+			BSSpinLockGuard runningGuard(runningStacksLock);
+			BSSpinLockGuard arraysGuard(arraysLock);
+
+
+
+			ok = ok &&
+				 CALL(0x1265DF0, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle) &&
+				 CALL(0x1267620, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle) &&
+				 CALL(0x1267CC0, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle) &&
+				 CALL(0x1268570, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle) &&
+				 CALL(0x1268A70, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle) &&
+				 CALL(0x1268D80, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle);
+		}
+
+		// Section 4
+		{
+			BSSpinLockGuard guard(funcQueueLock);
+			ok = ok && CALL(0x12693C0, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle);
+		}
+
+		// Section 5
+		{
+			BSSpinLockGuard guard(suspendQueueLock);
+			ok = ok && CALL(0x1269B80, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle);
+		}
+
+		// Section 6: NOTE original writes only the head stack's ID (no loop in HLIL) - see flag 2
+		{
+			BSSpinLockGuard guard(frozenStacksLock);
+			if (ok) {
+				ok = CALL(0x2A5010, ErrorCode, SaveStorageWrapper*, std::uint32_t)(a_wrapper, frozenStacksCount) == ErrorCode::kSuccess;  // sub_1402A5010
+				if (ok && frozenStacksCount > 0) {
+					if (frozenStacksCount > 1) {
+						STUB_PENDING_RE()  // tracker: original writes only frozenStacks->stackID; verify against asm/LoadGame
+					}
+					ok = CALL(0x2A5010, ErrorCode, SaveStorageWrapper*, std::uint32_t)(a_wrapper, frozenStacks->stackID) == ErrorCode::kSuccess;
+				}
+			}
+		}
+
+		// Section 7
+		{
+			BSSpinLockGuard guard(objectResetLock);
+			if (ok) {
+				ok = CALL(0x2A5010, ErrorCode, SaveStorageWrapper*, std::uint32_t)(a_wrapper, objectsAwaitingReset.size()) == ErrorCode::kSuccess;
+			}
+			for (std::uint32_t i = 0; ok && i < objectsAwaitingReset.size(); ++i) {
+				Object* obj = Unk_08(objectsAwaitingReset[i].get());  // virtual slot 8, kept virtual
+				ok = CALL(0xC38A90, ErrorCode, SaveStorageWrapper*, Object*)(a_wrapper, obj) == ErrorCode::kSuccess;  // sub_140C38A90 - signature provisional
+			}
+		}
+
+		// Section 8: always runs
+		{
+			BSSpinLockGuard guard(queuedUnbindLock);
+			if (ok) {
+				ok = CALL(0x1269750, bool, VirtualMachine*, SaveStorageWrapper*, HandleRW*)(this, a_wrapper, a_handle);  // sub_141269750
+			}
+		}
+		return ok;
+	}
 
 	RE_COMPLETE std::uint16_t VirtualMachine::GetSaveGameVersion()
 	{
@@ -1508,11 +1648,10 @@ namespace Source::BSScript::Internal
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		scriptCount = 0;
 		arrayCount = 0;
-		// WritableStringTable::Clear()
-		BREADCRUMB()
-		CALL(REL::VariantID(97946, 104678, 0x0).offset(), void, WritableStringTable*)(&writableStringTable);
+		writableStringTable.Clear();
 		if (writeableTypeTable != nullptr) {
 			writeableTypeTable->clear();
+			writeableTypeTable = nullptr;
 		}
 	}
 
@@ -1696,10 +1835,10 @@ namespace Source::BSScript::Internal
 	RE_COMPLETE WritableStringTable* VirtualMachine::GetWritableStringTable() { return &writableStringTable;}
 	RE_COMPLETE const WritableStringTable* VirtualMachine::GetWritableStringTable2(){ return GetWritableStringTable(); }
 	RE_COMPLETE ReadableStringTable* VirtualMachine::GetReadableStringTable() { return &readableStringTable; }
-	RE_COMPLETE BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable() { return &writeableTypeTable; }
-	RE_COMPLETE const BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable2()
+	RE_COMPLETE BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable() { return &writeableTypeTable; }
+	RE_COMPLETE const BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable2()
 	{
-		return const_cast<const BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>**>(GetWritableTypeTable());
+		return const_cast<const BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>**>(GetWritableTypeTable());
 	}
 
 	RE_COMPLETE BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** VirtualMachine::GetReadableTypeTable() { return &readableTypeTable;}
@@ -2655,71 +2794,74 @@ namespace Source::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
+		void VirtualMachine::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
-		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
-		auto startTime = std::chrono::steady_clock::now();
-		auto budgetExceeded = false;
+		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000);  // budget in microseconds
+		auto       startTime = std::chrono::steady_clock::now();
+		const auto elapsedMicroseconds = [&startTime] {
+			return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - startTime).count();
+		};
 
-		// NOTE: Interestingly, frozen stacks is *not* locked here with frozenStacksLock
-		auto currentStack = frozenStacks;
+		// NOTE: Interestingly, frozen stacks is *not* locked here with frozenStacksLock (Update already holds it)
+		auto                   currentStack = frozenStacks;
 		BSTSmartPointer<Stack> lastFrozenStack = nullptr;
-		// Run through the frozen stack chain, thawing each stack and updating the chain for successful thaws
-		while (!budgetExceeded && currentStack != nullptr) {
-			if (!AttemptStackThaw(currentStack)) {
-				lastFrozenStack = currentStack;
-				currentStack = currentStack->nextStack;
-			} else {
-				const auto nextStack = currentStack->nextStack;
-				// Strip thawed stack from the frozen stacks chain
-				if (currentStack == frozenStacks) {
-					// Update head of the frozen stacks
-					this->frozenStacks = frozenStacks->nextStack;
-				} else if (lastFrozenStack != nullptr) {
-					// Break the chain stack1 -> nextFrozenStack -> stack3, setting stack1.nextStack -> stack3 stripping nextFrozenStack
-					lastFrozenStack->nextStack = currentStack->nextStack;
-				}
-				// Thawed stack no longer part of the chain
-				currentStack->nextStack = nullptr;
-				currentStack = nextStack;
-				frozenStacksCount--;
-			}
 
-			auto currentTime = std::chrono::steady_clock::now();
-			const auto microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
-			// 0.0 ms budget gets unlimited time
-			budgetExceeded = microSecondsElapsed >= totalBudgetMicroseconds;
+		// Original skips the whole frozen-stack walk when the budget is already exceeded on entry
+		if (elapsedMicroseconds() <= totalBudgetMicroseconds) {
+			// Run through the frozen stack chain, thawing each stack and updating the chain for successful thaws
+			while (currentStack != nullptr) {
+				if (!AttemptStackThaw(currentStack)) {
+					lastFrozenStack = currentStack;
+					currentStack = currentStack->nextStack;
+				} else {
+					const auto nextStack = currentStack->nextStack;
+					if (lastFrozenStack == nullptr) {
+						this->frozenStacks = nextStack;               // no failed predecessor: this stack is the head
+					} else {
+						lastFrozenStack->nextStack = nextStack;       // stack1 -> thawed -> stack3 becomes stack1 -> stack3
+					}
+					currentStack->nextStack = nullptr;                // thawed stack no longer part of the chain
+					currentStack = nextStack;
+					frozenStacksCount--;
+				}
+
+				// Strict compare, like the original: exactly-on-budget still continues
+				if (elapsedMicroseconds() > totalBudgetMicroseconds) {
+					break;
+				}
+			}
 		}
 
-		// Budget is ignored when overstressed
-		budgetExceeded = budgetExceeded && !overstressed;
+		SuspendedStack suspendedStack {};
+		// Overstressed ignores the budget; otherwise the timer is re-read here rather than reusing the frozen walk's result
+		bool continueProcessing = overstressed || elapsedMicroseconds() <= totalBudgetMicroseconds;
+
 		{
 			BSSpinLockGuard guard(suspendQueueLock);
 			a_suspendedStacksCount = stacksToSuspendOverflow->size() + stacksToSuspend->numEntries + stacksToResume->numEntries + stacksToResumeOverflow->size();
+
 			const auto currentStacksToResume = stacksToSuspend;
 			const auto currentStacksToResumeOverFlow = stacksToSuspendOverflow;
 			stacksToSuspend = stacksToResume;
 			stacksToSuspendOverflow = stacksToResumeOverflow;
 			stacksToResume = currentStacksToResume;
 			stacksToResumeOverflow = currentStacksToResumeOverFlow;
+
+			// First pop happens inside the same critical section as the swap
+			if (continueProcessing) {
+				continueProcessing = PopNextStackToResume(suspendedStack);
+			}
 		}
 
-
-		while (!budgetExceeded) {
-			SuspendedStack suspendedStack;
-			{
-				BSSpinLockGuard guard(suspendQueueLock);
-				if (!PopNextStackToResume(suspendedStack)) {
-					break;
-				}
-			}
+		while (continueProcessing) {
+			const auto heldStack = suspendedStack.stack;  // original keeps a reference across the dispatch and the next pop
 
 			// TODO: Unsure why the stack is looked up by its own ID, appears to validate its in the runningStacks? Unsure why that is needed
 			BSTSmartPointer<Stack> stack = nullptr;
-			if (GetStackByID(suspendedStack.stack->stackID, stack)) {
-				switch (suspendedStack.stack->state.get()) {
+			if (GetStackByID(heldStack->stackID, stack)) {
+				switch (heldStack->state.get()) {
 				case Stack::State::kWaitingOnMemory:
 				case Stack::State::kWaitingOnOtherStackForCall:
 				case Stack::State::kRetryCall:
@@ -2751,14 +2893,16 @@ namespace Source::BSScript::Internal
 				}
 			}
 
+			// Original re-takes the lock first, then evaluates the budget/overstress check and pops inside it
+			BSSpinLockGuard guard(suspendQueueLock);
 			if (!overstressed || stacksToResume->numEntries == 0) {
-				auto currentTime = std::chrono::steady_clock::now();
-				const auto microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
-				budgetExceeded = microSecondsElapsed >= totalBudgetMicroseconds;
+				continueProcessing = elapsedMicroseconds() <= totalBudgetMicroseconds;
 			} else {
-				// Update startTime when overstressed. Overstressed VM only counts budget from moment of non-overstressed and/or empty `stacksToResume`
+				// Overstressed VM only counts budget from the moment of non-overstressed and/or empty `stacksToResume`; keep going
 				startTime = std::chrono::steady_clock::now();
-				budgetExceeded = false;
+			}
+			if (continueProcessing) {
+				continueProcessing = PopNextStackToResume(suspendedStack);
 			}
 		}
 	}
@@ -2939,5 +3083,476 @@ namespace Source::BSScript::Internal
 		InitObjectProperties(a_object, propertyMap, false);
 		a_object->UnlockPendingReset();
 		return true;
+	}
+
+	// TODO: Should be more appropriately placed
+	static void RegisterVariableStrings(Variable& a_var, IVMSaveLoadInterface* a_saveInterface)
+	{
+		auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
+		if (a_var.IsObject() || a_var.IsObjectArray()) {
+			// class-typed: object or object array, the type word is the ObjectTypeInfo* (bit 0 = array)
+			stringTable->RegisterWritableString(a_var.GetType().GetTypeInfo()->name);
+		} else if (a_var.IsString()) {
+			stringTable->RegisterWritableString(a_var.GetString());
+		}
+	}
+
+	// sub_141254cc0 - registers a member variable's name and its type's display name ("Form", "Int[]", ...)
+	static std::uint64_t RegisterVariableInfoStrings(WritableStringTable** a_stringTable, const BSFixedString& a_name, const TypeInfo& a_type)
+	{
+		(*a_stringTable)->RegisterWritableString(a_name);
+
+		BSFixedString displayName("");  // original: copy of defaultBSFixedString, the interned empty string
+		FormatTypeName(a_type, displayName);  // TypeInfo::GetDisplayName_141253750
+		(*a_stringTable)->RegisterWritableString(displayName);
+		return 1;
+	}
+
+	// TODO: Have in a more appropriate place
+	// sub_141253f90 - visitor: registers each member variable's name and type strings
+	// mode: 0 = ancestors first then self, 1 = self only, 2 = self then ancestors
+	static std::uint64_t SaveVariableStrings(ObjectTypeInfo* a_info, WritableStringTable** a_stringTable, std::int32_t a_mode)
+	{
+		while (true) {
+			std::uint64_t result = 1;
+			if (a_info->linkedValid != ObjectTypeInfo::LinkValidState::kLinkedValid) {
+				return result;
+			}
+
+			if (a_mode == 0) {
+				if (auto* parent = a_info->parentTypeInfo.get()) {
+					result = SaveVariableStrings(parent, a_stringTable, a_mode);
+				}
+			}
+
+			if (result == 1) {
+				auto* variables = a_info->GetVariableIter();
+				for (std::uint32_t i = 0; i < a_info->GetNumVariables(); ++i) {
+					RegisterVariableInfoStrings(a_stringTable, variables[i].name, variables[i].type); // CALL(0x1254CC0, void, WritableStringTable**, BSFixedString*, TypeInfo*)(a_stringTable, &variables[i].name, &variables[i].type);  // sub_141254cc0
+				}
+			}
+
+			if (a_mode != 2) {
+				return result;
+			}
+
+			a_info = a_info->parentTypeInfo.get();
+			if (a_info == nullptr || result != 1) {
+				return result;
+			}
+			a_mode = static_cast<std::int32_t>(result) + 1;  // 2
+		}
+	}
+
+	// TODO: Have in a more appropriate place
+	// sub_141253050 - registers an ObjectTypeInfo and its ancestors (until one is already present) in the writable type table,
+	// adding each new type's name and strings to the writable string table
+	static void RegisterTypeHierarchy(BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>** a_typeTable,
+		BSTSmartPointer<ObjectTypeInfo>& a_type, IVMSaveLoadInterface* a_saveInterface)
+	{
+		auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
+
+		BSTSmartPointer<ObjectTypeInfo> current = a_type;
+		// TODO: Original logic does `GetOrCreateTypeTable`. Shouldn't be an issue with earlier logic already creating, but still a divergence
+		auto*                           typeTable = *a_typeTable;  // WriteableTypeTable::GetOrCreate_141253380
+
+		while (current != nullptr) {
+			// insert 0x1254750 + double 0x12554A0 retry == CLIB emplace (find first, grows itself)
+			if (!typeTable->emplace(current->name, current).second) {
+				break;  // already registered, so its ancestors are too
+			}
+
+			stringTable->RegisterWritableString(current->name);
+
+			auto* stringTableLocal = stringTable;  // original passes the address of a local copy of the table pointer
+			SaveVariableStrings(current.get(), &stringTableLocal, 1); // CALL(0x1253F90, void, ObjectTypeInfo*, WritableStringTable**, std::uint32_t)(current.get(), &stringTableLocal, 1);  // sub_141253f90
+
+			current = current->parentTypeInfo;            // then release the old
+		}
+	}
+
+	// TODO: Have in a more appropriate place
+	// BSScript::Object::SaveStrings_1412337a0 - registers the strings an object holds directly
+	static void RegisterObjectStrings(Object* a_object, IVMSaveLoadInterface* a_saveInterface)
+	{
+		auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
+		stringTable->RegisterWritableString(a_object->currentState);
+
+		RegisterTypeHierarchy(a_saveInterface->GetWritableTypeTable(), a_object->type, a_saveInterface); // CALL(0x1253050, void, const BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>**, BSTSmartPointer<ObjectTypeInfo>*, IVMSaveLoadInterface*)(a_saveInterface->GetWritableTypeTable2(), &a_object->type, a_saveInterface);
+
+		if (!a_object->constructed) {
+			return;
+		}
+
+		const auto count = a_object->type->GetTotalNumVariables();
+		for (std::uint32_t i = 0; i < count; ++i) {
+			RegisterVariableStrings(a_object->variables[i], a_saveInterface);
+		}
+	}
+
+	// TODO: Should likely be part of IFuncCallQuery
+	static void RegisterFuncCallQueryStrings(const BSTSmartPointer<IFuncCallQuery>& a_query, IVMSaveLoadInterface* a_saveInterface)
+	{
+		using CallType = IFuncCallQuery::CallType;
+
+		CallType                        callType = CallType::kMember;
+		BSTSmartPointer<ObjectTypeInfo> functionTypeInfo;
+		BSFixedString                   name("");  // original: copy of defaultBSFixedString, the interned empty string
+		Variable                        object;
+		BSScrapArray<Variable>          args;
+
+		auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
+		const bool ok = a_query->GetFunctionCallInfo(callType, functionTypeInfo, name, object, args);
+
+		if (functionTypeInfo) {
+			stringTable->RegisterWritableString(functionTypeInfo->name);
+		}
+		stringTable->RegisterWritableString(name);
+
+		RegisterVariableStrings(object, a_saveInterface); // CALL(0x1236000, void, Variable*, IVMSaveLoadInterface*)(&object, a_saveInterface);  // sub_141236000 - always
+		if (ok) {
+			for (auto& arg : args) {
+				RegisterVariableStrings(arg, a_saveInterface); // 				CALL(0x1236000, void, Variable*, IVMSaveLoadInterface*)(&arg, a_saveInterface);
+			}
+		}
+	}
+
+	// sub_14123b1b0 (mode 0) - appends the variable names of a type's ancestors, then its own, ancestors first
+	static void AppendMemberVariableNames(ObjectTypeInfo* a_type, BSScrapArray<BSFixedString>& a_names)
+	{
+		if (a_type->linkedValid != ObjectTypeInfo::LinkValidState::kLinkedValid) {
+			return;
+		}
+		if (auto* parent = a_type->parentTypeInfo.get()) {
+			AppendMemberVariableNames(parent, a_names);
+		}
+		auto* variables = a_type->GetVariableIter();
+		for (std::uint32_t i = 0; i < a_type->GetNumVariables(); ++i) {
+			a_names.push_back(variables[i].name);
+		}
+	}
+
+	// sub_1412381b0 - the type's member variable names in slot order (ancestors first)
+	static void GetMemberVariableNames(ObjectTypeInfo* a_type, BSScrapArray<BSFixedString>& a_out)
+	{
+		std::uint32_t total = 0;
+		for (auto* t = a_type; t != nullptr && t->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid; t = t->parentTypeInfo.get()) {
+			total += t->GetNumVariables();
+		}
+
+		a_out.clear();       // original replaces *out (its old contents end up in the destroyed local)
+		a_out.reserve(total);
+		AppendMemberVariableNames(a_type, a_out);
+	}
+
+	// sub_1412830b0 - fills an UnlinkedTypes::Function from a loaded IFunction (header, params, locals, decompiled instruction stream)
+	static void BuildUnlinkedFunction(UnlinkedTypes::Function& a_out, BSTSmartPointer<IFunction>* a_function,
+		BSScrapArray<BSFixedString>* a_memberVariableNames, ErrorLogger* a_logger)
+	{
+		// Reset unlinked function
+		a_out = {};
+
+		auto* function = a_function->get();
+		if (!function) {
+			return;
+		}
+
+		// original wraps the string stores in a TLS[0x768] = 0x17 scope (allocation category?), omitted
+		{
+			BSFixedString returnTypeName("");
+			FormatTypeName(function->GetReturnType(), returnTypeName);  // TypeInfo::GetDisplayName_141253750
+			a_out.returnTypeName = returnTypeName;
+		}
+		a_out.docString = function->GetDocString();
+		a_out.isNative = function->GetIsNative();
+		a_out.isGlobal = function->GetIsStatic();
+		a_out.functionType = function->GetFunctionType();
+		a_out.userFlags = function->GetUserFlags();
+
+		a_out.paramNameArray.resize(function->GetParamCount());
+		a_out.paramTypeArray.resize(function->GetParamCount());
+		for (std::uint32_t i = 0; i < a_out.paramNameArray.size(); ++i) {
+			BSFixedString name("");
+			TypeInfo      type;
+			function->GetParam(i, name, type);
+
+			BSFixedString typeName("");
+			FormatTypeName(type, typeName);
+			a_out.paramNameArray[i] = name;
+			a_out.paramTypeArray[i] = typeName;
+		}
+
+		if (a_out.isNative) {
+			a_out.localNameArray.clear();
+			a_out.localTypeArray.clear();
+			return;
+		}
+
+		auto* scriptFunction = static_cast<Internal::ScriptFunction*>(function);  // the HLIL reads ScriptFunction fields directly
+		auto& descTable = scriptFunction->descTable;
+
+		a_out.localNameArray.resize(descTable.totalEntries - descTable.paramCount);
+		a_out.localTypeArray.resize(descTable.totalEntries - descTable.paramCount);
+		for (std::uint32_t i = 0; i < a_out.localNameArray.size(); ++i) {
+			const std::uint32_t index = descTable.paramCount + i;
+			// original: index >= totalEntries -> EmptyDescTableEntry_141247c50 (unreachable here)
+			const auto& entry = descTable.entries[index];
+
+			BSFixedString typeName("");
+			FormatTypeName(entry.second, typeName);
+			a_out.localNameArray[i] = entry.first;
+			a_out.localTypeArray[i] = typeName;
+		}
+
+		const auto instructionCount = CALL(0x1248EC0, std::uint32_t, RE::BSScript::ByteCode::PackedInstructionStream*)(&scriptFunction->instructions);  // sub_141248ec0
+
+		UnlinkedTypes::InstructionStream stream(instructionCount);  // InstructionStream::InstructionStream(unsigned int)_141280330
+		stream.UnpackFrom(scriptFunction->instructions); // CALL(0x12815D0, void, UnlinkedTypes::InstructionStream*, RE::BSScript::ByteCode::PackedInstructionStream*)(&stream, &scriptFunction->instructions);  // sub_1412815d0
+		CALL(0x1280B70, void, UnlinkedTypes::InstructionStream*, Internal::VDescTable*, BSScrapArray<BSFixedString>*, ErrorLogger*, const BSFixedString*, const BSFixedString*)(
+			&stream, &descTable, a_memberVariableNames, a_logger, &function->GetObjectTypeName(), &function->GetName());  // sub_141280b70 - the decompile
+
+		a_out.instructionStream = std::move(stream);
+		// stream now holds the output's previous contents (empty after the reset) and is destroyed here, ~InstructionStream_141280500
+	}
+
+	// sub_1412476a0 - builds the UnlinkedTypes::Function description of a frame's function
+	static bool GetUnlinkedFunction(BSTSmartPointer<IFunction>* a_function, BSTSmartPointer<ObjectTypeInfo>* a_frameType, VirtualMachine* a_vm, UnlinkedTypes::Function* a_out)
+	{
+		auto* function = a_function->get();
+
+		if (function->GetIsStatic()) {
+			BuildUnlinkedFunction(*a_out, a_function, nullptr, a_vm->GetErrorLogger()); // CALL(0x12830B0, Fn, UnlinkedTypes::Function*, BSTSmartPointer<IFunction>*, BSScrapArray<BSFixedString>*, ErrorLogger*)(a_out, a_function, nullptr, a_vm->GetErrorLogger());  // sub_1412830b0
+			return true;
+		}
+
+		BSTSmartPointer<ObjectTypeInfo> current = *a_frameType;
+		const BSFixedString             objectTypeName = function->GetObjectTypeName();  // copy
+
+		while (current && current->name.c_str() != objectTypeName.c_str()) {
+			current = current->parentTypeInfo;
+		}
+
+		if (!current) {
+			return false;
+		}
+
+		BSScrapArray<BSFixedString> memberVariableNames;
+		GetMemberVariableNames(current.get(), memberVariableNames);
+		BuildUnlinkedFunction(*a_out, a_function, &memberVariableNames, a_vm->GetErrorLogger()); //CALL(0x12830B0, Fn, UnlinkedTypes::Function*, BSTSmartPointer<IFunction>*, BSScrapArray<BSFixedString>*, ErrorLogger*)(a_out, a_function, &memberVariableNames, a_vm->GetErrorLogger());  // sub_1412830b0
+		return true;
+	}
+
+	// UnlinkedTypes::Function::sub_141283710 - registers every string an unlinked function description carries
+	static void RegisterUnlinkedFunctionStrings(UnlinkedTypes::Function* a_function, WritableStringTable* a_stringTable)
+	{
+		a_stringTable->RegisterWritableString(a_function->returnTypeName);  // RegisterString_141251990 on the first member
+		a_stringTable->RegisterWritableString(a_function->docString);
+
+		for (std::uint32_t i = 0; i < a_function->paramNameArray.size(); ++i) {
+			a_stringTable->RegisterWritableString(a_function->paramNameArray[i]);
+			a_stringTable->RegisterWritableString(a_function->paramTypeArray[i]);
+		}
+
+		if (a_function->isNative) {
+			return;
+		}
+
+		for (std::uint32_t i = 0; i < a_function->localNameArray.size(); ++i) {
+			a_stringTable->RegisterWritableString(a_function->localNameArray[i]);
+			a_stringTable->RegisterWritableString(a_function->localTypeArray[i]);
+		}
+
+		// UnlinkedTypes::(anon)::CollectStringsFunctor : InstructionStream::InstructionFunctor - {vtable, stringTable}
+
+		class CollectStringsFunctor : public UnlinkedTypes::InstructionStream::InstructionFunctor
+		{
+		public:
+			explicit CollectStringsFunctor(WritableStringTable* a_stringTable) : stringTable(a_stringTable) {}
+			~CollectStringsFunctor() override = default;
+
+			bool VisitArgument(RE::BSScript::ByteCode::Argument& a_arg) override  // VisitArgument_141285510
+			{
+				auto arg = reinterpret_cast<ByteCode::Argument*>(&a_arg);
+				if (arg->IsIdentifier() || arg->IsString()) {
+					stringTable->RegisterWritableString(arg->GetString());
+				}
+				return true;
+			}
+			bool VisitInstruction([[maybe_unused]] std::uint32_t opCode, [[maybe_unused]] std::uint32_t info) override
+			{
+				return true;
+			}
+
+			WritableStringTable* stringTable;
+		} functor{ a_stringTable };
+
+		a_function->instructionStream.ForEachInstruction(functor); // CALL(0x12817A0, void, UnlinkedTypes::InstructionStream*, CollectStringsFunctor*)(&a_function->instructionStream, &functor);  // sub_1412817a0
+	}
+
+	// BSScript::StackFrame::sub_141242cd0 - registers the strings a frame refers to (owner/function/state names, unlinked function metadata, self, frame variables)
+	static void RegisterStackFrameStrings(StackFrame* a_frame, IVMSaveLoadInterface* a_saveInterface, VirtualMachine* a_vm)
+	{
+		auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
+
+		stringTable->RegisterWritableString(a_frame->owningObjectType->name);
+		auto* function = a_frame->owningFunction.get();
+		stringTable->RegisterWritableString(function->GetObjectTypeName());
+		stringTable->RegisterWritableString(function->GetName());
+		if (!function->GetIsStatic()) {
+			stringTable->RegisterWritableString(function->GetStateName());
+		}
+
+		UnlinkedTypes::Function unlinked;  // original: Function_141246FB0 ctor
+		if (GetUnlinkedFunction(&a_frame->owningFunction, &a_frame->owningObjectType, a_vm, &unlinked)) {
+			// sub_1412476a0
+			RegisterUnlinkedFunctionStrings(&unlinked, stringTable);
+		}
+
+		RegisterVariableStrings(a_frame->self, a_saveInterface);
+
+		auto*               stack = a_frame->parent;
+		const std::uint32_t pageHint = stack->GetPageForFrame(a_frame);
+		for (std::uint32_t i = 0; i < a_frame->size; ++i) {
+			RegisterVariableStrings(stack->GetStackFrameVariable(a_frame, i, pageHint), a_saveInterface);
+		}
+	}
+
+	// BSScript::Stack::sub_141244f60 - registers the strings a stack holds: its return value and every frame's
+	static void RegisterStackStrings(Stack* a_stack, IVMSaveLoadInterface* a_saveInterface, VirtualMachine* a_vm)
+	{
+		RegisterVariableStrings(a_stack->returnValue, a_saveInterface);  // sub_141236000
+
+		for (auto* frame = a_stack->top; frame != nullptr; frame = frame->previousFrame) {
+			RegisterStackFrameStrings(frame, a_saveInterface, a_vm); // CALL(0x1242CD0, void, StackFrame*, IVMSaveLoadInterface*, VirtualMachine*)(frame, a_saveInterface, a_vm);  // sub_141242cd0
+		}
+	}
+
+	void VirtualMachine::PrepareSaveTables()
+	{
+		using SuspendQueue = BSTCommonStaticMessageQueue<SuspendedStack, 128>;
+
+		scriptCount = 0;
+		arrayCount = 0;
+		writableStringTable.Clear();
+		if (writeableTypeTable != nullptr) {
+			writeableTypeTable->clear();
+			writeableTypeTable = nullptr;
+		}
+
+		writableStringTable.RegisterWritableString("");
+
+		{
+			BSSpinLockGuard guard(typeInfoLock);
+
+			auto* typeTable = GetOrCreateWritableTypeTable();
+			typeTable->reserve(objectTypeMap.size());
+		}
+
+		// Original passes &this->IVMSaveLoadInterface::vtable to every walker (the interface they use to reach the writable tables)
+		IVMSaveLoadInterface* const saveInterface = this;
+
+		const auto visitFuncQuery = [&](const BSTSmartPointer<IFuncCallQuery>& a_query) {
+			if (a_query) {
+				RegisterFuncCallQueryStrings(a_query, saveInterface); // CALL(0x1286C40, void, IFuncCallQuery*, IVMSaveLoadInterface*)(a_query.get(), saveInterface);
+			}
+		};
+
+		// Guards release in reverse: running stacks, then attached scripts
+		{
+			BSSpinLockGuard attachedGuard(attachedScriptsLock);
+			BSSpinLockGuard runningGuard(runningStacksLock);
+
+			// sub_14126c240: one count per attached-script element (null pointers still counted)
+			std::uint32_t attachedScriptCount = 0;
+			for (auto& entry : attachedScripts) {
+				for (auto& script : entry.second) {
+					++attachedScriptCount;
+					if (auto* object = script.get()) {  // get() strips the DiskLoaded flag bit
+						RegisterObjectStrings(object,saveInterface);
+					}
+				}
+			}
+
+			for (auto& object : objectsAwaitingCleanup) {
+				if (object) {
+					RegisterObjectStrings(object.get(), saveInterface);
+				}
+			}
+
+			for (auto& [id, stack] : allRunningStacks) {
+				if (stack) {
+					RegisterStackStrings(stack.get(), saveInterface, this); // CALL(0x1244F60, void, Stack*, IVMSaveLoadInterface*, VirtualMachine*)(stack.get(), saveInterface, this);  // sub_141244f60
+				}
+			}
+
+			scriptCount = attachedScriptCount;
+		}
+
+		{
+			BSSpinLockGuard arraysGuard(arraysLock);
+			ProcessArrayCleanup(0.0f);
+
+			std::uint32_t count = 0;  // the walkers never touch the context's arrayCount
+			for (auto& array : arrays) {
+				++count;  // null slots are counted
+				if (array) {
+					CALL(0x1242060, void, Array*, IVMSaveLoadInterface*)(array.get(), saveInterface);  // sub_141242060
+				}
+			}
+			arrayCount = count;
+		}
+
+		{
+			BSSpinLockGuard funcGuard(funcQueueLock);
+
+			auto* queue = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
+			{
+				MessageQueueLockGuard listGuard(queue->lock);  // released before the overflow array, as in the original
+				for (auto* node = queue->head; node != nullptr; node = node->next) {
+					visitFuncQuery(reinterpret_cast<FunctionMessage*>(node->elem)->funcQuery);  // every message, no type filter
+				}
+			}
+
+			for (auto& message : overflowFuncMsgs) {
+				visitFuncQuery(message.funcQuery);
+			}
+		}
+
+		{
+			BSSpinLockGuard suspendGuard(suspendQueueLock);
+
+			const auto visitSuspendQueue = [&](SuspendQueue& a_queue, BSTArray<SuspendedStack>& a_overflow) {
+				{
+					MessageQueueLockGuard queueGuard(a_queue.lock);  // sub_14126B460, callee runs under the queue lock
+					auto*                 entries = reinterpret_cast<SuspendedStack*>(a_queue.queueBuffer);
+					std::uint32_t         index = a_queue.popIdx;
+					for (std::uint32_t remaining = a_queue.numEntries; remaining > 0; --remaining) {
+						visitFuncQuery(entries[index].funcCallQuery);
+						index = (index + 1) & 0x7f;
+					}
+				}
+				for (auto& suspended : a_overflow) {
+					visitFuncQuery(suspended.funcCallQuery);
+				}
+			};
+
+			visitSuspendQueue(*stacksToSuspend, *stacksToSuspendOverflow);  // suspend first, then resume
+			visitSuspendQueue(*stacksToResume, *stacksToResumeOverflow);
+		}
+	}
+
+	BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* VirtualMachine::GetOrCreateWritableTypeTable()
+	{
+		if (writeableTypeTable != nullptr) {
+			return writeableTypeTable;
+		}
+
+		const auto newMap = static_cast<BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>*>(
+			MemoryManager::GetSingleton()->GetThreadScrapHeap()->Allocate(0x38, 0x8));
+		// SAFETY: Zero-init to prevent clearing of garbage data
+		std::memset((void*) newMap, 0, 0x38);
+		*newMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>();
+		writeableTypeTable = newMap;
+		return writeableTypeTable;
 	}
 }

@@ -1,8 +1,6 @@
 set(sources ${sources}
 	src/PCH.cpp
 	src/main.cpp
-	src/reference/BSScript/ByteCode/Argument.cpp
-	src/reference/BSScript/Internal/BSBitReader.cpp
 	src/reference/BSScript/Internal/CodeTasklet.cpp
 	src/reference/BSScript/Internal/LinkedType.cpp
 	src/reference/BSScript/Internal/NativeFunctionStub.cpp

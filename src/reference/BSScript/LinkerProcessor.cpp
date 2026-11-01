@@ -1,7 +1,6 @@
 #include "LinkerProcessor.h"
 
 #include "Util.h"
-#include "ByteCode/Argument.h"
 #include "Internal/LinkedType.h"
 #include "Internal/NativeFunctionStub.h"
 #include "Internal/ScriptFunction.h"
@@ -56,13 +55,6 @@ namespace
 				}
 		}
 		return nullptr;
-	}
-
-	// TODO: Should be part of unlinked function
-	void DestroyUnlinkedFunction(BSScript::UnlinkedTypes::Function* a_function)
-	{
-		CALL(REL::Relocation(REL::VariantID(98624, 105278, 0x12c1550)).offset(), void, BSScript::UnlinkedTypes::InstructionStream*)(&a_function->instructionStream);
-		std::destroy_at(a_function);
 	}
 
 	// Matches sub_140c061c0 with mode 2: CRC32 (init 0, no final XOR) over upper-cased chars
@@ -382,17 +374,9 @@ namespace Source::BSScript
 			BSFixedString typeName = variableData.typeName;
 			uint64_t variableFlags = variableData.flags;
 
-			RE::BSScript::ByteCode::Argument initialArg = {}; // default: kNone (type == 0)
-			// TODO: Arg is not full 0 initialized, this is a workaround
-			std::memset((void*)&initialArg, 0, sizeof(RE::BSScript::ByteCode::Argument));
+			ByteCode::Argument initialArg = {}; // default: kNone (type == 0)
 			if (auto initialValue = a_unlinkedObject.initialVariableValues.find(variableName); initialValue != a_unlinkedObject.initialVariableValues.end()) {
-				initialArg.type = initialValue->second.type;
-				if (initialValue->second.type == RE::BSScript::ByteCode::Argument::Type::kString || initialValue->second.type == RE::BSScript::ByteCode::Argument::Type::kIdentifier) {
-					initialArg.value.string = initialValue->second.value.string;
-				} else {
-					// We could copy by each type, but this is sufficient
-					*reinterpret_cast<uint64_t*>(&initialArg.value) = *reinterpret_cast<uint64_t*>(&initialValue->second.value);
-				}
+				initialArg = initialValue->second;
 			}
 
 			RE::BSScript::TypeInfo declaredType;
@@ -409,20 +393,20 @@ namespace Source::BSScript
 
 			// Convert the literal Argument into a runtime BSScript::Variable.
 			RE::BSScript::Variable initialValue = {}; // default: None
-			switch (initialArg.type) {
-			case RE::BSScript::ByteCode::Argument::Type::kNone:
+			switch (initialArg.GetType()) {
+			case ByteCode::Argument::Type::kNone:
 				break;
-			case RE::BSScript::ByteCode::Argument::Type::kString:
-				initialValue.SetString(initialArg.value.string);
+			case ByteCode::Argument::Type::kString:
+				initialValue.SetString(initialArg.GetString());
 				break;
-			case RE::BSScript::ByteCode::Argument::Type::kInt:
-				initialValue.SetUInt(initialArg.value.i); // TODO: Validate signed and unsigned ints, this
+			case ByteCode::Argument::Type::kInt:
+				initialValue.SetSInt(initialArg.GetInt());
 				break;
-			case RE::BSScript::ByteCode::Argument::Type::kFloat:
-				initialValue.SetFloat(initialArg.value.f);
+			case ByteCode::Argument::Type::kFloat:
+				initialValue.SetFloat(initialArg.GetFloat());
 				break;
-			case RE::BSScript::ByteCode::Argument::Type::kBool:
-				initialValue.SetBool(initialArg.value.b);
+			case ByteCode::Argument::Type::kBool:
+				initialValue.SetBool(initialArg.GetBool());
 				break;
 			default:
 				char message[0x400];
@@ -473,7 +457,7 @@ namespace Source::BSScript
 
 		const auto nextSlot = parentVariableCount;
 		for (uint32_t i = 0; i < declaredNames.size(); i++) {
-			a_linkedType.variableSlotMap.emplace(declaredNames[i], nextSlot + i);
+			a_linkedType.variableSlotMap.insert_or_assign(declaredNames[i], nextSlot + i);
 		}
 
 		return result;
@@ -653,7 +637,7 @@ namespace Source::BSScript
 				}
 			}
 
-			DestroyUnlinkedFunction(function);
+			function->~Function();
 		}
 
 		return result;
@@ -1149,7 +1133,7 @@ namespace Source::BSScript
 			return;
 		}
 
-		targetMap->emplace(fnName, a_function);
+		targetMap->insert_or_assign(fnName, a_function);
 	}
 
 	bool LinkerProcessor::IFunctionSignaturesMatch(const BSTSmartPointer<IFunction>& a_lhs, const BSTSmartPointer<IFunction>& a_rhs)  // sub_14128b010 (original has an unused `this`)
@@ -1247,8 +1231,8 @@ namespace Source::BSScript
 			info.parentObjName = className;
 			info.propertyName = propName;
 			info.type = propType;
-			info.permissions = static_cast<PropertyTypeInfo::Permissions>(property->flags);  // see note 1
-			info.autoVarIndex = autoVarIndex;                                                // see note 1
+			info.permissions = static_cast<PropertyTypeInfo::Permissions>(property->flags);
+			info.autoVarIndex = autoVarIndex;
 			info.userFlags = property->userFlags;
 			info.docString = property->docString;
 
@@ -1301,7 +1285,7 @@ namespace Source::BSScript
 		ForEachVariable(a_this.get(),
 			a_includeInherited ? VariableWalkMode::kAncestorsFirst : VariableWalkMode::kSelfOnly,
 			[&](const ObjectTypeInfo::VariableInfo& a_variable) {
-				a_slotMap.emplace(a_variable.name, nextSlot);
+				a_slotMap.insert_or_assign(a_variable.name, nextSlot);
 				++nextSlot;
 			});
 	}

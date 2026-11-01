@@ -35,9 +35,10 @@ namespace Source::BSScript
 		a_logger->PostErrorImpl(message, a_severity);
 	}
 
-	bool FormatVariableTypeName(const RE::BSScript::Variable& a_variable, RE::BSFixedString& a_outTypeName)
+	// TODO: Could be part of `Variable`/`TypeInfo` instead of here in utils
+	bool FormatTypeName(const RE::BSScript::TypeInfo& a_type, RE::BSFixedString& a_outTypeName)
 	{
-		switch (a_variable.GetType().GetUnmangledRawType()) {
+		switch (a_type.GetUnmangledRawType()) {
 		case RE::BSScript::TypeInfo::RawType::kNone:
 		{
 			a_outTypeName = "None";
@@ -46,7 +47,7 @@ namespace Source::BSScript
 		}
 		case RE::BSScript::TypeInfo::RawType::kObject:
 		{
-			auto typeInfo = a_variable.GetType().GetTypeInfo();
+			auto typeInfo = a_type.GetTypeInfo();
 			if (typeInfo != nullptr) {
 				a_outTypeName = typeInfo->name;
 			} else {
@@ -87,7 +88,7 @@ namespace Source::BSScript
 		}
 		case RE::BSScript::TypeInfo::RawType::kObjectArray:
 		{
-			auto typeInfo = a_variable.GetType().GetTypeInfo();
+			auto typeInfo = a_type.GetTypeInfo();
 			if (typeInfo != nullptr) {
 				a_outTypeName = typeInfo->name;
 			} else {
@@ -128,6 +129,11 @@ namespace Source::BSScript
 			break;
 		}
 		}
+	}
+
+	bool FormatVariableTypeName(const RE::BSScript::Variable& a_variable, RE::BSFixedString& a_outTypeName)
+	{
+		return FormatTypeName(a_variable.GetType(), a_outTypeName);
 	}
 
 	void FormatVariableValueName(const RE::BSScript::Variable& a_variable, [[maybe_unused]] BSScript::IVirtualMachine* a_vm, char* buffer, size_t bufferSize, bool unk, bool unk2)

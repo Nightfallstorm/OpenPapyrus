@@ -53,6 +53,8 @@ namespace Source::BSScript::Internal
 		~VirtualMachine() override
 		{
 			BREADCRUMB()
+			VirtualMachine::DropAllRunningData();
+			// TODO: Rest of manual cleanup logic
 			// Should only trigger when quitting the game, no need for any special cleanup logic
 		}
 
@@ -151,12 +153,7 @@ namespace Source::BSScript::Internal
 		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, bool a_arg3) override;
 
 		// IVMSaveLoadInterface
-		void SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState) override
-		{
-			DumpRunningStacksToLog();
-			BREADCRUMB()
-			return CALL(REL::VariantID(98105, 104828, 0x127dfe0).offset(), void, IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)(this, a_wrapper, a_handle, a_bForceResetState);
-		}
+		bool SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState) override;
 		bool LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, void* UNK, void* UNK2) override
 		{
 			BREADCRUMB()
@@ -181,8 +178,8 @@ namespace Source::BSScript::Internal
 		RE_COMPLETE WritableStringTable* GetWritableStringTable() override;
 		RE_COMPLETE const WritableStringTable* GetWritableStringTable2() override;
 		RE_COMPLETE ReadableStringTable* GetReadableStringTable() override;
-		RE_COMPLETE BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetWritableTypeTable() override;
-		RE_COMPLETE const BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetWritableTypeTable2() override;
+		RE_COMPLETE BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetWritableTypeTable() override;
+		RE_COMPLETE const BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetWritableTypeTable2() override;
 		RE_COMPLETE BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetReadableTypeTable() override;
 		bool CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet) override;
 
@@ -245,7 +242,9 @@ namespace Source::BSScript::Internal
 		bool AttemptStackThaw(const BSTSmartPointer<Stack>& a_frozenStack);
 		void CreateStackImpl(VMStackID a_stackID, Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack);
 		bool AttemptObjectReset(BSTSmartPointer<Object>& a_object);
-
+		void PrepareSaveTables();
+		BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* GetOrCreateWritableTypeTable();
+		void RegisterTypeHierarchy(BSTSmartPointer<ObjectTypeInfo>& a_type);
 
 		// Members
 #ifdef STRICT_VM_ACCESS
@@ -327,8 +326,8 @@ namespace Source::BSScript::Internal
 		std::uint32_t                                               arrayCount { 0 };                                   // 94D0 - number of arrays
 		WritableStringTable                                         writableStringTable {};                             // 94D8 - Created/Used only while saving
 		ReadableStringTable                                         readableStringTable {};                             // 94F0 - Created/Used only while loading a save
-		BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>* writeableTypeTable { nullptr };                // 9508 - Created/Used only while saving
-		BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>* readableTypeTable { nullptr };                 // 9510 - Created/Used only while loading a save
+		BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* writeableTypeTable { nullptr };                // 9508 - Created/Used only while saving
+		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* readableTypeTable { nullptr };                 // 9510 - Created/Used only while loading a save - TODO: Likely also scrap hasp map, verify
 
 
 	};
