@@ -6,8 +6,48 @@
 
 #undef GetObject // For BSScript::Variable::GetObject
 namespace
-{	using namespace RE;
+{
+	using namespace RE;
 	using namespace RE::BSScript;
+
+	// sub_14126d230 - round-robin cleanup: examines the element at the saved cursor first, erases what the predicate accepts,
+	// stops after one full lap or when the time budget runs out (budget <= 0 is unlimited), and saves the cursor for the next call
+	template <class T, class Predicate>
+	void RoundRobinCleanup(float a_budgetMS, BSTArray<T>& a_array, std::uint32_t& a_cursor, Predicate a_shouldErase)
+	{
+		const auto startTime = std::chrono::steady_clock::now();
+		const auto budget = std::chrono::duration<float, std::milli>(a_budgetMS);
+
+		bool empty = a_array.empty();
+		if (a_cursor >= a_array.size()) {
+			a_cursor = a_array.size() - 1;  // wraps to 0xFFFFFFFF for an empty array, like the original
+		}
+
+		auto cur = a_cursor;
+		while (!empty) {
+			if (!a_shouldErase(a_array[cur])) {
+				++cur;
+			} else {
+				a_array.erase(&a_array[cur]);  // the smart pointer releases the array's reference (original: decrement + free on zero)
+				empty = a_array.empty();
+				if (!empty && a_cursor >= a_array.size()) {
+					a_cursor = a_array.size() - 1;
+				}
+			}
+
+			if (cur >= a_array.size()) {
+				cur = 0;
+			}
+			if (cur == a_cursor) {
+				break;
+			}
+			if (a_budgetMS > 0.0f && std::chrono::steady_clock::now() - startTime > budget) {
+				break;
+			}
+		}
+		a_cursor = cur;
+	}
+
 	void TaskProcess(void* a_tasklet)
 	{
 		const auto tasklet = reinterpret_cast<Source::BSScript::Internal::CodeTasklet*>(a_tasklet);
@@ -2707,94 +2747,31 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::ProcessObjectCleanup(float a_budgetMS, uint32_t& a_outDetachObjectCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
-		BSSpinLockGuard guard(attachedScriptsLock);
+		BSSpinLockGuard  guard(attachedScriptsLock);
 		a_outDetachObjectCount = objectsAwaitingCleanup.size();
 
-		if (objectsAwaitingCleanup.empty()) {
-			return;
-		}
-
-		if (nextObjectToClean > objectsAwaitingCleanup.size()) {
-			nextObjectToClean = objectsAwaitingCleanup.size() - 1;
-		}
-
-		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
-		const auto startTime = std::chrono::steady_clock::now();
-
-		auto startIndex = nextObjectToClean;
-		nextObjectToClean++;
-		long long microSecondsElapsed = 0;
-		while (microSecondsElapsed < totalBudgetMicroseconds && !objectsAwaitingCleanup.empty() && nextObjectToClean != startIndex) {
-			if (startIndex >= objectsAwaitingCleanup.size()) {
-				startIndex = 0;
+		RoundRobinCleanup(a_budgetMS, objectsAwaitingCleanup, nextObjectToClean, [this](BSTSmartPointer<Object>& a_object) {
+			if (a_object == nullptr) {
+				return true;
 			}
-			if (nextObjectToClean >= objectsAwaitingCleanup.size()) {
-				nextObjectToClean = 0;
+			if (a_object->GetOwningStack() == nullptr) {
+				BreakObjectCircularReferences(a_object, handlePolicy->EmptyHandle());
 			}
-
-			auto& object = objectsAwaitingCleanup[nextObjectToClean];
-
-			if (object->GetOwningStack() == nullptr) {
-				BreakObjectCircularReferences(object, handlePolicy->EmptyHandle());
-			}
-
-			// Check if object `objectsAwaitingCleanup` is the last reference
-			if (object != nullptr && object->handleRef.GetRef() <= 1) {
-				objectsAwaitingCleanup.erase(&objectsAwaitingCleanup[nextObjectToClean]);
-			} else {
-				nextObjectToClean++;
-			}
-
-			auto currentTime = std::chrono::steady_clock::now();
-			microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
-		}
+			return a_object->handleRef.GetRef() <= 1;
+		});
 	}
 
 	void VirtualMachine::ProcessArrayCleanup(float a_budgetMS)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
-		BSSpinLockGuard guard(arraysLock);
+		BSSpinLockGuard  guard(arraysLock);
 
-		if (arrays.empty()) {
-			return;
-		}
-
-		if (nextArrayToClean > arrays.size()) {
-			nextArrayToClean = arrays.size() - 1;
-		}
-
-		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
-		const auto startTime = std::chrono::steady_clock::now();
-
-		auto startIndex = nextArrayToClean;
-		nextArrayToClean++;
-		long long microSecondsElapsed = 0;
-		auto budgetExceeded = false;
-		while (!budgetExceeded && !arrays.empty() && nextArrayToClean != startIndex) {
-			if (startIndex >= arrays.size()) {
-				startIndex = 0;
-			}
-			if (nextArrayToClean >= arrays.size()) {
-				nextArrayToClean = 0;
-			}
-
-			auto& array = arrays[nextArrayToClean];
-			if (array != nullptr && array->GetRefCount() <= 1) {
-				// Arrays array (pun intended) is the only live reference to the array left, erase to let the array smart pointer auto-cleanup
-				arrays.erase(&arrays[nextArrayToClean]);
-			} else {
-				nextArrayToClean++;
-			}
-
-			auto currentTime = std::chrono::steady_clock::now();
-			microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
-
-			// 0.0 ms budget gets unlimited time
-			budgetExceeded = a_budgetMS != 0 ? microSecondsElapsed >= totalBudgetMicroseconds : false;
-		}
+		RoundRobinCleanup(a_budgetMS, arrays, nextArrayToClean, [](const BSTSmartPointer<Array>& a_array) {
+			return a_array == nullptr || a_array->GetRefCount() == 1;
+		});
 	}
 
-		void VirtualMachine::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
+	void VirtualMachine::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
