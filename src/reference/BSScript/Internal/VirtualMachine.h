@@ -167,10 +167,11 @@ namespace Source::BSScript::Internal
 		void CleanupSave() override;
 		void CleanupObjects() override;
 		void DropAllRunningData() override;
-		RE_COMPLETE Object* Unk_08(Object* a_obj) override;
+		// TODO: Possibly VMHandle?
+		RE_COMPLETE std::uint64_t GetObjectSaveID(Object* a_obj) override;
 		RE_COMPLETE void Unk_09(void) override;
 		bool GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out) override;
-		RE_COMPLETE Array* Unk_0B(Array* a_array) override;
+		RE_COMPLETE std::uint64_t GetArraySaveID(Array* a_array) override;
 		RE_COMPLETE void Unk_0C(void) override;
 		bool GetSavedArray(VMHandle a_handle, BSTSmartPointer<Array>& a_out) override;
 		bool ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle) override;
@@ -244,7 +245,20 @@ namespace Source::BSScript::Internal
 		bool AttemptObjectReset(BSTSmartPointer<Object>& a_object);
 		void PrepareSaveTables();
 		BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* GetOrCreateWritableTypeTable();
-		void RegisterTypeHierarchy(BSTSmartPointer<ObjectTypeInfo>& a_type);
+		bool WriteObjectTable(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle);
+		// sub_14126bb60 - writes the detached objects (awaiting cleanup): save id and script type name index each, stops at the first failure
+		bool WriteDetachedObjects(SaveStorageWrapper* a_wrapper);
+		bool WriteArrayTable(SaveStorageWrapper* a_wrapper);
+		bool WriteArrayInfo(SaveStorageWrapper* a_wrapper, Array* a_array);
+		bool WriteStackTable(SaveStorageWrapper* a_wrapper);
+		bool WriteObjects(SaveStorageWrapper* a_wrapper);
+		// sub_141268a70 - section 3, part 5: the element data of every array
+		bool WriteArrays(SaveStorageWrapper* a_wrapper);
+		bool WriteArray(SaveStorageWrapper* a_wrapper, Array* a_array);
+
+		// sub_141268d80 - section 3, part 6: the saved data of every running stack
+		bool WriteStacks(SaveStorageWrapper* a_wrapper);
+		bool WriteStack(SaveStorageWrapper* a_wrapper, VMStackID a_stackID, Stack* a_stack);
 
 		// Members
 #ifdef STRICT_VM_ACCESS
