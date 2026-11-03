@@ -44,6 +44,11 @@ namespace Source::BSScript
 		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* classMap; // 88
 
 		TES_HEAP_REDEFINE_NEW()
+
+		// TODO: Supposed to be part of `UnlinkedTypes::Function`
+		static bool ConvertFunction(UnlinkedTypes::Function* a_this, const BSFixedString& a_fileName, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, BSTScrapHashMap<BSFixedString, uint32_t>* a_variableSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint16_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction);
+		// TODO: Supposed to be part of `ObjectTypeInfo` (sub_1412380e0), also used in LoadGame somewhere
+		static void PopulateVariableSlotMap(BSTSmartPointer<ObjectTypeInfo>& a_this, BSTScrapHashMap<BSFixedString, std::uint32_t>& a_slotMap, bool a_includeInherited);
 	private:
 		// TODO: Sort by address to keep properly organized
 		void LoadAndLinkClass(BSFixedString& a_className, bool relink);
@@ -53,9 +58,7 @@ namespace Source::BSScript
 		bool ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
 		bool ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, Internal::LinkedType& a_linkedType);
 
-		// TODO: Supposed to be part of `UnlinkedTypes::Function`
-		static bool ConvertFunction(UnlinkedTypes::Function* a_this, UnlinkedTypes::Object& a_obj, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, BSTScrapHashMap<BSFixedString, uint32_t>* a_variableSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint16_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction);
-		
+
 		// TODO: Supposed to be part of `ObjectTypeInfo`
 		static void CopyFromLinkedType(BSTSmartPointer<ObjectTypeInfo>& a_this, Internal::LinkedType& a_linkedType, ErrorLogger* a_errorLogger);
 
@@ -70,8 +73,7 @@ namespace Source::BSScript
 
 		void ProcessDeferredTypeChecks() const;
 
-		// TODO: Supposed to be part of `ObjectTypeInfo` (sub_1412380e0), also used in LoadGame somewhere
-		static void PopulateVariableSlotMap(BSTSmartPointer<ObjectTypeInfo>& a_this, BSTScrapHashMap<BSFixedString, std::uint32_t>& a_slotMap, bool a_includeInherited);
+
 	};
 
 	static_assert(sizeof(LinkerProcessor) == 0x90);

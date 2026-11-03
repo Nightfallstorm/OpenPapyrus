@@ -888,6 +888,7 @@ namespace Source::BSScript::Internal
 		case TypeInfo::RawType::kNone:
 		{
 			// Note: Skyrim technically just returns when NONE type. For safety/readability we explicitly set to None
+			// TODO: Validate this is correct
 			a_result.SetNone();
 			return a_result;
 			break;

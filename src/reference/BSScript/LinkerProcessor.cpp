@@ -496,7 +496,7 @@ namespace Source::BSScript
 
 		BSFixedString baseName = a_typeName;
 		bool isArray = false;
-		if (a_typeName.contains("[]")) {
+		if (std::string_view(a_typeName).ends_with("[]")) {
 			isArray = true;
 			baseName = std::string(a_typeName.c_str(), a_typeName.length() - 2);
 		}
@@ -561,7 +561,7 @@ namespace Source::BSScript
 			BSTSmartPointer<IFunction> convertedFunction;
 			bool converted = ConvertFunction(
 				function,         // this -- the UnlinkedTypes::Function being converted
-				a_unlinkedObject, // a_className's owning object
+				a_unlinkedObject.fileName, // a_className's owning object
 				a_unlinkedObject.className,
 				"",           // a_stateName -- static functions live in the empty state
 				fnName,       // a_functionName
@@ -624,7 +624,7 @@ namespace Source::BSScript
 				BSTSmartPointer<IFunction> convertedFunction;
 				auto                       typeFunctor = LinkerConvertTypeFunctor(this);
 
-				const bool converted = ConvertFunction(function, a_unlinkedObject, a_unlinkedObject.className, a_stateName, fnName,
+				const bool converted = ConvertFunction(function, a_unlinkedObject.fileName, a_unlinkedObject.className, a_stateName, fnName,
 					&a_linkedType.variableSlotMap, &typeFunctor,
 					FindFunctionDebugLines(a_unlinkedObject, a_stateName, fnName, function),
 					errorHandler, convertedFunction);
@@ -644,7 +644,7 @@ namespace Source::BSScript
 	}
 
 	// TODO: Should be part of unlinked function class, not here
-	bool LinkerProcessor::ConvertFunction(UnlinkedTypes::Function* a_this, UnlinkedTypes::Object& a_obj, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, BSTScrapHashMap<BSFixedString, uint32_t>* a_variableSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint16_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction)
+	bool LinkerProcessor::ConvertFunction(UnlinkedTypes::Function* a_this, const BSFixedString& a_fileName, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, BSTScrapHashMap<BSFixedString, uint32_t>* a_variableSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint16_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction)
 	{
 		a_convertedFunction = nullptr;
 
@@ -687,7 +687,7 @@ namespace Source::BSScript
 			data.stateName = a_stateName;
 			data.retType = returnType;
 			data.descTable = std::move(newTable);
-			data.sourceFileName = a_obj.fileName;
+			data.sourceFileName = a_fileName;
 			data.isStatic = a_this->isGlobal;
 			data.functionType = a_this->functionType;
 			data.flags = a_this->userFlags;
@@ -1212,7 +1212,7 @@ namespace Source::BSScript
 			if (property->readHandler) {
 				auto typeFunctor = LinkerConvertTypeFunctor(this);
 				result = ConvertFunction(
-					property->readHandler, a_unlinkedObject, className, "", propName,
+					property->readHandler, a_unlinkedObject.fileName, className, "", propName,
 					&a_linkedType.variableSlotMap, &typeFunctor,
 					FindFunctionDebugLines(a_unlinkedObject, "", propName, property->readHandler),
 					errorHandler, getter);
@@ -1221,7 +1221,7 @@ namespace Source::BSScript
 			if (property->writeHandler) {
 				auto typeFunctor = LinkerConvertTypeFunctor(this);
 				result = ConvertFunction(
-					property->writeHandler, a_unlinkedObject, className, "", propName,
+					property->writeHandler, a_unlinkedObject.fileName, className, "", propName,
 					&a_linkedType.variableSlotMap, &typeFunctor,
 					FindFunctionDebugLines(a_unlinkedObject, "", propName, property->writeHandler),
 					errorHandler, setter);

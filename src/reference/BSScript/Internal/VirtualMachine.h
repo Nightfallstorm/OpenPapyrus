@@ -154,20 +154,13 @@ namespace Source::BSScript::Internal
 
 		// IVMSaveLoadInterface
 		bool SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState) override;
-		bool LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, void* UNK, void* UNK2) override
-		{
-			BREADCRUMB()
-			return CALL(REL::VariantID(98106, 104829, 0x127e560).offset(), bool, IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, void*, void*)(this, a_wrapper, a_handle, UNK, UNK2);
-		}
-		void MarkSaveInvalid([[maybe_unused]] BSStorage* a_storage) override
-		{
-			STUB_PENDING_RE()
-		}
+		bool LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid) override;
+		void MarkSaveInvalid(BSStorage* a_storage) override;
 		RE_COMPLETE std::uint16_t GetSaveGameVersion() override;
 		void CleanupSave() override;
 		void CleanupObjects() override;
 		void DropAllRunningData() override;
-		// TODO: Possibly VMHandle?
+		// TODO: not a VMHandle: this is the Object's address, an opaque key that links references inside one save file (see the SaveID refactor note)
 		RE_COMPLETE std::uint64_t GetObjectSaveID(Object* a_obj) override;
 		RE_COMPLETE void Unk_09(void) override;
 		bool GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out) override;
@@ -181,7 +174,7 @@ namespace Source::BSScript::Internal
 		RE_COMPLETE ReadableStringTable* GetReadableStringTable() override;
 		RE_COMPLETE BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetWritableTypeTable() override;
 		RE_COMPLETE const BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetWritableTypeTable2() override;
-		RE_COMPLETE BSTHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>>** GetReadableTypeTable() override;
+		RE_COMPLETE ReadableTypeTable** GetReadableTypeTable() override;
 		bool CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet) override;
 
 		// IVMDebugInterface
@@ -259,7 +252,32 @@ namespace Source::BSScript::Internal
 		// sub_141268d80 - section 3, part 6: the saved data of every running stack
 		bool WriteStacks(SaveStorageWrapper* a_wrapper);
 		bool WriteStack(SaveStorageWrapper* a_wrapper, VMStackID a_stackID, Stack* a_stack);
+		bool WriteFunctionMessages(SaveStorageWrapper* a_wrapper);
+		bool WriteSuspendedStacks(SaveStorageWrapper* a_wrapper);
+		bool WriteQueuedUnbinds(SaveStorageWrapper* a_wrapper);
+		bool ReadObjectTable(LoadStorageWrapper* a_storage, SkyrimScript::SaveFileHandleReaderWriter* a_handleReaderWriter, std::uint32_t* a_objectCount, bool* a_bLoadOk);
+		bool CreateDetachedObject(const BSFixedString& a_className, BSTSmartPointer<Object>& a_objPtr);
+		bool ReadArrayTable(LoadStorageWrapper* a_storage, std::uint32_t* a_arrayCount, bool* a_bLoadOk);
+		bool ReadStackTable(LoadStorageWrapper* a_storage, std::uint32_t* a_stackCount, bool* a_bLoadOk);
+		bool ReadObjects(LoadStorageWrapper* a_storage, std::uint32_t a_objectCount, bool* a_bLoadOk, std::set<VMStackID>& a_pendingResetOwners);
+		bool ReadObjectBody(Object* a_object, LoadStorageWrapper* a_storage, bool* a_bObjectOk, VMStackID* a_ownerStackID);
+		bool ReadVariable(Variable& a_variable, LoadStorageWrapper* a_storage, bool* a_bObjectOk);
+		bool GetSavedVariableMap(const BSFixedString& a_typeName, BSScrapArray<std::uint32_t>& a_out);
+		bool FillSavedVariableMap(const BSFixedString& a_typeName, BSScrapArray<std::uint32_t>& a_out, std::size_t a_depth = 0);
+		bool ReadArrays(LoadStorageWrapper* a_storage, std::uint32_t a_arrayCount, bool* a_bLoadOk);
+		bool ReadArrayElements(Array* a_array, LoadStorageWrapper* a_storage, bool* a_bArrayOk);
+		bool ReadQueuedUnbinds(LoadStorageWrapper* a_storage, bool* a_bLoadOk);
+		bool ReadFunctionMessages(LoadStorageWrapper* a_wrapper, bool* a_bLoadOk);
+		bool ReadFuncCallQuery(LoadStorageWrapper* a_storage, bool* a_bOk, BSTSmartPointer<IFuncCallQuery>& a_out);
+		bool ReadFunctionMessage(FunctionMessage& a_message, LoadStorageWrapper* a_storage, bool* a_bOk);
+		bool ReadSuspendedStackList(LoadStorageWrapper* a_storage, BSTCommonStaticMessageQueue<SuspendedStack, 128>* a_queue, BSTArray<SuspendedStack>* a_overflow, bool* a_bLoadOk);
+		void DiscardRunningStack(const BSTSmartPointer<Stack>& a_stack);
+		bool ReadSuspendedStack(SuspendedStack& a_suspended, LoadStorageWrapper* a_storage, bool* a_bOk);
+		bool ReadStacks(LoadStorageWrapper* a_storage, std::uint32_t a_stackCount, bool* a_bLoadOk);
+		bool ReadStackBody(Stack* a_stack, LoadStorageWrapper* a_storage, bool* a_bOk);
+		bool ReadStackFrame(StackFrame* a_frame, LoadStorageWrapper* a_storage, BSTSmartPointer<Stack>* a_stack, std::uint32_t a_index, bool* a_bOk);
 
+		bool DispatchPropertyCall(bool a_isGetter, BSTSmartPointer<Object>& a_obj, const BSFixedString& a_propertyName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_callback);
 		// Members
 #ifdef STRICT_VM_ACCESS
 		/*LONG CALLBACK TrapAnnotator(EXCEPTION_POINTERS* a_info)
@@ -341,7 +359,7 @@ namespace Source::BSScript::Internal
 		WritableStringTable                                         writableStringTable {};                             // 94D8 - Created/Used only while saving
 		ReadableStringTable                                         readableStringTable {};                             // 94F0 - Created/Used only while loading a save
 		BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* writeableTypeTable { nullptr };                // 9508 - Created/Used only while saving
-		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* readableTypeTable { nullptr };                 // 9510 - Created/Used only while loading a save - TODO: Likely also scrap hasp map, verify
+		ReadableTypeTable* readableTypeTable { nullptr };                 // 9510 - Created/Used only while loading a save - TODO: Likely also scrap hasp map, verify
 
 
 	};
