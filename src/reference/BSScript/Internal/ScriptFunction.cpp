@@ -44,7 +44,7 @@ namespace Source::BSScript::Internal
 
 	void ScriptFunction::GetParam(std::uint32_t a_idx, BSFixedString& a_nameOut, RE::BSScript::TypeInfo& a_typeOut) const
 	{
-		if (a_idx > descTable.paramCount) {
+		if (a_idx >= descTable.paramCount) {
 			a_nameOut = "";
 			a_typeOut = TypeInfo();
 		} else {
@@ -104,7 +104,7 @@ namespace Source::BSScript::Internal
 
 	bool ScriptFunction::GetVarNameForStackIndex(std::uint32_t a_idx, BSFixedString& a_nameOut) const
 	{
-		if (a_idx > descTable.totalEntries) {
+		if (a_idx >= descTable.totalEntries) {
 			a_nameOut = "";
 			return false;
 		}

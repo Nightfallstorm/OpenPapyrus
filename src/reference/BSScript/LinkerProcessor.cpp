@@ -160,10 +160,7 @@ namespace
 }
 namespace Source::BSScript
 {
-	LinkerProcessor::~LinkerProcessor()
-	{
-		STUB_PENDING_RE()
-	}
+	LinkerProcessor::~LinkerProcessor() = default;
 
 	LinkerProcessor::LinkerProcessor(RE::BSScript::ErrorLogger* a_errorLogger, BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* a_objectMap) :
 		vm(nullptr), errorHandler(a_errorLogger), loader(nullptr), allowRelinking(false), classMap(a_objectMap)
@@ -248,7 +245,7 @@ namespace Source::BSScript
 		                        (relink && linkStatus != ObjectTypeInfo::LinkValidState::kCurrentlyLinking);
 		if (shouldLink) {
 			// ObjectTypeInfo::Clear(bool)
-			CALL(REL::Relocation(REL::VariantID(97538, 104323, 0x12bcb70)).offset(), void, RE::BSScript::ObjectTypeInfo*, bool)(objectTypeInfo.get(), true);
+			objectTypeInfo->Clear(true);
 			Internal::LinkedType linkedType{};
 			linkedType.valid = false;
 			linkedType.className = a_className;
@@ -692,7 +689,7 @@ namespace Source::BSScript
 			data.functionType = a_this->functionType;
 			data.flags = a_this->userFlags;
 			data.docString = a_this->docString;
-			CALL(REL::VariantID(98629, 105283, 0x12c1ed0).offset(), void, void*, void*)(&a_this->instructionStream, &data.instructionStream);
+			a_this->instructionStream.PackTo(data.instructionStream);
 			if (a_debugLines != nullptr) {
 				data.debugLines = std::move(*a_debugLines);
 			}

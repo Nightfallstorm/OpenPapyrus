@@ -15,6 +15,19 @@ namespace Source::BSScript
 	 * This differs from Vanilla Skyrim in the following ways:
 	 * - VM passed as additional arg (Vanilla Skyrim invokes hardcoded SkyrimScript::HandlePolicy singleton directly, we route through VM for flexibility)
 	 */
-	void FormatVariableValueName(const RE::BSScript::Variable& a_variable, IVirtualMachine* a_vm, char* buffer, size_t bufferSize, bool unk, bool unk2);
+	void FormatVariableValueName(const RE::BSScript::Variable& a_variable, char* buffer, size_t bufferSize, bool a_quoteStrings, bool a_omitObjectType);
 
+
+	// TODO: Should be in Stack, not here
+	// Stack::sub_141244A90 - one line per frame, innermost first
+	void BuildStackTrace(RE::BSScript::Stack* a_stack, RE::BSScrapArray<RE::BSFixedString>& a_lines);
+
+	// Stack::DumpDebugInfo (ID 97754) - a_query is the RAW query pointer, not a smart pointer
+	void DumpStackDebugInfo(RE::BSScript::Stack* a_stack, RE::BSScript::Internal::IFuncCallQuery* a_query, RE::BSScript::ErrorLogger* a_logger);
+
+	// Stack::DumpBaseDebugInfo (0x12469E0)
+	void DumpBaseStackDebugInfo(RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger* a_logger);
+
+	// Stack::PrintStackTrace (ID 97753)
+	void PrintStackTrace(RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger* a_logger);
 }

@@ -285,7 +285,7 @@ namespace Source::BSScript::Internal
 #endif
 	}
 
-	RE_COMPLETE void VirtualMachine::SetLinkedCallback(ILoader* a_callback)
+	void VirtualMachine::SetLinkedCallback(ILoader* a_callback)
 	{
 		BSSpinLockGuard guard(typeInfoLock);
 		linker.SetLoader(a_callback);
@@ -422,9 +422,9 @@ namespace Source::BSScript::Internal
 		}
 	}
 
-	RE_COMPLETE void VirtualMachine::SetOverstressed(bool a_set) { overstressed = a_set;};
+	void VirtualMachine::SetOverstressed(bool a_set) { overstressed = a_set;};
 
-	RE_COMPLETE bool VirtualMachine::IsCompletelyFrozen() const
+	bool VirtualMachine::IsCompletelyFrozen() const
 	{
 		BSSpinLockGuard guard(frozenStacksLock);
 		return this->freezeState == FreezeState::kFrozen;
@@ -597,6 +597,139 @@ namespace Source::BSScript::Internal
 
 		vmTasks.clear();
 	}
+
+
+	namespace
+{
+	// the engine builds this in a scrap-heap hash map of refcounted 0x28-byte nodes; the port owns them in a plain map
+	struct ReloadNode
+	{
+		RE::BSFixedString        name;      // 08
+		std::vector<ReloadNode*> children;  // 10 - append order
+	};
+
+	class ReloadListBuilder
+	{
+		friend class Source::BSScript::Internal::VirtualMachine;
+	public:
+		ReloadListBuilder(const Source::BSScript::Internal::VirtualMachine& a_vm, const BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>* a_objectMap, const BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_out) :
+			vm(a_vm), objectMap(a_objectMap), changedClasses(a_changedClasses), out(a_out) {}
+
+		// sub_141272100 + sub_141270290 - a node for every loaded type
+		void BuildNodeTable()
+		{
+			for (const auto& [name, type] : *objectMap) {
+				GetOrCreateNode(name, type.get());
+			}
+		}
+
+		// sub_141273ef0
+		void VisitClass(const BSFixedString& a_className)
+		{
+			if (visited.contains(a_className.raw())) {
+				return;
+			}
+
+			BSTSmartPointer<ObjectTypeInfo> type = nullptr;
+			if (!vm.GetScriptObjectTypeNoLoad1(a_className, type)) {
+				return;
+			}
+
+			// a changed class with a changed ancestor is handled through that ancestor
+			for (auto parent = type->parentTypeInfo; parent != nullptr;) {
+				if (changedClasses.contains(parent->name)) {
+					VisitClass(parent->name);
+					return;
+				}
+				if (parent->parentTypeInfo == parent) {
+					break;  // the engine would loop forever here
+				}
+				parent = parent->parentTypeInfo;
+			}
+
+			if (const auto* node = FindNode(a_className)) {
+				AddNodeAndDescendants(node);
+			}
+		}
+
+	private:
+		[[nodiscard]] ReloadNode* FindNode(const BSFixedString& a_name) const
+		{
+			const auto it = nodes.find(a_name.raw());
+			return it != nodes.end() ? it->second.get() : nullptr;
+		}
+
+		ReloadNode* CreateNode(const BSFixedString& a_name)
+		{
+			auto  node = std::make_unique<ReloadNode>();
+			auto* raw = node.get();
+			node->name = a_name;
+			nodes[a_name.raw()] = std::move(node);
+			return raw;
+		}
+
+		// sub_141270290
+		void GetOrCreateNode(const BSFixedString& a_name, const ObjectTypeInfo* a_type)
+		{
+			if (FindNode(a_name) != nullptr) {
+				return;
+			}
+			LinkToParent(CreateNode(a_name), a_type);
+		}
+
+		// sub_141271700
+		void LinkToParent(ReloadNode* a_node, const ObjectTypeInfo* a_type)
+		{
+			const BSTSmartPointer<ObjectTypeInfo> parent = a_type->parentTypeInfo;
+			if (parent == nullptr) {
+				return;  // a root class
+			}
+
+			auto* parentNode = FindNode(parent->name);
+			if (parentNode == nullptr) {
+				parentNode = CreateNode(parent->name);
+				LinkToParent(parentNode, parent.get());
+			}
+			parentNode->children.push_back(a_node);
+		}
+
+		// sub_141271670 - preorder, each name once; children are walked even for an already-visited node
+		void AddNodeAndDescendants(const ReloadNode* a_node)
+		{
+			if (a_node == nullptr) {
+				return;
+			}
+			if (visited.insert(a_node->name.raw()).second) {
+				out.push_back(a_node->name);
+			}
+			for (const auto* child : a_node->children) {
+				AddNodeAndDescendants(child);
+			}
+		}
+
+		const Source::BSScript::Internal::VirtualMachine&                 vm;
+		const BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>*       objectMap;
+		const BSTSet<BSFixedString>&                                      changedClasses;
+		BSScrapArray<BSFixedString>&                                      out;
+		std::unordered_map<const char*, std::unique_ptr<ReloadNode>>      nodes;
+		std::unordered_set<const char*>                                   visited;
+	};
+}
+
+	// sub_1412587E0
+	void VirtualMachine::CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const
+	{
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
+		BSSpinLockGuard  lock(typeInfoLock);
+
+		ReloadListBuilder builder(*this, &objectTypeMap, a_changedClasses, a_reloadList);
+		builder.BuildNodeTable();
+
+		for (const auto& className : a_changedClasses) {
+			builder.VisitClass(className);
+		}
+	}
+
 
 	bool VirtualMachine::CreateObjectWithProperties(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result)
 	{
@@ -1196,12 +1329,12 @@ namespace Source::BSScript::Internal
 		AttemptFunctionReturn(stack, true, false);
 	}
 
-	RE_COMPLETE ErrorLogger* VirtualMachine::GetErrorLogger() { return errorLogger; }
-	RE_COMPLETE IObjectHandlePolicy* VirtualMachine::GetObjectHandlePolicy1() { return handlePolicy; }
-	RE_COMPLETE IObjectHandlePolicy* VirtualMachine::GetObjectHandlePolicy2() const { return handlePolicy; }
-	RE_COMPLETE ObjectBindPolicy* VirtualMachine::GetObjectBindPolicy1() { return objectBindPolicy; }
-	RE_COMPLETE ObjectBindPolicy* VirtualMachine::GetObjectBindPolicy2() const { return objectBindPolicy; }
-	RE_COMPLETE ISavePatcherInterface* VirtualMachine::GetSavePatcherInterface() { return savePatcherInterface; }
+	ErrorLogger* VirtualMachine::GetErrorLogger() { return errorLogger; }
+	IObjectHandlePolicy* VirtualMachine::GetObjectHandlePolicy1() { return handlePolicy; }
+	IObjectHandlePolicy* VirtualMachine::GetObjectHandlePolicy2() const { return handlePolicy; }
+	ObjectBindPolicy* VirtualMachine::GetObjectBindPolicy1() { return objectBindPolicy; }
+	ObjectBindPolicy* VirtualMachine::GetObjectBindPolicy2() const { return objectBindPolicy; }
+	ISavePatcherInterface* VirtualMachine::GetSavePatcherInterface() { return savePatcherInterface; }
 
 
 	void VirtualMachine::RegisterForLogEvent(BSTEventSink<LogEvent>* logEventSink)
@@ -1231,7 +1364,7 @@ namespace Source::BSScript::Internal
 		this->RemoveEventSink(statsEventSink);
 	}
 
-	RE_COMPLETE VMHandle VirtualMachine::GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const
+	VMHandle VirtualMachine::GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const
 	{
 		BREADCRUMB()
 		if (a_objPtr != nullptr) {
@@ -2701,6 +2834,7 @@ namespace Source::BSScript::Internal
 
 	bool VirtualMachine::SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState)
 	{
+		DumpRunningStacksToLog(); // TODO: TEST LOGIC ONLY, REMOVE WHEN DONE
 		using ErrorCode = BSStorageDefs::ErrorCode;
 		constexpr std::uint16_t kSaveVersion = 6;
 		static_assert(sizeof(kSaveVersion) == 0x2);
@@ -3191,7 +3325,7 @@ namespace Source::BSScript::Internal
 		a_storage->WriteValue(std::uint16_t{ 0xFFFF });
 	}
 
-	RE_COMPLETE std::uint16_t VirtualMachine::GetSaveGameVersion()
+	std::uint16_t VirtualMachine::GetSaveGameVersion()
 	{
 		return saveGameVersion;
 	}
@@ -3322,8 +3456,8 @@ namespace Source::BSScript::Internal
 		}
 	}
 
-	RE_COMPLETE std::uint64_t VirtualMachine::GetObjectSaveID(Object* a_obj) { return reinterpret_cast<std::uint64_t>(a_obj); }
-	RE_COMPLETE void VirtualMachine::Unk_09() {} // nullsub
+	std::uint64_t VirtualMachine::GetObjectSaveID(Object* a_obj) { return reinterpret_cast<std::uint64_t>(a_obj); }
+	void VirtualMachine::Unk_09() {} // nullsub
 
 	bool VirtualMachine::GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out)
 	{
@@ -3336,8 +3470,8 @@ namespace Source::BSScript::Internal
 		return false;
 	}
 
-	RE_COMPLETE std::uint64_t VirtualMachine::GetArraySaveID(Array* a_array) { return reinterpret_cast<std::uint64_t>(a_array); }
-	RE_COMPLETE void VirtualMachine::Unk_0C() {} // nullsub
+	std::uint64_t VirtualMachine::GetArraySaveID(Array* a_array) { return reinterpret_cast<std::uint64_t>(a_array); }
+	void VirtualMachine::Unk_0C() {} // nullsub
 
 	bool VirtualMachine::GetSavedArray(const VMHandle a_handle, BSTSmartPointer<Array>& a_out)
 	{
@@ -3381,16 +3515,16 @@ namespace Source::BSScript::Internal
 		return false;
 	}
 
-	RE_COMPLETE WritableStringTable* VirtualMachine::GetWritableStringTable() { return &writableStringTable;}
-	RE_COMPLETE const WritableStringTable* VirtualMachine::GetWritableStringTable2(){ return GetWritableStringTable(); }
-	RE_COMPLETE ReadableStringTable* VirtualMachine::GetReadableStringTable() { return &readableStringTable; }
-	RE_COMPLETE BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable() { return &writeableTypeTable; }
-	RE_COMPLETE const BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable2()
+	WritableStringTable* VirtualMachine::GetWritableStringTable() { return &writableStringTable;}
+	const WritableStringTable* VirtualMachine::GetWritableStringTable2(){ return GetWritableStringTable(); }
+	ReadableStringTable* VirtualMachine::GetReadableStringTable() { return &readableStringTable; }
+	BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable() { return &writeableTypeTable; }
+	const BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>** VirtualMachine::GetWritableTypeTable2()
 	{
 		return const_cast<const BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>>**>(GetWritableTypeTable());
 	}
 
-	RE_COMPLETE ReadableTypeTable** VirtualMachine::GetReadableTypeTable() { return &readableTypeTable;}
+	ReadableTypeTable** VirtualMachine::GetReadableTypeTable() { return &readableTypeTable;}
 
 	bool VirtualMachine::CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet)
 	{
@@ -3411,7 +3545,7 @@ namespace Source::BSScript::Internal
 		const auto dumpIfPending = [&](Stack* a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) {
 			if (a_stack->frames == 0) {
 				dumpedStacks.insert(a_stack->stackID);
-				CALL(REL::VariantID(97754, 104492, 0x129bd90).offset(), void, Stack*, const BSTSmartPointer<IFuncCallQuery>&, ErrorLogger*)(a_stack, a_query, errorLogger);  // Stack::DumpDebugInfo
+				DumpStackDebugInfo(a_stack, a_query.get(), errorLogger); // CALL(REL::VariantID(97754, 104492, 0x129bd90).offset(), void, Stack*, const BSTSmartPointer<IFuncCallQuery>&, ErrorLogger*)(a_stack, a_query, errorLogger);  // Stack::DumpDebugInfo
 			}
 		};
 
@@ -3464,7 +3598,7 @@ namespace Source::BSScript::Internal
 			BSSpinLockGuard runningGuard(runningStacksLock);
 			for (auto& [stackID, stack] : allRunningStacks) {
 				if (!dumpedStacks.contains(stackID)) {
-					CALL(REL::VariantID(97753, 104491, 0x129b890).offset(), void, Stack*, ErrorLogger*)(stack.get(), errorLogger);  // PrintStackTrace
+					PrintStackTrace(stack.get(), errorLogger); // CALL(REL::VariantID(97753, 104491, 0x129b890).offset(), void, Stack*, ErrorLogger*)(stack.get(), errorLogger);  // PrintStackTrace
 				}
 			}
 		}
@@ -3562,7 +3696,7 @@ namespace Source::BSScript::Internal
 		return false;
 	}
 
-	RE_COMPLETE void VirtualMachine::PushTask(CodeTasklet* a_tasklet)
+	void VirtualMachine::PushTask(CodeTasklet* a_tasklet)
 	{
 		BSSpinLockGuard funcQueueGuard(funcQueueLock);
 

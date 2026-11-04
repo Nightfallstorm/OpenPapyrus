@@ -46,7 +46,7 @@ namespace Source
 			virtual bool TypeIsValid(const BSFixedString& a_className) = 0;                                                                                        // 10
 			virtual bool ReloadType(const char* a_className) = 0;                                                                                                  // 11
 			virtual void TasksToJobs(BSJobs::JobList& a_jobList) = 0;                                                                                              // 12
-			virtual void CalculateFullReloadList(void) const = 0;                                                                                                  // 13
+			virtual void CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const = 0;                                                                                                  // 13
 			virtual bool CreateObjectWithProperties(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result) = 0;                                 // 14
 			virtual bool CreateObjectWithoutProperties(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result) = 0;                                                   // 15
 			virtual bool CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr) = 0;                                   // 16

@@ -920,7 +920,7 @@ namespace Source::BSScript::Internal
 		case TypeInfo::RawType::kString:
 		{
 			char stringResult[0x400];
-			FormatVariableValueName(sourceVar, vm, stringResult, sizeof(stringResult), false, false);
+			FormatVariableValueName(sourceVar, stringResult, sizeof(stringResult), false, false);
 			a_result.SetString(stringResult);
 			return a_result;
 		}
