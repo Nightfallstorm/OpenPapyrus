@@ -168,15 +168,14 @@ namespace Source::BSScript::Internal
 				stack->returnValue = noneVariable;
 
 				if (stack->frames > 1) {
-					// VirtualMachine::AttemptFunctionReturn
-					if (vm->AttemptFunctionReturn(stack, true, true)) {
+					if (vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true)) {
 						SetupFromStack(instructionReader);
 
 						CompleteFunctionCall(instructionReader);
 						keepProcessing = true;
 					}
 				} else {
-					vm->QueueReturn(stack);
+					vm->QueueReturn(BSTSmartPointer(stack));
 				}
 			} else {
 				const auto opCode = static_cast<OpCode>(instructionReader.readRawBits(6));
@@ -358,14 +357,14 @@ namespace Source::BSScript::Internal
 					stack->returnValue = noneVariable;
 
 					if (stack->frames > 1) {
-						if (vm->AttemptFunctionReturn(stack, true, true)) {
+						if (vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true)) {
 							SetupFromStack(instructionReader);
 
 							CompleteFunctionCall(instructionReader);
 							keepProcessing = true;
 						}
 					} else {
-						vm->QueueReturn(stack);
+						vm->QueueReturn(BSTSmartPointer(stack));
 					}
 				}
 				}
@@ -1069,13 +1068,13 @@ namespace Source::BSScript::Internal
 		stack->returnValue = returnValue;
 
 		if (stack->frames > 1) {
-			if (vm->AttemptFunctionReturn(stack, true, true)) {
+			if (vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true)) {
 				SetupFromStack(reader);
 				CompleteFunctionCall(reader);
 				return true; // KeepProcessing
 			}
 		} else {
-			vm->QueueReturn(stack);
+			vm->QueueReturn(BSTSmartPointer(stack));
 		}
 
 		return false;
@@ -1343,7 +1342,7 @@ namespace Source::BSScript::Internal
 		if (argsSetup && ConvertArgumentToVariable(rightArg, rightVar) && ConvertArgumentToVariable(leftArg, leftVar)) {
 			if (!rightVar.IsFloat() || !leftVar.IsFloat()) {
 				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Cannot do float division on non-floats");
-			} else if (rightVar.GetFloat() < FLOAT_MINIMUM) {
+			} else if (!(std::fabs(rightVar.GetFloat()) >= FLOAT_MINIMUM)) {
 				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Cannot divide by zero");
 			} else {
 				const auto leftValue = leftVar.GetFloat();

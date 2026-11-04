@@ -599,14 +599,13 @@ namespace Source::BSScript
 			}
 
 			if (!stateFunctions.empty()) {
-				const auto count = stateFunctions.size();
-				if (auto linked = a_linkedType.stateMap.find(a_stateName); linked != a_linkedType.stateMap.end() && linked->second != nullptr) {
-					linked->second->reserve(count);
-				} else {
-					auto* linkedStateFunctions = new BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction>>();
-					linkedStateFunctions->reserve(count);
-					a_linkedType.stateMap.emplace(a_stateName, linkedStateFunctions);
+				using StateFunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction>>;
+
+				auto linked = a_linkedType.stateMap.find(a_stateName);
+				if (linked == a_linkedType.stateMap.end()) {
+					linked = a_linkedType.stateMap.emplace(a_stateName, StateFunctionMap{}).first;
 				}
+				linked->second.reserve(stateFunctions.size());
 			}
 		}
 
@@ -829,7 +828,7 @@ namespace Source::BSScript
 		totalDataSize += ((a_this->variableCount * a_this->variableUserFlagCount) + 31) >> 3 & ~3;
 
 		for (auto& [stateName, stateFunctions] : a_linkedType.stateMap) {
-			const auto stateFunctionCount = stateFunctions->size();
+			const auto stateFunctionCount = stateFunctions.size();
 
 			if (stateFunctionCount > 0x1ff) {
 				FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
@@ -965,7 +964,7 @@ namespace Source::BSScript
 
 				BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction>>* stateFunctions = nullptr;
 				if (auto it = a_linkedType.stateMap.find(stateEntry.name); it != a_linkedType.stateMap.end()) {
-					stateFunctions = it->second;
+					stateFunctions = &it->second;
 				}
 
 				const auto funcCount = stateFunctions->size();
@@ -1099,11 +1098,11 @@ namespace Source::BSScript
 			targetMap = &a_linkedType.memberFunctionsMap;
 		} else {
 			const auto stateIt = a_linkedType.stateMap.find(stateName);
-			if (stateIt == a_linkedType.stateMap.end() || stateIt->second == nullptr) {
+			if (stateIt == a_linkedType.stateMap.end()) {
 				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kWarning, R"(Warning: Function "%s" has no state "%s" in object "%s".)", fnName.c_str(), stateName.c_str(), className.c_str());
 				return;
 			}
-			targetMap = stateIt->second;
+			targetMap = &stateIt->second;
 		}
 
 		// Strong ref so the replacing insert below can't free it while we still use it (original bumps the refcount by hand)

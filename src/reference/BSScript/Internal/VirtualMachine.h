@@ -204,7 +204,7 @@ namespace Source::BSScript::Internal
 		// TODO: Order member funcs by address, closer to source code accuracy and likely groups functions properly together
 
 		FunctionCallStatus AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets);
-		bool AttemptFunctionReturn(BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets);
+		bool AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets);
 		// DIVERGENCE: Original returns `bool` type, but is always true. Simplifying to `void` prevents needing additional branching for the unreachable `false` case
 		void SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) const;
 		void PushTask(CodeTasklet* a_tasklet);

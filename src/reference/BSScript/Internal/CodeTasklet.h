@@ -119,7 +119,7 @@ namespace Source::BSScript::Internal
 		void HandleARRAY_FINDELEMENT(BSBitReader& reader, bool reverseFind) const;
 
 		// Members
-		BSTSmartPointer<RE::BSScript::Stack>      stack;                    // 10
+		RE::BSScript::Stack*					  stack;                    // 10 - Must be non-owning to prevent CodeTasklet and Stack holding each other alive
 		VirtualMachine*                           vm;                       // 18
 		RE::BSScript::ErrorLogger*                errorLogger;              // 20
 		REX::EnumSet<ResumeReason, std::uint32_t> resumeReason;             // 28

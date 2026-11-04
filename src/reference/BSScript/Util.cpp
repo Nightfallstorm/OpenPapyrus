@@ -138,6 +138,21 @@ namespace Source::BSScript
 		a_logger->PostErrorImpl(formattedMessage, a_severity);
 	}
 
+	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
+	{
+		constexpr auto MAX_MESSAGE_SIZE = 0x400;
+		char rawMessage[MAX_MESSAGE_SIZE];
+		char formattedMessage[MAX_MESSAGE_SIZE];
+
+		va_list args;
+		va_start(args, format);
+		vsnprintf(rawMessage, sizeof(rawMessage), format, args);
+		va_end(args);
+
+		FormatError(a_stack, rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE); // CALL(REL::VariantID(97701, 104444, 0x12a1560).offset(), void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
+		a_logger->PostErrorImpl(formattedMessage, a_severity);
+	}
+
 	void FormatAndPostErrorNoStack(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
 	{
 		constexpr auto MAX_MESSAGE_SIZE = 0x400;

@@ -22,7 +22,7 @@ namespace Source::BSScript::Internal
 		BSTScrapHashMap<BSFixedString, RE::BSScript::PropertyTypeInfo> propertiesMap;
 		BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction>> staticFunctionsMap;
 		BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction>> memberFunctionsMap;
-		BSTScrapHashMap<BSFixedString, BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction>>*> stateMap;
+		BSTScrapHashMap<BSFixedString, BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction>>> stateMap;
 		BSFixedString autoStateName;
 		BSTScrapHashMap<BSFixedString, RE::BSScript::Variable> initialValuesMap;
 	};

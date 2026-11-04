@@ -67,7 +67,7 @@ namespace
 	    const auto actual = a_args.size();
 
 	    if (expected != actual) {
-	    	Source::BSScript::FormatAndPostError(a_errorLogger, a_stack, ErrorLogger::Severity::kError, "Incorrect number of arguments passed. Expected %u, got %u. ", expected, actual);
+	    	Source::BSScript::FormatAndPostError(a_errorLogger, a_stack.get(), ErrorLogger::Severity::kError, "Incorrect number of arguments passed. Expected %u, got %u. ", expected, actual);
 	        return false;
 	    }
 
@@ -85,13 +85,13 @@ namespace
 	    	}
 
             if (!arg.IsNoneObject()) {   // "rax_7 == 0" case, after the array/bit-trick normalization
-            	Source::BSScript::FormatAndPostError(a_errorLogger, a_stack, ErrorLogger::Severity::kError, "Type mismatch for argument %u. ", i + 1);
+            	Source::BSScript::FormatAndPostError(a_errorLogger, a_stack.get(), ErrorLogger::Severity::kError, "Type mismatch for argument %u. ", i + 1);
                 validArgs = false;
             } else {
                 if (paramType.GetUnmangledRawType() == TypeInfo::RawType::kObject) {
                 	a_args[i] = Variable(paramType);
                 } else {
-                	Source::BSScript::FormatAndPostError(a_errorLogger, a_stack, ErrorLogger::Severity::kWarning, "Passing NONE to non-object argument %u. ", i + 1);
+                	Source::BSScript::FormatAndPostError(a_errorLogger, a_stack.get(), ErrorLogger::Severity::kWarning, "Passing NONE to non-object argument %u. ", i + 1);
                 }
             }
 	    }
@@ -305,7 +305,7 @@ namespace Source::BSScript::Internal
 			}
 		}
 
-		FormatAndPostError(errorLogger, foundStack, a_severity, a_str);
+		FormatAndPostError(errorLogger, foundStack.get(), a_severity, a_str);
 	}
 
 	void VirtualMachine::Update(float a_budget)
@@ -636,15 +636,11 @@ namespace Source::BSScript::Internal
 			}
 
 			// a changed class with a changed ancestor is handled through that ancestor
-			for (auto parent = type->parentTypeInfo; parent != nullptr;) {
+			for (auto parent = type->parentTypeInfo; parent != nullptr; parent = parent->parentTypeInfo) {
 				if (changedClasses.contains(parent->name)) {
 					VisitClass(parent->name);
 					return;
 				}
-				if (parent->parentTypeInfo == parent) {
-					break;  // the engine would loop forever here
-				}
-				parent = parent->parentTypeInfo;
 			}
 
 			if (const auto* node = FindNode(a_className)) {
@@ -759,19 +755,20 @@ namespace Source::BSScript::Internal
 
 	bool VirtualMachine::CreateArray2(const TypeInfo::RawType a_elementTypeID, const BSFixedString& a_className, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr)
 	{
-		BREADCRUMB()
-		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectTypeInfo = nullptr;
+		// A class element type is the ObjectTypeInfo pointer itself, every other kind is the raw id.
+		// The type holds no reference of its own: objectTypeMap keeps the class alive, as in the original
+		TypeInfo elementType(a_elementTypeID);
 
 		if (a_elementTypeID == TypeInfo::RawType::kObject) {
-			bool created = GetScriptObjectType1(a_className, objectTypeInfo);
-
-			if (!created || objectTypeInfo == nullptr) {
+			BSTSmartPointer<ObjectTypeInfo> objectTypeInfo = nullptr;
+			if (!GetScriptObjectType1(a_className, objectTypeInfo) || objectTypeInfo == nullptr) {
 				return false;
 			}
+			elementType = TypeInfo(objectTypeInfo->GetRawType());
 		}
 
 		BSSpinLockGuard guard(arraysLock);
-		return CreateArrayNoLock(TypeInfo(objectTypeInfo->GetRawType()), a_size, a_arrayPtr);
+		return CreateArrayNoLock(elementType, a_size, a_arrayPtr);
 	}
 
 	bool VirtualMachine::BindNativeMethod(IFunction* a_nativeFunc)
@@ -1303,7 +1300,7 @@ namespace Source::BSScript::Internal
 
 		if (!waitingLatentReturns.contains(a_stackID)) {
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-			FormatAndPostError(errorLogger, stack, Severity::kError, "Received a latent return for stack %d, but stack is not waiting on a latent - ignoring.", a_stackID);
+			FormatAndPostError(errorLogger, stack.get(), Severity::kError, "Received a latent return for stack %d, but stack is not waiting on a latent - ignoring.", a_stackID);
 			return;
 		}
 
@@ -3355,6 +3352,7 @@ namespace Source::BSScript::Internal
 
 	void VirtualMachine::DropAllRunningData()
 	{
+		BREADCRUMB()
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		vmTasks.clear();
 
@@ -4036,7 +4034,7 @@ namespace Source::BSScript::Internal
 
 	// TODO: a_frameCompleted is accurate, but not correct for describing what behavior `AttemptFunctionReturn` should do when true/false
 	// TODO: Simplify spagetti code, work as-is so logic must be functionally intact
-	bool VirtualMachine::AttemptFunctionReturn(BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets)
+	bool VirtualMachine::AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
