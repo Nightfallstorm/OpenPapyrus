@@ -149,7 +149,7 @@
       }
     },
     {
-      "name": "build-debug-linux-flatrim",
+      "name": "build-debug-linux-se",
       "inherits": [
         "buildtype-debug",
         "architecture-x64",
@@ -157,7 +157,7 @@
         "generator-ninja",
         "compiler-linux-clangcl",
         "packaging-vcpkg-linux-clangcl",
-        "runtimes-flatrim",
+        "runtimes-se",
         "common"
       ],
       "binaryDir": "${sourceDir}/build/debug-linux-flatrim"
@@ -175,18 +175,37 @@
         "common"
       ],
       "binaryDir": "${sourceDir}/build/relwithdebinfo-linux-flatrim"
+    },
+    {
+      "name": "build-relwithdebinfo-linux-vr",
+      "inherits": [
+        "buildtype-relwithdebinfo",
+        "architecture-x64",
+        "platform-win32-unicode",
+        "generator-ninja",
+        "compiler-linux-clangcl",
+        "packaging-vcpkg-linux-clangcl",
+        "runtimes-vr",
+        "common"
+      ],
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-linux-vr"
     }
   ],
   "buildPresets": [
     {
-      "name": "debug-linux-flatrim",
-      "displayName": "Release (Linux)",
-      "configurePreset": "build-debug-linux-flatrim"
+      "name": "debug-linux-se",
+      "displayName": "Debug (Linux)",
+      "configurePreset": "build-debug-linux-se"
     },
     {
       "name": "relwithdebinfo-linux-flatrim",
       "displayName": "Release (Linux)",
       "configurePreset": "build-relwithdebinfo-linux-flatrim"
+    },
+    {
+      "name": "relwithdebinfo-linux-vr",
+      "displayName": "Release (Linux)",
+      "configurePreset": "build-relwithdebinfo-linux-vr"
     }
   ]
 }
