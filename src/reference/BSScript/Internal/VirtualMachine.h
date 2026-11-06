@@ -11,8 +11,11 @@
 
 #include <csignal>
 
-// TODO: Native functions call `SetWaitingOnLatent` outside of this repo's access. Possibly hook?
 // #define STRICT_VM_ACCESS
+
+#ifdef STRICT_VM_ACCESS
+inline Source::BSScript::Internal::VirtualMachine* trappedVM{ nullptr };
+#endif
 
 namespace Source::BSScript::Internal
 {
@@ -211,6 +214,7 @@ namespace Source::BSScript::Internal
 		void FreezeStack(const BSTSmartPointer<Stack>& a_stack);
 		void QueueReturn(const BSTSmartPointer<Stack>& a_stack);
 		bool StartScriptExecution(const BSTSmartPointer<Stack>& a_stack);
+		void SetWaitingForLatent(VMStackID a_stackID);
 	private:
 		static bool GetPropertyInfo(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const char* a_propertyName, BSTSmartPointer<ObjectTypeInfo>& a_outType, PropertyTypeInfo& a_outInfo);
 		static bool GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc);
@@ -273,24 +277,26 @@ namespace Source::BSScript::Internal
 		bool ReadStacks(LoadStorageWrapper* a_storage, std::uint32_t a_stackCount, bool* a_bLoadOk);
 		bool ReadStackBody(Stack* a_stack, LoadStorageWrapper* a_storage, bool* a_bOk);
 		bool ReadStackFrame(StackFrame* a_frame, LoadStorageWrapper* a_storage, BSTSmartPointer<Stack>* a_stack, std::uint32_t a_index, bool* a_bOk);
-
 		bool DispatchPropertyCall(bool a_isGetter, BSTSmartPointer<Object>& a_obj, const BSFixedString& a_propertyName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_callback);
+
+
 		// Members
 #ifdef STRICT_VM_ACCESS
-		/*LONG CALLBACK TrapAnnotator(EXCEPTION_POINTERS* a_info)
+		static LONG CALLBACK TrapAnnotator(EXCEPTION_POINTERS* a_info)
 		{
 			const auto* record = a_info->ExceptionRecord;
-			if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2) {
+			if (trappedVM && record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2) {
 				const auto address = record->ExceptionInformation[1];
-				const auto begin   = reinterpret_cast<std::uintptr_t>(g_trappedVM->originalLayoutTrap);
+				const auto begin   = reinterpret_cast<std::uintptr_t>(trappedVM->originalLayoutTrap);
 				if (address >= begin && address < begin + kTrapSize) {
 					const auto kind = record->ExceptionInformation[0];  // 0 read, 1 write, 8 execute
-					logger::critical("VM layout trap: {} of VM+0x{:X} from {}", kind == 0 ? "read" : "write",
-						address - begin + kTrapOffset, record->ExceptionAddress);
+					const auto rip  = reinterpret_cast<std::uintptr_t>(record->ExceptionAddress);
+					logger::critical("VM layout trap: {} of VM+0x{:X} from {:X} (image +0x{:X})",
+						kind == 0 ? "read" : "write", address - begin + kTrapOffset, rip, rip - REL::Module::get().base());
 				}
 			}
 			return EXCEPTION_CONTINUE_SEARCH;
-		}*/
+		}
 		alignas(8) std::byte originalLayoutTrap[kTrapSize];  // occupies original offsets 0x80..0xA080
 #endif
 		ErrorLogger*                                                errorLogger;                                        // 0080
@@ -363,6 +369,7 @@ namespace Source::BSScript::Internal
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");
 #ifndef STRICT_VM_ACCESS
 	static_assert(sizeof(VirtualMachine) == 0x9518);
+
 #endif
 }
 

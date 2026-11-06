@@ -17,9 +17,9 @@ namespace Source::BSScript::Internal
 		a_stack->owningTasklet = BSTSmartPointer(reinterpret_cast<RE::BSScript::Internal::CodeTasklet*>(this));
 	}
 
-	bool CodeTasklet::GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, RE::BSScript::Variable& a_obj, BSScrapArray<RE::BSScript::Variable>& a_arg)
+	bool CodeTasklet::GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, RE::BSScript::Variable& a_obj, BSScrapArray<RE::BSScript::Variable>& a_arg) const
 	{
-		if (topFrame->instructionPointer > instructionDataBitCount) {
+		if (topFrame->instructionPointer >= instructionDataBitCount) {
 			return false;
 		}
 
@@ -31,32 +31,37 @@ namespace Source::BSScript::Internal
 		ByteCode::Argument nameArg {};
 		ByteCode::Argument secondArg {};
 
-		bool result = true;
-		bool skipArgRead = true;
+		// Only set to true once the operands have actually been read. A failed read must not report success: a call to a missing
+		// class would otherwise return true with a null a_objType and an unread name
+		bool          result = false;
+		bool          skipArgRead = true;
 		std::uint32_t argCount = 0;
+
+		// Shared by CALLMETHOD / PROPGET / PROPSET: both operands must read, then the object is resolved.
+		// A failed ConvertArgumentToVariable does not change the result (a None self is handled by AttemptFunctionCall)
+		const auto readNameAndObject = [&] {
+			if (nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount) &&
+				secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
+				result = true;
+				if (ConvertArgumentToVariable(secondArg, a_obj) && a_obj.IsObject() && a_obj.GetObject() != nullptr) {
+					a_objType = a_obj.GetObject()->type;
+				}
+			}
+		};
+
 		switch (opCode) {
 		case OpCode::kCALLMETHOD:
 		{
 			argCount = instructionReader.readRawBits(9);
 			a_callType = CallType::kMember;
-
-			result &= nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
-
-			if (result && secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
-				result = true;
-				if (ConvertArgumentToVariable(secondArg, a_obj)) {
-					if (a_obj.IsObject() && a_obj.GetObject() != nullptr) {
-						a_objType = a_obj.GetObject()->type;
-					}
-				}
-			}
+			readNameAndObject();
 			break;
 		}
 		case OpCode::kCALLPARENT:
 		{
 			argCount = instructionReader.readRawBits(9);
 			a_callType = CallType::kMember;
-			result &= nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
+			result = nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
 			a_obj = topFrame->self;
 			a_objType = topFrame->owningObjectType;
 			a_objType = a_objType->parentTypeInfo;
@@ -69,8 +74,12 @@ namespace Source::BSScript::Internal
 			a_obj = Variable();
 
 			if (secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
-				if (vm->GetScriptObjectType1(secondArg.GetString(), a_objType)) {
-					result &= nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
+				// GetStringLiteral: the class name only counts when the operand is a string literal
+				const BSFixedString className = secondArg.IsString() ? secondArg.GetString() : BSFixedString("");
+
+				// The name is only read when the class resolves; a missing class leaves the result false
+				if (vm->GetScriptObjectType1(className, a_objType)) {
+					result = nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
 				}
 			}
 			break;
@@ -78,16 +87,7 @@ namespace Source::BSScript::Internal
 		case OpCode::kPROPGET:
 		{
 			a_callType = CallType::kGetter;
-			if (nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
-				if (secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
-					result = true;
-					if (ConvertArgumentToVariable(secondArg, a_obj)) {
-						if (a_obj.IsObject() && a_obj.GetObject() != nullptr) {
-							a_objType = a_obj.GetObject()->type;
-						}
-					}
-				}
-			}
+			readNameAndObject();
 			break;
 		}
 		case OpCode::kPROPSET:
@@ -95,16 +95,7 @@ namespace Source::BSScript::Internal
 			argCount = 1;
 			skipArgRead = false;
 			a_callType = CallType::kSetter;
-			if (nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
-				if (secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
-					result = true;
-					if (ConvertArgumentToVariable(secondArg, a_obj)) {
-						if (a_obj.IsObject() && a_obj.GetObject() != nullptr) {
-							a_objType = a_obj.GetObject()->type;
-						}
-					}
-				}
-			}
+			readNameAndObject();
 			break;
 		}
 		default:
@@ -113,12 +104,12 @@ namespace Source::BSScript::Internal
 		}
 		}
 
-		if (result != 0) {
+		if (result) {
 			if (skipArgRead) {
 				ByteCode::Argument::SkipFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
 			}
 			TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk17);
-			a_name = nameArg.GetString();
+			a_name = nameArg.IsString() ? nameArg.GetString() : BSFixedString("");  // GetStringLiteral
 			a_arg.resize(argCount);
 			for (auto& var : a_arg) {
 				ByteCode::Argument arg {};
@@ -500,20 +491,12 @@ namespace Source::BSScript::Internal
 		}
 	}
 
-	// Appears to require types to be identical and not NONE, using assert to reinforce this behavior
+	// Engine 0x127EFE0. Zero means equal. Ints return the wrapping difference (ordering overflows, vanilla), bools and objects return 0 or -1
 	std::int32_t CodeTasklet::CompareVariables(const Variable& left, const Variable& right)
 	{
 		assert(left.GetType() == right.GetType());
-		assert(!left.IsNoneObject());
-		assert(!left.IsNoneArray());
 
 		switch (left.GetType().GetUnmangledRawType()) {
-		case TypeInfo::RawType::kNone:
-		{
-			// Two nones should be equal TODO: This should be unit tested to validate that Vanilla Skyrim considers this truthy
-			return 0;
-			break;
-		}
 		case TypeInfo::RawType::kObject:
 		{
 			const auto leftObject = left.GetObject();
@@ -522,53 +505,28 @@ namespace Source::BSScript::Internal
 			if (leftObject == rightObject) {
 				return 0;
 			}
-
 			if (leftObject == nullptr || rightObject == nullptr) {
 				return -1;
 			}
 
-			if (leftObject->GetHandle() == rightObject->GetHandle()) {
-				return 0;
-			}
-			return -1;
-			break;
+			// HaveSameNonemptyHandle: two objects with an empty handle (script-only) are NOT the same object
+			const auto handle = leftObject->GetHandle();
+			return handle == rightObject->GetHandle() && handle != Object::ObjectHandleRef::GetHandlePolicy()->EmptyHandle() ? 0 : -1;
 		}
 		case TypeInfo::RawType::kString:
-		{
 			return _stricmp(left.GetString().data(), right.GetString().data());
-			break;
-		}
 		case TypeInfo::RawType::kInt:
-		{
-			return left.GetSInt() - right.GetSInt();
-			break;
-		}
+			return static_cast<std::int32_t>(static_cast<std::uint32_t>(left.GetSInt()) - static_cast<std::uint32_t>(right.GetSInt()));
 		case TypeInfo::RawType::kFloat:
 		{
-			const auto leftFloat = left.GetFloat();
-			const auto rightFloat = right.GetFloat();
-			const auto rawResult = leftFloat - rightFloat;
-			if (fabs(rawResult) <= FLOAT_MINIMUM) {
-				return 0;
+			const float difference = left.GetFloat() - right.GetFloat();
+			if (!(std::fabs(difference) <= FLOAT_MINIMUM)) {
+				return difference < 0.0f ? -1 : 1;
 			}
-			if (rawResult > 0) {
-				return 1;
-			}
-			return -1;
-			break;
+			return 0;
 		}
 		case TypeInfo::RawType::kBool:
-		{
-			return left.GetBool() == right.GetBool() ? 0 : 1;
-			break;
-		}
-
-		case TypeInfo::RawType::kNoneArray:
-		{
-			// Two none arrays should be equal TODO: This should be unit tested to validate that Vanilla Skyrim considers this truthy
-			return 0;
-			break;
-		}
+			return left.GetBool() == right.GetBool() ? 0 : -1;
 		case TypeInfo::RawType::kObjectArray:
 		case TypeInfo::RawType::kStringArray:
 		case TypeInfo::RawType::kIntArray:
@@ -578,31 +536,28 @@ namespace Source::BSScript::Internal
 			const auto leftArray = left.GetArray();
 			const auto rightArray = right.GetArray();
 
+			// a null array equals an empty one; null against a non-empty array differs
+			if (leftArray == nullptr) {
+				return rightArray != nullptr && rightArray->size() > 0 ? -1 : 0;
+			}
+			if (rightArray == nullptr) {
+				return leftArray->size() > 0 ? -1 : 0;
+			}
 			if (leftArray->size() != rightArray->size()) {
 				return -1;
 			}
 
-			// TODO: LockGuard over manual locking/unlocking
-			leftArray->getLock().Lock();
-			rightArray->getLock().Lock();
-			std::int32_t compareResult = 0;
-			for (size_t i = 0; i < leftArray->size(); i++) {
-				auto leftValue = leftArray->operator[](i);
-				auto rightValue = rightArray->operator[](i);
-				compareResult = CompareVariables(leftValue, rightValue);
-				if (compareResult != 0) {
-					break;
-				}
-			}
+			BSSpinLockGuard leftGuard(leftArray->getLock());
+			BSSpinLockGuard rightGuard(rightArray->getLock());  // released first, as in the engine
 
-			leftArray->getLock().Unlock();
-			rightArray->getLock().Unlock();
-			return compareResult;
+			std::int32_t result = 0;
+			for (std::uint32_t i = 0; i < leftArray->size() && result == 0; ++i) {
+				result = CompareVariables((*leftArray)[i], (*rightArray)[i]);
+			}
+			return result;
 		}
-		default:
-		{
-			stl::report_and_fail("Unexpected raw type!");
-		}
+		default:  // None, none-array: nothing to compare
+			return 0;
 		}
 	}
 
@@ -848,6 +803,7 @@ namespace Source::BSScript::Internal
 		const bool resolved = GetVarForArgument(a_argIdentifier, isSelf, isState, destVariable);
 
 		if (isSelf) {
+
 			FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Self variable is read-only, cannot assign a value to it");
 			return;
 		}
@@ -865,7 +821,7 @@ namespace Source::BSScript::Internal
 			}
 		}
 
-		if (resolved) {
+		if (resolved && destVariable != nullptr) {
 			ConvertVariable(outVariable, *destVariable, a_variable);
 
 			*destVariable = outVariable;
@@ -1494,13 +1450,26 @@ namespace Source::BSScript::Internal
 			const bool variableSetup = ConvertArgumentToVariable(sourceArg, sourceVar);
 
 			if (variableSetup) {
-				destinationVar = sourceVar;
 				CastAndStoreVariable(destinationArg, sourceVar);
 			} else {
 				destinationVar.SetNone();
 				StoreVariable(destinationArg, destinationVar, false, false, 0);
 			}
 		}
+	}
+
+	static bool VariableHasNoObjectPtr(const Variable& a_variable)
+	{
+		if (a_variable.IsNoneObject()) {
+			return true;
+		}
+		if (a_variable.IsObject()) {
+			return a_variable.GetObject() == nullptr;
+		}
+		if (a_variable.IsArray()) {
+			return a_variable.GetArray() == nullptr;
+		}
+		return false;
 	}
 
 	void CodeTasklet::HandleCMP_EQ(BSBitReader& reader)
@@ -1517,18 +1486,13 @@ namespace Source::BSScript::Internal
 		argsSetup &= leftArg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 		argsSetup &= rightArg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
-		if (argsSetup && ConvertArgumentToVariable(rightArg, rightVar) && ConvertArgumentToVariable(leftArg, leftVar)) {
+		if (argsSetup && ConvertArgumentToVariable(leftArg, leftVar) && ConvertArgumentToVariable(rightArg, rightVar)) {
 			if (leftVar.GetType() == rightVar.GetType()) {
 				const bool isEqual = !CompareVariables(leftVar, rightVar);
 				destinationVar.SetBool(isEqual);
 				StoreVariable(destinationArg, destinationVar, false, false, 0);
 			} else if (leftVar.IsNoneObject() || rightVar.IsNoneObject()) {
-				const bool leftHasObject = leftVar.IsObject() && leftVar.GetObject() != nullptr;
-				const bool rightHasObject = rightVar.IsObject() && rightVar.GetObject() != nullptr;
-
-				bool isEqual = !leftHasObject && !rightHasObject;
-				destinationVar.SetBool(isEqual);
-
+				destinationVar.SetBool(VariableHasNoObjectPtr(leftVar) && VariableHasNoObjectPtr(rightVar));
 				StoreVariable(destinationArg, destinationVar, false, false, 0);
 			} else {
 				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Cannot compare non-identical types");

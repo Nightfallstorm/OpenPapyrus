@@ -551,15 +551,17 @@ namespace Source::BSScript
 			const auto  instructionPointer = frame->instructionPointer;
 			std::string message = std::format("\t\t\tIP: {}", static_cast<std::int32_t>(instructionPointer));
 
-			if (!function->GetIsNative() && !function->GetIsEmpty()) {
-				// only a ScriptFunction is neither: the auto-property accessors report native
-				const auto* script = static_cast<const Internal::ScriptFunction*>(function.get());
-				message += std::format("\tInstruction: {}", static_cast<std::int32_t>(script->instructions.GetInstructionNumberForOffset(instructionPointer)));
-			}
+			if (function != nullptr) {
+				if (!function->GetIsNative() && !function->GetIsEmpty()) {
+					// only a ScriptFunction is neither: the auto-property accessors report native
+					const auto* script = static_cast<const Internal::ScriptFunction*>(function.get());
+					message += std::format("\tInstruction: {}", static_cast<std::int32_t>(script->instructions.GetInstructionNumberForOffset(instructionPointer)));
+				}
 
-			std::uint32_t lineNumber = 0;
-			if (function->TranslateIPToLineNumber(instructionPointer, lineNumber)) {
-				message += std::format("\tLine: {}", static_cast<std::int32_t>(lineNumber));
+				std::uint32_t lineNumber = 0;
+				if (function->TranslateIPToLineNumber(instructionPointer, lineNumber)) {
+					message += std::format("\tLine: {}", static_cast<std::int32_t>(lineNumber));
+				}
 			}
 			a_logger->PostErrorImpl(message.c_str(), Severity::kInfo);
 
@@ -569,7 +571,7 @@ namespace Source::BSScript
 				FormatVariableValueName(frame->GetStackFrameVariable(i, pageHint), value, 0x3D8, true, false);
 
 				RE::BSFixedString name;
-				if (!function->GetVarNameForStackIndex(i, name)) {
+				if (function == nullptr || !function->GetVarNameForStackIndex(i, name)) {
 					FormatAndPostErrorNoStack(a_logger, Severity::kInfo, "\t\t\t[index %d]: %s", static_cast<int>(i), value);
 				} else {
 					const std::string truncatedName = std::string(name.c_str()).substr(0, 0x1D);

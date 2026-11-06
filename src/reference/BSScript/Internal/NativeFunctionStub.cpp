@@ -62,7 +62,7 @@ namespace Source::BSScript::Internal
 
 	bool NativeFunctionStub::GetVarNameForStackIndex(std::uint32_t a_idx, BSFixedString& a_nameOut) const
 	{
-		if (a_idx > descTable.totalEntries) {
+		if (a_idx >= descTable.totalEntries) {
 			a_nameOut = "";
 			return false;
 		}

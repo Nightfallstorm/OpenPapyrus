@@ -30,6 +30,11 @@ namespace hook
 				a_savePatcherInterface
 			);
 
+#ifdef STRICT_VM_ACCESS
+			trappedVM = vm;
+#endif
+
+
 			// NOTE: Testing has shown, in vanilla Skyrim at least with a few seconds of scripts running, this only requires a valid `IVirtualMachine`* instance
 			// VirtualMachine implements IVMSaveLoad/Object/Debug interface, and StatsEvent etc. Those are *not* required to
 			// be inherited for the VirtualMachine replacement, but IVirtualMachine VFuncs of course require
@@ -78,6 +83,33 @@ namespace hook
 			util::write_vfunc<RE::SkyrimScript::Logger, ErrorLoggerHook>();
 
 			logger::info("ErrorLoggerHook hooked");
+		}
+	};
+
+	struct VirtualMachineSetWaitingOnLatentHook
+	{
+		// `SetWaitingOnLatent` called as part of `NativeFunctionBase` for latent vanilla functions
+		// Capturing here means we get (AFAIK) 100% coverage on all VM logic
+		static void thunk(Source::BSScript::Internal::VirtualMachine* a_vm, RE::VMStackID a_stackID)
+		{
+			return a_vm->SetWaitingForLatent(a_stackID);
+		}
+
+		static inline REL::Relocation<decltype(thunk)> func;
+
+
+		static void Install()
+		{
+			if (!REL::Module::IsSE()) {
+				return;
+			}
+			// TODO: AE/VR
+			auto target = REL::Offset(0x12507F0 + 0xE2);
+			// SkyrimVM::SkyrimVM <- constructor
+			util::write_thunk_call<VirtualMachineSetWaitingOnLatentHook>(target.address());
+
+			logger::info("VirtualMachineSetWaitingOnLatentHook hooked at address {:x}", target.address());
+			logger::info("VirtualMachineSetWaitingOnLatentHook hooked at offset {:x}", target.offset());
 		}
 	};
 }

@@ -67,7 +67,7 @@ namespace Source::BSScript::Internal
 
 		~CodeTasklet() override = default;
 
-		bool GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, RE::BSScript::Variable& a_obj, BSScrapArray<RE::BSScript::Variable>& a_arg) override;
+		bool GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, RE::BSScript::Variable& a_obj, BSScrapArray<RE::BSScript::Variable>& a_arg) const override;
 
 		void Process();
 
@@ -86,6 +86,8 @@ namespace Source::BSScript::Internal
 		void CompleteFunctionCall(BSBitReader& reader) const;
 		bool ReturnValueAndResumeCaller(const RE::BSScript::Variable& returnValue, BSBitReader& reader);
 		bool VariableIsTruthy(const RE::BSScript::Variable& variable);
+
+		// TODO: Sort by address and private/public
 
 		void HandleIADD(BSBitReader& reader);
 		void HandleFADD(BSBitReader& reader);
@@ -123,15 +125,15 @@ namespace Source::BSScript::Internal
 		VirtualMachine*                           vm;                       // 18
 		RE::BSScript::ErrorLogger*                errorLogger;              // 20
 		REX::EnumSet<ResumeReason, std::uint32_t> resumeReason;             // 28
-		std::uint32_t                             pad2C;                    // 2C
+		[[maybe_unused]] std::uint32_t                             pad2C;                    // 2C
 		RE::BSScript::StackFrame*                 topFrame { nullptr };     // 30
 		std::uint32_t                             frameMemoryPage {};       // 38
 		std::int8_t                               jumpBitCount {};             // 3C
 		std::int8_t                               localVarBitCount {};         // 3D
 		std::int8_t                               memberVarBitCount {};        // 3E
-		std::uint8_t                              pad3F;                    // 3F
+		[[maybe_unused]] std::uint8_t                              pad3F;                    // 3F
 		std::uint32_t                             instructionDataBitCount {};  // 40
-		std::uint32_t                             pad44;                    // 44
+		[[maybe_unused]] std::uint32_t                             pad44;                    // 44
 		const void*                               instructionDataStart {};     // 48
 	};
 

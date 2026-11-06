@@ -60,6 +60,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// TODO: Proper hooks setup
 	hook::VirtualMachineCtorHook::Install();
 	hook::ErrorLoggerHook::Install();
+	hook::VirtualMachineSetWaitingOnLatentHook::Install();
 
 	auto messaging = SKSE::GetMessagingInterface();
 	messaging->RegisterListener(MessageHandler);

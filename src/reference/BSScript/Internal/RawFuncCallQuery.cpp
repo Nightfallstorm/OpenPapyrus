@@ -17,7 +17,7 @@ namespace Source::BSScript::Internal
 
 #undef GetObject
 
-	bool RawFuncCallQuery::GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, Variable& a_obj, BSScrapArray<Variable>& a_arg)
+	bool RawFuncCallQuery::GetFunctionCallInfo(CallType& a_callType, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_objType, BSFixedString& a_name, Variable& a_obj, BSScrapArray<Variable>& a_arg) const
 	{
 		a_callType = callType;
 		a_objType = objType;
