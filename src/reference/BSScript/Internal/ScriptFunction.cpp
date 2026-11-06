@@ -27,7 +27,7 @@ namespace Source::BSScript::Internal
 	{
 		// TODO: `instructions` has manual destruction that clears each argument in the instructions list
 		// Currently memory leak those instructions
-		instructions =  {};
+		instructions = {};
 	}
 
 	const BSFixedString& ScriptFunction::GetName() const { return name; }

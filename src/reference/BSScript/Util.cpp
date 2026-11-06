@@ -9,12 +9,12 @@
 namespace
 {
 	// the engine's three global strings - FILL IN from the binary
-	constexpr std::string_view kStackFormat = "%s: %s\nstack:";                // data_141e0db38 - the header format, its length (13) is the reserved overhead
-	constexpr std::string_view kTruncationMarker = "\n\t<truncated stack>";    // data_141e0db30 - 19 characters
-	constexpr const char*      kNoStackLine = "<empty stack>";                 // 0x1431D0870
+	constexpr std::string_view kStackFormat = "%s: %s\nstack:";             // data_141e0db38 - the header format, its length (13) is the reserved overhead
+	constexpr std::string_view kTruncationMarker = "\n\t<truncated stack>"; // data_141e0db30 - 19 characters
+	constexpr const char* kNoStackLine = "<empty stack>";                   // 0x1431D0870
 
-	constexpr const char* kEmptyStackTrace = "<empty stack>";   // data_1431d0938
-	constexpr const char* kUnknownLineNumber = "?";             // data_1417604a8, confirmed by the vanilla log
+	constexpr const char* kEmptyStackTrace = "<empty stack>"; // data_1431d0938
+	constexpr const char* kUnknownLineNumber = "?";           // data_1417604a8, confirmed by the vanilla log
 
 	constexpr const char* kStackStateNames[] = {
 		"Running",                                    // kRunning
@@ -79,7 +79,7 @@ namespace
 
 		// shorten the raw message so the header and both reserved strings still fit
 		const std::size_t maxRaw = a_maxSize - overhead;
-		std::string       rawMessage(a_rawMessage);
+		std::string rawMessage(a_rawMessage);
 		if (rawMessage.size() >= maxRaw) {
 			rawMessage.resize((std::min)(maxRaw, std::size_t{ 0x3FF }));
 		}
@@ -94,8 +94,8 @@ namespace
 		}
 
 		const std::size_t limit = a_maxSize - kTruncationMarker.size();
-		std::size_t       length = std::strlen(a_out);
-		bool              full = length >= limit;
+		std::size_t length = std::strlen(a_out);
+		bool full = length >= limit;
 
 		for (const auto& line : lines) {
 			if (full) {
@@ -295,8 +295,8 @@ namespace Source::BSScript
 		*destination = 0;
 		std::uint32_t remaining = a_bufferSize - 6;
 
-		RE::MemoryManager::AutoScrapBuffer<char> scratch(a_bufferSize, 8);  // each element's text
-		char*                                    elementText = scratch.get();
+		RE::MemoryManager::AutoScrapBuffer<char> scratch(a_bufferSize, 8); // each element's text
+		char* elementText = scratch.get();
 
 		const auto count = a_array->size();
 		for (std::uint32_t i = 0; i < count; ++i) {
@@ -304,7 +304,7 @@ namespace Source::BSScript
 			const auto length = static_cast<std::uint32_t>(std::strlen(elementText));
 
 			const std::uint32_t room = remaining - (i == count - 1 ? 2u : 7u);
-			const bool          truncated = (i != 0 ? 2u : 0u) + length >= room;
+			const bool truncated = (i != 0 ? 2u : 0u) + length >= room;
 
 			if (i != 0) {
 				strcpy_s(destination, remaining, ", ");
@@ -325,7 +325,7 @@ namespace Source::BSScript
 		}
 
 		*destination++ = ']';
-		*destination = 0;  // the engine leaves the byte after ']' untouched
+		*destination = 0; // the engine leaves the byte after ']' untouched
 	}
 
 	// Variable::FormatValue (0x1236A10)
@@ -346,40 +346,40 @@ namespace Source::BSScript
 			copy(kNoneText);
 			break;
 		case RawType::kObject:
-			{
-				const auto object = a_variable.GetObject();
-				if (object == nullptr) {
-					copy(kNoneText);
-					break;
-				}
+		{
+			const auto object = a_variable.GetObject();
+			if (object == nullptr) {
+				copy(kNoneText);
+				break;
+			}
 
-				RE::BSFixedString handleName;
-				RE::BSScript::Object::ObjectHandleRef::GetHandlePolicy()->ConvertHandleToString(object->GetHandle(), handleName);
-				if (!a_omitObjectType) {
-					std::snprintf(a_buffer, size, "[%s <%s>]", object->type->name.c_str(), handleName.c_str());
-				} else {
-					copy(handleName.c_str());
-				}
-				break;
+			RE::BSFixedString handleName;
+			RE::BSScript::Object::ObjectHandleRef::GetHandlePolicy()->ConvertHandleToString(object->GetHandle(), handleName);
+			if (!a_omitObjectType) {
+				std::snprintf(a_buffer, size, "[%s <%s>]", object->type->name.c_str(), handleName.c_str());
+			} else {
+				copy(handleName.c_str());
 			}
+			break;
+		}
 		case RawType::kString:
-			{
-				const std::string text(a_variable.GetString());
-				if (!a_quoteStrings) {
-					copy(text.c_str());
-				} else if (size >= 3) {
-					if (text.empty()) {
-						copy(kNullStringText);  // the engine tests for a null BSFixedString here
-					} else if (const auto maxCount = std::size_t{ size } - 3; text.size() <= maxCount) {
-						std::snprintf(a_buffer, size, "\"%s\"", text.c_str());
-					} else {
-						a_buffer[0] = '"';
-						strncpy_s(a_buffer + 1, maxCount + 1, text.c_str(), maxCount);
-						a_buffer[size - 2] = '"';
-					}
+		{
+			const std::string text(a_variable.GetString());
+			if (!a_quoteStrings) {
+				copy(text.c_str());
+			} else if (size >= 3) {
+				if (text.empty()) {
+					copy(kNullStringText); // the engine tests for a null BSFixedString here
+				} else if (const auto maxCount = std::size_t{ size } - 3; text.size() <= maxCount) {
+					std::snprintf(a_buffer, size, "\"%s\"", text.c_str());
+				} else {
+					a_buffer[0] = '"';
+					strncpy_s(a_buffer + 1, maxCount + 1, text.c_str(), maxCount);
+					a_buffer[size - 2] = '"';
 				}
-				break;
 			}
+			break;
+		}
 		case RawType::kInt:
 			std::snprintf(a_buffer, size, "%d", a_variable.GetSInt());
 			break;
@@ -394,15 +394,15 @@ namespace Source::BSScript
 		case RawType::kIntArray:
 		case RawType::kFloatArray:
 		case RawType::kBoolArray:
-			{
-				const auto array = a_variable.GetArray();
-				if (array == nullptr) {
-					copy(kNullArrayText);
-				} else {
-					FormatArrayElements(array.get(), a_buffer, size, a_omitObjectType);
-				}
-				break;
+		{
+			const auto array = a_variable.GetArray();
+			if (array == nullptr) {
+				copy(kNullArrayText);
+			} else {
+				FormatArrayElements(array.get(), a_buffer, size, a_omitObjectType);
 			}
+			break;
+		}
 		default:
 			copy(kUnknownTypeText);
 			break;
@@ -436,7 +436,7 @@ namespace Source::BSScript
 		a_lines.clear();
 
 		if (a_stack->frames == 0) {
-			a_lines.push_back(RE::BSFixedString(kEmptyStackTrace));  // 0x1431D0938
+			a_lines.push_back(RE::BSFixedString(kEmptyStackTrace)); // 0x1431D0938
 			return;
 		}
 
@@ -459,13 +459,13 @@ namespace Source::BSScript
 				if (function->TranslateIPToLineNumber(frame->instructionPointer, lineNumber)) {
 					text += std::to_string(lineNumber);
 				} else {
-					text += kUnknownLineNumber;  // 0x1417604A8
+					text += kUnknownLineNumber; // 0x1417604A8
 				}
 			} else {
 				text += "<unknown function>() - \"unknown source\" Line ?";
 			}
 
-			text.resize((std::min)(text.size(), std::size_t{ 0x3FF }));  // the engine builds the line in a 0x400-byte buffer
+			text.resize((std::min)(text.size(), std::size_t{ 0x3FF })); // the engine builds the line in a 0x400-byte buffer
 			a_lines.push_back(RE::BSFixedString(text.c_str()));
 		}
 	}
@@ -482,9 +482,9 @@ namespace Source::BSScript
 
 		RE::BSScript::Internal::IFuncCallQuery::CallType callType{};
 		RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectType = nullptr;
-		RE::BSFixedString                                 functionName;
-		RE::BSScript::Variable                            self;
-		RE::BSScrapArray<RE::BSScript::Variable>          args;
+		RE::BSFixedString functionName;
+		RE::BSScript::Variable self;
+		RE::BSScrapArray<RE::BSScript::Variable> args;
 
 		if (!a_query->GetFunctionCallInfo(callType, objectType, functionName, self, args)) {
 			return;
@@ -548,7 +548,7 @@ namespace Source::BSScript
 				FormatAndPostErrorNoStack(a_logger, Severity::kInfo, "\t\t%s", lines[frameIndex].c_str());
 			}
 
-			const auto  instructionPointer = frame->instructionPointer;
+			const auto instructionPointer = frame->instructionPointer;
 			std::string message = std::format("\t\t\tIP: {}", static_cast<std::int32_t>(instructionPointer));
 
 			if (function != nullptr) {

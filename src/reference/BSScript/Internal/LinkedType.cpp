@@ -2,7 +2,4 @@
 
 #include "reference/Stub.h"
 
-namespace Source::BSScript::Internal
-{
-
-}
+namespace Source::BSScript::Internal {}

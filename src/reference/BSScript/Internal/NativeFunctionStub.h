@@ -18,7 +18,7 @@ namespace Source::BSScript::Internal
 		BSFixedString typeName;
 		BSFixedString stateName;
 		TypeInfo retType;
-		RE::BSScript::Internal::VDescTable descTable {0,0};
+		RE::BSScript::Internal::VDescTable descTable{ 0, 0 };
 		bool isGlobal;
 		uint32_t userFlags;
 		BSFixedString docString;

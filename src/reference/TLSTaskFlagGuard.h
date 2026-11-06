@@ -15,23 +15,28 @@ public:
 		unk18 = 0x18, // Handle->Object logic
 		unk59 = 0x59
 	};
+
 	TLSTaskFlagGuard() = delete;
 
 	explicit TLSTaskFlagGuard(const TaskFlag&) = delete;
+
 	explicit TLSTaskFlagGuard(TaskFlag&& a_flag)
 	{
 		origFlag = RE::GetStaticTLSData()->taskFlag;
 		RE::GetStaticTLSData()->taskFlag = a_flag;
 	}
+
 	[[nodiscard]] explicit TLSTaskFlagGuard(TaskFlag& a_flag) = delete;
+
 	~TLSTaskFlagGuard()
 	{
 		RE::GetStaticTLSData()->taskFlag = origFlag;
 	}
 
 	TLSTaskFlagGuard& operator=(const TLSTaskFlagGuard&) = delete;
+
 	TLSTaskFlagGuard& operator=(TLSTaskFlagGuard&&) = delete;
 
 private:
-	std::uint32_t origFlag;  // 0
+	std::uint32_t origFlag; // 0
 };

@@ -28,20 +28,20 @@ namespace Source::BSScript::Internal
 
 		const auto opCode = static_cast<OpCode>(instructionReader.readRawBits(6));
 
-		ByteCode::Argument nameArg {};
-		ByteCode::Argument secondArg {};
+		ByteCode::Argument nameArg{};
+		ByteCode::Argument secondArg{};
 
 		// Only set to true once the operands have actually been read. A failed read must not report success: a call to a missing
 		// class would otherwise return true with a null a_objType and an unread name
-		bool          result = false;
-		bool          skipArgRead = true;
+		bool result = false;
+		bool skipArgRead = true;
 		std::uint32_t argCount = 0;
 
 		// Shared by CALLMETHOD / PROPGET / PROPSET: both operands must read, then the object is resolved.
 		// A failed ConvertArgumentToVariable does not change the result (a None self is handled by AttemptFunctionCall)
 		const auto readNameAndObject = [&] {
 			if (nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount) &&
-				secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
+			    secondArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount)) {
 				result = true;
 				if (ConvertArgumentToVariable(secondArg, a_obj) && a_obj.IsObject() && a_obj.GetObject() != nullptr) {
 					a_objType = a_obj.GetObject()->type;
@@ -109,10 +109,10 @@ namespace Source::BSScript::Internal
 				ByteCode::Argument::SkipFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
 			}
 			TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk17);
-			a_name = nameArg.IsString() ? nameArg.GetString() : BSFixedString("");  // GetStringLiteral
+			a_name = nameArg.IsString() ? nameArg.GetString() : BSFixedString(""); // GetStringLiteral
 			a_arg.resize(argCount);
 			for (auto& var : a_arg) {
-				ByteCode::Argument arg {};
+				ByteCode::Argument arg{};
 				result &= arg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount) && ConvertArgumentToVariable(arg, var);
 				if (!result) {
 					break;
@@ -548,7 +548,7 @@ namespace Source::BSScript::Internal
 			}
 
 			BSSpinLockGuard leftGuard(leftArray->getLock());
-			BSSpinLockGuard rightGuard(rightArray->getLock());  // released first, as in the engine
+			BSSpinLockGuard rightGuard(rightArray->getLock()); // released first, as in the engine
 
 			std::int32_t result = 0;
 			for (std::uint32_t i = 0; i < leftArray->size() && result == 0; ++i) {
@@ -556,7 +556,7 @@ namespace Source::BSScript::Internal
 			}
 			return result;
 		}
-		default:  // None, none-array: nothing to compare
+		default: // None, none-array: nothing to compare
 			return 0;
 		}
 	}
@@ -803,7 +803,6 @@ namespace Source::BSScript::Internal
 		const bool resolved = GetVarForArgument(a_argIdentifier, isSelf, isState, destVariable);
 
 		if (isSelf) {
-
 			FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Self variable is read-only, cannot assign a value to it");
 			return;
 		}

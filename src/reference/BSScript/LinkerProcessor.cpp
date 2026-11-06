@@ -10,6 +10,7 @@
 namespace
 {
 	using namespace RE;
+
 	template <typename T>
 	void SortByName(T* array, std::uint32_t count)
 	{
@@ -30,7 +31,7 @@ namespace
 	// (little-endian within each 64-bit word, matching the engine's packing).
 	void WriteBits(std::uint64_t* buffer, std::uint64_t bitPos, std::uint64_t value, std::uint32_t width)
 	{
-		const std::uint64_t mask = (1ull << width) - 1;  // width is at most 63 (variableUserFlagCount is a 6-bit field), so no shift-by-64 case exists
+		const std::uint64_t mask = (1ull << width) - 1; // width is at most 63 (variableUserFlagCount is a 6-bit field), so no shift-by-64 case exists
 		value &= mask;
 
 		const std::uint32_t wordIndex = static_cast<std::uint32_t>(bitPos >> 6);
@@ -50,9 +51,9 @@ namespace
 		}
 		for (auto* info : a_object.functionDebugInfoList) {
 			if (info->className == a_object.className && info->stateName == a_stateName &&
-				info->functionName == a_fnName && info->functionType == a_function->functionType) {
+			    info->functionName == a_fnName && info->functionType == a_function->functionType) {
 				return &info->instructionLineNumbers;
-				}
+			}
 		}
 		return nullptr;
 	}
@@ -114,7 +115,7 @@ namespace
 			}
 
 			slot = (slot + 1) & mask;
-		} while (slot != start);  // table can be 100% full, so wrap-around is the only other terminator
+		} while (slot != start); // table can be 100% full, so wrap-around is the only other terminator
 
 		return false;
 	}
@@ -124,19 +125,19 @@ namespace
 		MemoryManager::GetSingleton()->GetThreadScrapHeap()->Deallocate(a_out.slots);
 	}
 
-	enum class VariableWalkMode : std::int32_t  // sub_14123b290 `arg3`
-{
-		kAncestorsFirst = 0,      // recurse to the parent first, then own: slots ascend from the root
+	enum class VariableWalkMode : std::int32_t // sub_14123b290 `arg3`
+	{
+		kAncestorsFirst = 0, // recurse to the parent first, then own: slots ascend from the root
 		kSelfOnly = 1,
-		kSelfThenAncestors = 2    // own, then up the chain, child-first
+		kSelfThenAncestors = 2 // own, then up the chain, child-first
 	};
 
 	template <class Visitor>
-	void ForEachVariable(BSScript::ObjectTypeInfo* a_object, VariableWalkMode a_mode, Visitor&& a_visit)  // sub_14123B290
+	void ForEachVariable(BSScript::ObjectTypeInfo* a_object, VariableWalkMode a_mode, Visitor&& a_visit) // sub_14123B290
 	{
 		for (auto* obj = a_object; obj;) {
 			if (obj->linkedValid != BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid) {
-				return;  // an invalid object ends the walk; its ancestors are not visited either
+				return; // an invalid object ends the walk; its ancestors are not visited either
 			}
 
 			if (a_mode == VariableWalkMode::kAncestorsFirst) {
@@ -158,6 +159,7 @@ namespace
 		}
 	}
 }
+
 namespace Source::BSScript
 {
 	LinkerProcessor::~LinkerProcessor() = default;
@@ -557,7 +559,7 @@ namespace Source::BSScript
 
 			BSTSmartPointer<IFunction> convertedFunction;
 			bool converted = ConvertFunction(
-				function,         // this -- the UnlinkedTypes::Function being converted
+				function,                  // this -- the UnlinkedTypes::Function being converted
 				a_unlinkedObject.fileName, // a_className's owning object
 				a_unlinkedObject.className,
 				"",           // a_stateName -- static functions live in the empty state
@@ -599,7 +601,7 @@ namespace Source::BSScript
 			}
 
 			if (!stateFunctions.empty()) {
-				using StateFunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction>>;
+				using StateFunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction> >;
 
 				auto linked = a_linkedType.stateMap.find(a_stateName);
 				if (linked == a_linkedType.stateMap.end()) {
@@ -618,7 +620,7 @@ namespace Source::BSScript
 
 			if (!inheritedStateFunction) {
 				BSTSmartPointer<IFunction> convertedFunction;
-				auto                       typeFunctor = LinkerConvertTypeFunctor(this);
+				auto typeFunctor = LinkerConvertTypeFunctor(this);
 
 				const bool converted = ConvertFunction(function, a_unlinkedObject.fileName, a_unlinkedObject.className, a_stateName, fnName,
 					&a_linkedType.variableSlotMap, &typeFunctor,
@@ -644,7 +646,7 @@ namespace Source::BSScript
 	{
 		a_convertedFunction = nullptr;
 
-		TypeInfo returnType {};
+		TypeInfo returnType{};
 		bool returnTypeConverted = a_functor->ConvertVariableType(&a_this->returnTypeName, returnType);
 
 		if (!returnTypeConverted) {
@@ -673,7 +675,7 @@ namespace Source::BSScript
 		}
 
 		if (a_this->isNative == false) {
-			NameIndexTable indexTable {};
+			NameIndexTable indexTable{};
 			BuildNameIndexTable(indexTable, newTable);
 			ResolveVariableReferences(a_this->instructionStream, newTable, indexTable, a_variableSlotMap, a_logger, a_typeName, a_fnName);
 			TeardownNameIndexTable(indexTable);
@@ -742,12 +744,12 @@ namespace Source::BSScript
 		a_this->docString = a_linkedType.docString;
 		a_this->userFlagCount = userFlagNamesByBitIndex.size();
 		a_this->variableCount = a_linkedType.variableTypeMap.size();
-		a_this->propertyCount       = a_linkedType.propertiesMap.size();
+		a_this->propertyCount = a_linkedType.propertiesMap.size();
 		a_this->staticFunctionCount = a_linkedType.staticFunctionsMap.size();
 		a_this->emptyStateMemberFunctionCount = a_linkedType.memberFunctionsMap.size();
-		a_this->namedStateCount               = a_linkedType.stateMap.size();
+		a_this->namedStateCount = a_linkedType.stateMap.size();
 		a_this->initialValueCount = a_linkedType.initialValuesMap.size();
-		a_this->autoStateIndex = a_this->namedStateCount;  // placeholder; overwritten later by the binary search for a_linkedType->autoStateName
+		a_this->autoStateIndex = a_this->namedStateCount; // placeholder; overwritten later by the binary search for a_linkedType->autoStateName
 
 		bool allCountsFit = true;
 
@@ -792,13 +794,13 @@ namespace Source::BSScript
 		}
 
 		if (a_this->namedStateCount != a_linkedType.stateMap.size() ||
-	a_this->autoStateIndex /* still == namedStateCount here, pre-binary-search placeholder */ != a_this->namedStateCount) {
+		    a_this->autoStateIndex /* still == namedStateCount here, pre-binary-search placeholder */ != a_this->namedStateCount) {
 			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
 				"error: Class %s overflowed the named state count field(s) while linking. The "
 				"class is marked as invalid. A programmer must adjust the bit field sizes",
 				a_this->name.c_str());
 			allCountsFit = false;
-	}
+		}
 
 		if (a_this->initialValueCount != a_linkedType.initialValuesMap.size()) {
 			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
@@ -818,11 +820,11 @@ namespace Source::BSScript
 		// Total data-blob size: sum of every region's slot count (*8 bytes/slot),
 		// plus the bit-packed per-variable-flags region appended at the end.
 		std::uint32_t totalDataSize =
-			((a_this->propertyCount * 3 + a_this->initialValueCount) * 3
-				+ ((a_this->namedStateCount + a_this->variableCount) << 1)
-				+ a_this->staticFunctionCount
-				+ a_this->userFlagCount
-				+ a_this->emptyStateMemberFunctionCount) << 3;
+		((a_this->propertyCount * 3 + a_this->initialValueCount) * 3
+		 + ((a_this->namedStateCount + a_this->variableCount) << 1)
+		 + a_this->staticFunctionCount
+		 + a_this->userFlagCount
+		 + a_this->emptyStateMemberFunctionCount) << 3;
 
 		// Bit-packed variable-flags region, rounded up to a 4-byte boundary.
 		totalDataSize += ((a_this->variableCount * a_this->variableUserFlagCount) + 31) >> 3 & ~3;
@@ -839,7 +841,7 @@ namespace Source::BSScript
 				allCountsFit = false;
 			}
 
-			totalDataSize += stateFunctionCount << 3;  // append this state's function-pointer slots to the running total
+			totalDataSize += stateFunctionCount << 3; // append this state's function-pointer slots to the running total
 		}
 
 		if (allCountsFit) {
@@ -847,7 +849,6 @@ namespace Source::BSScript
 			if (a_this->data) {
 				std::memset(a_this->data, 0, totalDataSize);
 			}
-
 
 			for (std::uint32_t flagIndex = 0; flagIndex < a_this->GetNumUserFlags(); ++flagIndex) {
 				auto* slot = &a_this->GetUserFlagIter()[flagIndex];
@@ -862,7 +863,7 @@ namespace Source::BSScript
 			// Only region 8 has no accessor — still manual:
 			auto* variableFlagsBitArray = reinterpret_cast<std::uint64_t*>(a_this->GetNamedStateIter() + a_this->GetNumNamedStates());
 
-			auto* variableInfo = a_this->GetVariableIter();  // i_9
+			auto* variableInfo = a_this->GetVariableIter(); // i_9
 
 			std::size_t index = 0;
 			for (auto& [varName, varType] : a_linkedType.variableTypeMap) {
@@ -885,7 +886,7 @@ namespace Source::BSScript
 				}
 
 				initialValueInfo[index].variableIndex = variableIndex;
-				initialValueInfo[index].initialValue  = initialArg;
+				initialValueInfo[index].initialValue = initialArg;
 				++index;
 			}
 
@@ -942,7 +943,7 @@ namespace Source::BSScript
 				}
 			}
 
-			auto* namedStateInfo = a_this->GetNamedStateIter();  // rcx_88
+			auto* namedStateInfo = a_this->GetNamedStateIter(); // rcx_88
 
 			index = 0;
 			for (auto& [stateName, stateFunctions] : a_linkedType.stateMap) {
@@ -951,25 +952,25 @@ namespace Source::BSScript
 			}
 
 			if (a_this->GetNumNamedStates() > 1) {
-				SortByName(namedStateInfo, a_this->GetNumNamedStates());  // sub_14123b4f0
+				SortByName(namedStateInfo, a_this->GetNumNamedStates()); // sub_14123b4f0
 			}
 
 			const std::uint32_t W = a_this->variableUserFlagCount;
 			const std::uint32_t byteSize = ((a_this->GetNumVariables() * W + 31) >> 3) & ~3u;
 			auto* functionCursor = reinterpret_cast<ObjectTypeInfo::NamedStateInfo::Func*>(
-	reinterpret_cast<std::byte*>(variableFlagsBitArray) + byteSize);
+				reinterpret_cast<std::byte*>(variableFlagsBitArray) + byteSize);
 
 			for (std::uint32_t i = 0; i < a_this->GetNumNamedStates(); ++i) {
 				auto& stateEntry = namedStateInfo[i];
 
-				BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction>>* stateFunctions = nullptr;
+				BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction> >* stateFunctions = nullptr;
 				if (auto it = a_linkedType.stateMap.find(stateEntry.name); it != a_linkedType.stateMap.end()) {
 					stateFunctions = &it->second;
 				}
 
 				const auto funcCount = stateFunctions->size();
 
-				stateEntry.memberFunctionCount  = funcCount;
+				stateEntry.memberFunctionCount = funcCount;
 				stateEntry.memberFunctionOffset = static_cast<std::uint32_t>(
 					reinterpret_cast<std::uintptr_t>(functionCursor) - reinterpret_cast<std::uintptr_t>(&stateEntry));
 
@@ -993,9 +994,11 @@ namespace Source::BSScript
 				while (lo < hi) {
 					const auto mid = (lo + hi) / 2;
 					const int cmp = _stricmp(a_linkedType.autoStateName.c_str(), namedStateInfo[mid].name.c_str());
-					if (cmp < 0)       hi = mid;
-					else if (cmp == 0) { found = &namedStateInfo[mid]; break; }
-					else               lo = mid + 1;
+					if (cmp < 0) hi = mid;
+					else if (cmp == 0) {
+						found = &namedStateInfo[mid];
+						break;
+					} else lo = mid + 1;
 				}
 
 				if (found != nullptr) {
@@ -1021,7 +1024,7 @@ namespace Source::BSScript
 			a_this->linkedValid = ObjectTypeInfo::LinkValidState::kLinkedInvalid;
 		}
 
-		for (auto* node = originalData; node != nullptr; ) {
+		for (auto* node = originalData; node != nullptr;) {
 			if (allCountsFit) {
 				a_this->BindNativeMethod(node->func.get(), a_errorLogger);
 			}
@@ -1045,20 +1048,21 @@ namespace Source::BSScript
 				}
 
 				const BSFixedString name = arg.GetString();
-				bool                resolved = true;
-				std::uint32_t       idx = 0;
+				bool resolved = true;
+				std::uint32_t idx = 0;
 
 				if (name == "self") {
 					arg.SetMemberVarIdx(0);
 				} else if (name == "::State") {
 					arg.SetMemberVarIdx(1);
-				} else if (FindInNameIndexTable(a_indexTable, a_descTable, name, idx)) {  // sub_141286a60
+				} else if (FindInNameIndexTable(a_indexTable, a_descTable, name, idx)) {
+					// sub_141286a60
 					maxLocalIdx = std::max(maxLocalIdx, idx);
 					arg.SetLocalVarIdx(idx);
 				} else if (a_variableSlotMap) {
 					const auto it = a_variableSlotMap->find(name);
 					if (it != a_variableSlotMap->end()) {
-						const std::uint32_t slot = it->second + 2;  // 0 = self, 1 = ::State
+						const std::uint32_t slot = it->second + 2; // 0 = self, 1 = ::State
 						maxMemberIdx = std::max(maxMemberIdx, slot);
 						arg.SetMemberVarIdx(slot);
 					} else {
@@ -1083,7 +1087,7 @@ namespace Source::BSScript
 
 	void LinkerProcessor::AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, Internal::LinkedType& a_linkedType) const
 	{
-		using FunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction>>;
+		using FunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction> >;
 
 		if (a_function == nullptr) {
 			return;
@@ -1120,30 +1124,30 @@ namespace Source::BSScript
 			if (!a_function->GetIsNative()) {
 				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kWarning, R"(Warning: Function "%s" in state "%s" in object "%s" already defined as native, replacing native definition.)", fnName.c_str(), stateName.c_str(), className.c_str());
 			} else if (IFunctionSignaturesMatch(a_function, existing)) {
-				return;  // identical native signature: keep the already-bound function
+				return; // identical native signature: keep the already-bound function
 			} else {
 				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Native function "%s" in state "%s" in object "%s" doesn't match already bound native function. Unbinding function.)", fnName.c_str(), stateName.c_str(), className.c_str());
 			}
 
-			targetMap->find(fnName)->second = a_function;  // replace
+			targetMap->find(fnName)->second = a_function; // replace
 			return;
 		}
 
 		targetMap->insert_or_assign(fnName, a_function);
 	}
 
-	bool LinkerProcessor::IFunctionSignaturesMatch(const BSTSmartPointer<IFunction>& a_lhs, const BSTSmartPointer<IFunction>& a_rhs)  // sub_14128b010 (original has an unused `this`)
+	bool LinkerProcessor::IFunctionSignaturesMatch(const BSTSmartPointer<IFunction>& a_lhs, const BSTSmartPointer<IFunction>& a_rhs) // sub_14128b010 (original has an unused `this`)
 	{
 		if (a_lhs->GetReturnType() != a_rhs->GetReturnType() ||
-			a_lhs->GetIsStatic() != a_rhs->GetIsStatic() ||
-			a_lhs->GetParamCount() != a_rhs->GetParamCount()) {
+		    a_lhs->GetIsStatic() != a_rhs->GetIsStatic() ||
+		    a_lhs->GetParamCount() != a_rhs->GetParamCount()) {
 			return false;
-			}
+		}
 
 		for (std::uint32_t i = 0; i < a_lhs->GetParamCount(); ++i) {
 			BSFixedString name;
-			TypeInfo      lhsType;
-			TypeInfo      rhsType;
+			TypeInfo lhsType;
+			TypeInfo rhsType;
 
 			a_lhs->GetParam(i, name, lhsType);
 			a_rhs->GetParam(i, name, rhsType);
@@ -1156,11 +1160,11 @@ namespace Source::BSScript
 		return true;
 	}
 
-	bool LinkerProcessor::ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType)  // sub_1412896E0
+	bool LinkerProcessor::ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType) // sub_1412896E0
 	{
 		a_linkedType.propertiesMap.reserve(a_unlinkedObject.properties.size());
 
-		bool                 result = true;
+		bool result = true;
 		const BSFixedString& className = a_unlinkedObject.className;
 
 		for (auto& [propName, property] : a_unlinkedObject.properties) {
@@ -1186,7 +1190,7 @@ namespace Source::BSScript
 					FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Auto Property "%s" on object "%s" uses variable "%s" which does not exist.)", propName.c_str(), className.c_str(), varName.c_str());
 					result = false;
 				} else {
-					autoVarIndex = static_cast<std::int32_t>(slotIt->second);  // set even if the type lookup below fails
+					autoVarIndex = static_cast<std::int32_t>(slotIt->second); // set even if the type lookup below fails
 
 					const auto typeIt = a_linkedType.variableTypeMap.find(varName);
 					if (typeIt == a_linkedType.variableTypeMap.end()) {
@@ -1255,7 +1259,7 @@ namespace Source::BSScript
 		}
 	}
 
-	void LinkerProcessor::PopulateVariableSlotMap(BSTSmartPointer<ObjectTypeInfo>& a_this, BSTScrapHashMap<BSFixedString, std::uint32_t>& a_slotMap, bool a_includeInherited)  // sub_1412380E0
+	void LinkerProcessor::PopulateVariableSlotMap(BSTSmartPointer<ObjectTypeInfo>& a_this, BSTScrapHashMap<BSFixedString, std::uint32_t>& a_slotMap, bool a_includeInherited) // sub_1412380E0
 	{
 		std::uint32_t reserveCount = 0;
 		std::uint32_t startSlot = 0;
@@ -1273,7 +1277,7 @@ namespace Source::BSScript
 			}
 		}
 
-		a_slotMap.reserve(reserveCount);  // BSTHashMap::InitWithSize_14123CA50
+		a_slotMap.reserve(reserveCount); // BSTHashMap::InitWithSize_14123CA50
 
 		// InsertAndIncrement_14123bf40: insert name -> nextSlot, then ++nextSlot.
 		// The increment must be unconditional: a slot is a position in the flat variable array, so it advances even on a duplicate key.

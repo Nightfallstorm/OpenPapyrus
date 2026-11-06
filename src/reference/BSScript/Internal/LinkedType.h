@@ -5,6 +5,7 @@
 namespace Source::BSScript::Internal
 {
 	using namespace RE;
+
 	struct LinkedType
 	{
 		~LinkedType() = default;
@@ -20,9 +21,9 @@ namespace Source::BSScript::Internal
 		BSTScrapHashMap<BSFixedString, uint64_t> variableFlagsMap;
 		BSTScrapHashMap<BSFixedString, uint32_t> variableSlotMap;
 		BSTScrapHashMap<BSFixedString, RE::BSScript::PropertyTypeInfo> propertiesMap;
-		BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction>> staticFunctionsMap;
-		BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction>> memberFunctionsMap;
-		BSTScrapHashMap<BSFixedString, BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction>>> stateMap;
+		BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction> > staticFunctionsMap;
+		BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction> > memberFunctionsMap;
+		BSTScrapHashMap<BSFixedString, BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::IFunction> > > stateMap;
 		BSFixedString autoStateName;
 		BSTScrapHashMap<BSFixedString, RE::BSScript::Variable> initialValuesMap;
 	};
