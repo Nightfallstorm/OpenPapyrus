@@ -6,6 +6,9 @@ set(sources ${sources}
 	src/reference/BSScript/Internal/NativeFunctionStub.cpp
 	src/reference/BSScript/Internal/RawFuncCallQuery.cpp
 	src/reference/BSScript/Internal/ScriptFunction.cpp
+	src/reference/BSScript/Internal/VMDebug.cpp
+	src/reference/BSScript/Internal/VMObjectBind.cpp
+	src/reference/BSScript/Internal/VMSaveLoad.cpp
 	src/reference/BSScript/Internal/VirtualMachine.cpp
 	src/reference/BSScript/LinkerProcessor.cpp
 	src/reference/BSScript/Util.cpp

@@ -391,8 +391,6 @@ namespace Source::BSScript::Internal
 
 		bool ReadObjectBody(Object* a_object, LoadStorageWrapper* a_storage, bool* a_bObjectOk, VMStackID* a_ownerStackID);
 
-		bool ReadVariable(Variable& a_variable, LoadStorageWrapper* a_storage, bool* a_bObjectOk);
-
 		bool GetSavedVariableMap(const BSFixedString& a_typeName, BSScrapArray<std::uint32_t>& a_out);
 
 		bool FillSavedVariableMap(const BSFixedString& a_typeName, BSScrapArray<std::uint32_t>& a_out, std::size_t a_depth = 0);
