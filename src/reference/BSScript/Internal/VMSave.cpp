@@ -8,16 +8,15 @@
 
 namespace Source::BSScript::Internal
 {
-
 	// closure state of sub_141277a40, layout must match until that function is ported
 	struct ObjectWriteContext
 	{
-		BSStorage* storage;                  // 00
-		IObjectHandlePolicy* handlePolicy;   // 08
+		BSStorage*            storage;       // 00
+		IObjectHandlePolicy*  handlePolicy;  // 08
 		IVMSaveLoadInterface* saveInterface; // 10
-		VirtualMachine* vm;                  // 18
-		VMHandle handle;                     // 20
-		bool ok;                             // 28
+		VirtualMachine*       vm;            // 18
+		VMHandle              handle;        // 20
+		bool                  ok;            // 28
 	};
 
 	static_assert(sizeof(ObjectWriteContext) == 0x30);
@@ -73,13 +72,13 @@ namespace Source::BSScript::Internal
 	// sub_141253050 - registers an ObjectTypeInfo and its ancestors (until one is already present) in the writable type table,
 	// adding each new type's name and strings to the writable string table
 	void RegisterTypeHierarchy(BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >** a_typeTable,
-		BSTSmartPointer<ObjectTypeInfo>& a_type, IVMSaveLoadInterface* a_saveInterface)
+		BSTSmartPointer<ObjectTypeInfo>&                                                          a_type, IVMSaveLoadInterface* a_saveInterface)
 	{
 		auto* stringTable = a_saveInterface->GetWritableStringTable();
 
 		BSTSmartPointer<ObjectTypeInfo> current = a_type;
 		// TODO: Original logic does `GetOrCreateTypeTable`. Shouldn't be an issue with earlier logic already creating, but still a divergence
-		auto* typeTable = *a_typeTable; // WriteableTypeTable::GetOrCreate_141253380
+		auto*                           typeTable = *a_typeTable; // WriteableTypeTable::GetOrCreate_141253380
 
 		while (current != nullptr) {
 			// insert 0x1254750 + double 0x12554A0 retry == CLIB emplace (find first, grows itself)
@@ -122,10 +121,10 @@ namespace Source::BSScript::Internal
 	// the closure state sub_141254d70 receives, layout must match the original
 	struct WriteContext
 	{
-		BSStorage* storage;               // 00
+		BSStorage*           storage;     // 00
 		WritableStringTable* stringTable; // 08
-		bool ok;                          // 10
-		std::int32_t unk;                 // 14
+		bool                 ok;          // 10
+		std::int32_t         unk;         // 14
 	};
 
 	static_assert(sizeof(WriteContext) == 0x18);
@@ -150,7 +149,7 @@ namespace Source::BSScript::Internal
 			return a_context->stringTable->WriteStringIndex(a_context->storage, a_string);
 		};
 
-		ObjectTypeInfo* type = a_type->get();
+		ObjectTypeInfo*                       type = a_type->get();
 		const BSTSmartPointer<ObjectTypeInfo> parent = type->parentTypeInfo; // keeps the parent alive while it is written
 
 		a_context->ok = a_context->ok && writeStringIndex(*a_name);
@@ -410,13 +409,13 @@ namespace Source::BSScript::Internal
 	// closure state of sub_141270710, layout must match the original
 	struct AttachedScriptContext
 	{
-		SaveStorageWrapper* wrapper;                            // 00
-		SkyrimScript::SaveFileHandleReaderWriter* handleWriter; // 08
-		IObjectHandlePolicy* handlePolicy;                      // 10
-		IVMSaveLoadInterface* saveInterface;                    // 18
-		VirtualMachine* vm;                                     // 20
-		VMHandle handle;                                        // 28
-		bool ok;                                                // 30
+		SaveStorageWrapper*                       wrapper;       // 00
+		SkyrimScript::SaveFileHandleReaderWriter* handleWriter;  // 08
+		IObjectHandlePolicy*                      handlePolicy;  // 10
+		IVMSaveLoadInterface*                     saveInterface; // 18
+		VirtualMachine*                           vm;            // 20
+		VMHandle                                  handle;        // 28
+		bool                                      ok;            // 30
 	};
 
 	static_assert(sizeof(AttachedScriptContext) == 0x38);
@@ -427,7 +426,7 @@ namespace Source::BSScript::Internal
 		using ErrorCode = BSStorageDefs::ErrorCode;
 
 		BSFixedString scriptName("");
-		std::uint8_t diskLoaded = 0;
+		std::uint8_t  diskLoaded = 0;
 		std::uint64_t objectID = 0;
 		if (auto* object = a_slot->get()) {
 			// get() strips the flag bit
@@ -781,7 +780,7 @@ namespace Source::BSScript::Internal
 		}
 
 		const std::uint64_t id = a_context->saveInterface->GetObjectSaveID(a_object);
-		bool ok = a_context->ok && a_context->storage->WriteValue(id) == ErrorCode::kSuccess;              // sub_140c38a90
+		bool                ok = a_context->ok && a_context->storage->WriteValue(id) == ErrorCode::kSuccess;                                               // sub_140c38a90
 		ok = ok && a_object->SaveToStorage(a_context->storage, a_context->saveInterface, reinterpret_cast<RE::BSScript::IVirtualMachine*>(a_context->vm)); // CALL(0x1233830, bool, Object*, BSStorage*, IVMSaveLoadInterface*, VirtualMachine*)(a_object, a_context->storage, a_context->saveInterface, a_context->vm);  // sub_141233830, the object body
 		a_context->ok = ok;
 
@@ -839,14 +838,14 @@ namespace Source::BSScript::Internal
 		return true;
 	}
 
-		// sub_14126b510 body - writes one ArrayInfo record: save id, element kind, element class name (object arrays only), length
+	// sub_14126b510 body - writes one ArrayInfo record: save id, element kind, element class name (object arrays only), length
 	bool VirtualMachine::WriteArrayInfo(SaveStorageWrapper* a_wrapper, Array* a_array)
 	{
 		using ErrorCode = BSStorageDefs::ErrorCode;
 
 		BSFixedString className("");
 		std::uint64_t id = 0;
-		std::uint8_t kind = 0;
+		std::uint8_t  kind = 0;
 		std::uint32_t length = 0;
 		if (a_array) {
 			id = GetArraySaveID(a_array);

@@ -10,7 +10,7 @@ namespace
 	// the engine's three global strings - FILL IN from the binary
 	constexpr std::string_view kStackFormat = "%s: %s\nstack:";             // data_141e0db38 - the header format, its length (13) is the reserved overhead
 	constexpr std::string_view kTruncationMarker = "\n\t<truncated stack>"; // data_141e0db30 - 19 characters
-	constexpr const char* kNoStackLine = "<empty stack>";                   // 0x1431D0870
+	constexpr const char*      kNoStackLine = "<empty stack>";              // 0x1431D0870
 
 	constexpr const char* kEmptyStackTrace = "<empty stack>"; // data_1431d0938
 	constexpr const char* kUnknownLineNumber = "?";           // data_1417604a8, confirmed by the vanilla log
@@ -78,7 +78,7 @@ namespace
 
 		// shorten the raw message so the header and both reserved strings still fit
 		const std::size_t maxRaw = a_maxSize - overhead;
-		std::string rawMessage(a_rawMessage);
+		std::string       rawMessage(a_rawMessage);
 		if (rawMessage.size() >= maxRaw) {
 			rawMessage.resize((std::min)(maxRaw, std::size_t{ 0x3FF }));
 		}
@@ -93,8 +93,8 @@ namespace
 		}
 
 		const std::size_t limit = a_maxSize - kTruncationMarker.size();
-		std::size_t length = std::strlen(a_out);
-		bool full = length >= limit;
+		std::size_t       length = std::strlen(a_out);
+		bool              full = length >= limit;
 
 		for (const auto& line : lines) {
 			if (full) {
@@ -125,8 +125,8 @@ namespace Source::BSScript
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, const RE::BSTSmartPointer<RE::BSScript::Stack>& a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
 	{
 		constexpr auto MAX_MESSAGE_SIZE = 0x400;
-		char rawMessage[MAX_MESSAGE_SIZE];
-		char formattedMessage[MAX_MESSAGE_SIZE];
+		char           rawMessage[MAX_MESSAGE_SIZE];
+		char           formattedMessage[MAX_MESSAGE_SIZE];
 
 		va_list args;
 		va_start(args, format);
@@ -140,8 +140,8 @@ namespace Source::BSScript
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
 	{
 		constexpr auto MAX_MESSAGE_SIZE = 0x400;
-		char rawMessage[MAX_MESSAGE_SIZE];
-		char formattedMessage[MAX_MESSAGE_SIZE];
+		char           rawMessage[MAX_MESSAGE_SIZE];
+		char           formattedMessage[MAX_MESSAGE_SIZE];
 
 		va_list args;
 		va_start(args, format);
@@ -155,7 +155,7 @@ namespace Source::BSScript
 	void FormatAndPostErrorNoStack(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
 	{
 		constexpr auto MAX_MESSAGE_SIZE = 0x400;
-		char message[MAX_MESSAGE_SIZE];
+		char           message[MAX_MESSAGE_SIZE];
 
 		va_list args;
 		va_start(args, format);
@@ -194,7 +194,7 @@ namespace Source::BSScript
 		std::uint32_t remaining = a_bufferSize - 6;
 
 		RE::MemoryManager::AutoScrapBuffer<char> scratch(a_bufferSize, 8); // each element's text
-		char* elementText = scratch.get();
+		char*                                    elementText = scratch.get();
 
 		const auto count = a_array->size();
 		for (std::uint32_t i = 0; i < count; ++i) {
@@ -202,7 +202,7 @@ namespace Source::BSScript
 			const auto length = static_cast<std::uint32_t>(std::strlen(elementText));
 
 			const std::uint32_t room = remaining - (i == count - 1 ? 2u : 7u);
-			const bool truncated = (i != 0 ? 2u : 0u) + length >= room;
+			const bool          truncated = (i != 0 ? 2u : 0u) + length >= room;
 
 			if (i != 0) {
 				strcpy_s(destination, remaining, ", ");
@@ -378,11 +378,11 @@ namespace Source::BSScript
 			return;
 		}
 
-		RE::BSScript::Internal::IFuncCallQuery::CallType callType{};
+		RE::BSScript::Internal::IFuncCallQuery::CallType  callType{};
 		RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectType = nullptr;
-		RE::BSFixedString functionName;
-		RE::BSScript::Variable self;
-		RE::BSScrapArray<RE::BSScript::Variable> args;
+		RE::BSFixedString                                 functionName;
+		RE::BSScript::Variable                            self;
+		RE::BSScrapArray<RE::BSScript::Variable>          args;
 
 		if (!a_query->GetFunctionCallInfo(callType, objectType, functionName, self, args)) {
 			return;
@@ -410,8 +410,8 @@ namespace Source::BSScript
 		FormatAndPostErrorNoStack(a_logger, Severity::kInfo, "Dumping stack %d:", a_stack->stackID);
 		FormatAndPostErrorNoStack(a_logger, Severity::kInfo, "\tFrame count: %d (Page count: %d)", a_stack->frames, a_stack->pages.size());
 
-		const auto freezeState = a_stack->freezeState.get();
-		const auto freezeName = kFreezeStateNames[freezeState == Stack::FreezeState::kUnfrozen ? 0 : freezeState == Stack::FreezeState::kFreezing ? 1 : freezeState == Stack::FreezeState::kFrozen ? 2 : 3];
+		const auto  freezeState = a_stack->freezeState.get();
+		const auto  freezeName = kFreezeStateNames[freezeState == Stack::FreezeState::kUnfrozen ? 0 : freezeState == Stack::FreezeState::kFreezing ? 1 : freezeState == Stack::FreezeState::kFrozen ? 2 : 3];
 		const char* stateName = GetStackStateName(a_stack->state.get()); // CALL(0x1247DB0, const char*, std::uint32_t)(static_cast<std::uint32_t>(a_stack->state.get()));  // State_GetEnumString - unseen
 		FormatAndPostErrorNoStack(a_logger, Severity::kInfo, "\tState: %s (Freeze state: %s)", stateName, freezeName);
 
@@ -446,7 +446,7 @@ namespace Source::BSScript
 				FormatAndPostErrorNoStack(a_logger, Severity::kInfo, "\t\t%s", lines[frameIndex].c_str());
 			}
 
-			const auto instructionPointer = frame->instructionPointer;
+			const auto  instructionPointer = frame->instructionPointer;
 			std::string message = std::format("\t\t\tIP: {}", static_cast<std::int32_t>(instructionPointer));
 
 			if (function != nullptr) {

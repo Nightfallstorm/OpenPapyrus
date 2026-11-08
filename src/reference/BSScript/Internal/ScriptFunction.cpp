@@ -58,12 +58,12 @@ namespace Source::BSScript::Internal
 		return GetParamCount() + descTable.totalEntries - descTable.paramCount;
 	}
 
-	bool ScriptFunction::GetIsNative() const { return false; }
-	bool ScriptFunction::GetIsStatic() const { return isStatic; }
-	bool ScriptFunction::GetIsEmpty() const { return instructions.numInstructionBits == 0; }
+	bool                    ScriptFunction::GetIsNative() const { return false; }
+	bool                    ScriptFunction::GetIsStatic() const { return isStatic; }
+	bool                    ScriptFunction::GetIsEmpty() const { return instructions.numInstructionBits == 0; }
 	IFunction::FunctionType ScriptFunction::GetFunctionType() const { return functionType.get(); }
-	std::uint32_t ScriptFunction::GetUserFlags() const { return userFlags; }
-	const BSFixedString& ScriptFunction::GetDocString() const { return docString; }
+	std::uint32_t           ScriptFunction::GetUserFlags() const { return userFlags; }
+	const BSFixedString&    ScriptFunction::GetDocString() const { return docString; }
 
 	void ScriptFunction::InsertLocals(StackFrame* a_frame)
 	{

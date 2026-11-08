@@ -19,7 +19,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* a_message)
 			DebugBreak();
 			logger::info("Debugger resumed play");
 		}
-        break;
+		break;
 	}
 	case SKSE::MessagingInterface::kPostLoadGame:
 	case SKSE::MessagingInterface::kPostPostLoad:
@@ -34,7 +34,7 @@ SKSEPluginInfo(
 	.Author = Project::AUTHOR,
 	.SupportEmail = "N/A",
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
-)
+	)
 
 extern "C" DLLEXPORT const char* APIENTRY GetPluginVersion()
 {
@@ -48,7 +48,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	logLevel = spdlog::level::debug;
 #endif
 
-	const auto initInfo = SKSE::InitInfo {
+	const auto initInfo = SKSE::InitInfo{
 		.log = true,
 		.logLevel = logLevel,
 		.trampoline = true,

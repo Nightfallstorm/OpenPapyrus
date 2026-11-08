@@ -255,7 +255,7 @@ namespace Source::BSScript
 
 			objectTypeInfo->linkedValid = ObjectTypeInfo::LinkValidState::kCurrentlyLinking;
 			const auto unlinkedObject = UnlinkedTypes::Object::Create();
-			bool success = this->loader->GetClass(a_className.c_str(), *unlinkedObject);
+			bool       success = this->loader->GetClass(a_className.c_str(), *unlinkedObject);
 			if (!success) {
 				linkedType.valid = false;
 			} else {
@@ -300,7 +300,7 @@ namespace Source::BSScript
 
 	bool LinkerProcessor::LinkParentClass(
 		Internal::LinkedType& a_linkedType,
-		BSFixedString& a_parentClassName)
+		BSFixedString&        a_parentClassName)
 	{
 		if (a_parentClassName.empty()) {
 			// No parent class, nothing to do
@@ -355,7 +355,7 @@ namespace Source::BSScript
 
 	bool LinkerProcessor::ConvertObjectVariables(
 		RE::BSScript::UnlinkedTypes::Object& a_unlinkedObject,
-		Internal::LinkedType& a_linkedType)
+		Internal::LinkedType&                a_linkedType)
 	{
 		bool result = true;
 
@@ -371,7 +371,7 @@ namespace Source::BSScript
 
 		for (auto& [variableName, variableData] : a_unlinkedObject.variables) {
 			BSFixedString typeName = variableData.typeName;
-			uint64_t variableFlags = variableData.flags;
+			uint64_t      variableFlags = variableData.flags;
 
 			ByteCode::Argument initialArg = {}; // default: kNone (type == 0)
 			if (auto initialValue = a_unlinkedObject.initialVariableValues.find(variableName); initialValue != a_unlinkedObject.initialVariableValues.end()) {
@@ -380,7 +380,7 @@ namespace Source::BSScript
 
 			RE::BSScript::TypeInfo declaredType;
 			// LinkerProcessor::ConvertVariableType
-			const bool convertVariableTypeResult = ConvertVariableType(typeName, declaredType);
+			const bool             convertVariableTypeResult = ConvertVariableType(typeName, declaredType);
 
 			if (!convertVariableTypeResult) {
 				char message[0x400];
@@ -437,8 +437,8 @@ namespace Source::BSScript
 		}
 
 		BSTSmartPointer<ObjectTypeInfo> parentInfo = a_linkedType.parentTypeInfo;
-		const auto parentValid = parentInfo != nullptr && parentInfo->linkedValid == BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid;
-		const uint32_t parentVariableCount = parentValid ? parentInfo->GetTotalNumVariables() : 0;
+		const auto                      parentValid = parentInfo != nullptr && parentInfo->linkedValid == BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid;
+		const uint32_t                  parentVariableCount = parentValid ? parentInfo->GetTotalNumVariables() : 0;
 
 		a_linkedType.variableSlotMap.reserve(variableCount + parentVariableCount);
 		if (parentInfo != nullptr) {
@@ -494,7 +494,7 @@ namespace Source::BSScript
 		static const BSFixedString kBool("BOOL");
 
 		BSFixedString baseName = a_typeName;
-		bool isArray = false;
+		bool          isArray = false;
 		if (std::string_view(a_typeName).ends_with("[]")) {
 			isArray = true;
 			baseName = std::string(a_typeName.c_str(), a_typeName.length() - 2);
@@ -558,7 +558,7 @@ namespace Source::BSScript
 			auto typeFunctor = LinkerConvertTypeFunctor(this);
 
 			BSTSmartPointer<IFunction> convertedFunction;
-			bool converted = ConvertFunction(
+			bool                       converted = ConvertFunction(
 				function,                  // this -- the UnlinkedTypes::Function being converted
 				a_unlinkedObject.fileName, // a_className's owning object
 				a_unlinkedObject.className,
@@ -584,7 +584,7 @@ namespace Source::BSScript
 
 	bool LinkerProcessor::ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, Internal::LinkedType& a_linkedType)
 	{
-		bool result = true;
+		bool                                                     result = true;
 		BSTScrapHashMap<BSFixedString, UnlinkedTypes::Function*> stateFunctions;
 
 		if (a_stateName.empty()) {
@@ -620,7 +620,7 @@ namespace Source::BSScript
 
 			if (!inheritedStateFunction) {
 				BSTSmartPointer<IFunction> convertedFunction;
-				auto typeFunctor = LinkerConvertTypeFunctor(this);
+				auto                       typeFunctor = LinkerConvertTypeFunctor(this);
 
 				const bool converted = ConvertFunction(function, a_unlinkedObject.fileName, a_unlinkedObject.className, a_stateName, fnName,
 					&a_linkedType.variableSlotMap, &typeFunctor,
@@ -647,7 +647,7 @@ namespace Source::BSScript
 		a_convertedFunction = nullptr;
 
 		TypeInfo returnType{};
-		bool returnTypeConverted = a_functor->ConvertVariableType(&a_this->returnTypeName, returnType);
+		bool     returnTypeConverted = a_functor->ConvertVariableType(&a_this->returnTypeName, returnType);
 
 		if (!returnTypeConverted) {
 			return false;
@@ -724,7 +724,7 @@ namespace Source::BSScript
 		}
 
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk17);
-		auto originalData = a_this->GetUnlinkedFunctionIter();
+		auto             originalData = a_this->GetUnlinkedFunctionIter();
 		a_this->data = nullptr;
 
 		a_this->parentTypeInfo = a_linkedType.parentTypeInfo;
@@ -929,7 +929,7 @@ namespace Source::BSScript
 
 			if (a_this->variableUserFlagCount != 0) {
 				const std::uint32_t W = a_this->variableUserFlagCount;
-				auto* bitArray = variableFlagsBitArray;
+				auto*               bitArray = variableFlagsBitArray;
 
 				std::uint64_t bitPos = 0;
 				for (std::uint32_t i = 0; i < a_this->GetNumVariables(); ++i) {
@@ -957,7 +957,7 @@ namespace Source::BSScript
 
 			const std::uint32_t W = a_this->variableUserFlagCount;
 			const std::uint32_t byteSize = ((a_this->GetNumVariables() * W + 31) >> 3) & ~3u;
-			auto* functionCursor = reinterpret_cast<ObjectTypeInfo::NamedStateInfo::Func*>(
+			auto*               functionCursor = reinterpret_cast<ObjectTypeInfo::NamedStateInfo::Func*>(
 				reinterpret_cast<std::byte*>(variableFlagsBitArray) + byteSize);
 
 			for (std::uint32_t i = 0; i < a_this->GetNumNamedStates(); ++i) {
@@ -988,12 +988,12 @@ namespace Source::BSScript
 			}
 
 			if (!a_linkedType.autoStateName.empty()) {
-				std::uint32_t lo = 0, hi = a_this->GetNumNamedStates();
+				std::uint32_t                         lo = 0, hi = a_this->GetNumNamedStates();
 				const ObjectTypeInfo::NamedStateInfo* found = nullptr;
 
 				while (lo < hi) {
 					const auto mid = (lo + hi) / 2;
-					const int cmp = _stricmp(a_linkedType.autoStateName.c_str(), namedStateInfo[mid].name.c_str());
+					const int  cmp = _stricmp(a_linkedType.autoStateName.c_str(), namedStateInfo[mid].name.c_str());
 					if (cmp < 0) hi = mid;
 					else if (cmp == 0) {
 						found = &namedStateInfo[mid];
@@ -1048,8 +1048,8 @@ namespace Source::BSScript
 				}
 
 				const BSFixedString name = arg.GetString();
-				bool resolved = true;
-				std::uint32_t idx = 0;
+				bool                resolved = true;
+				std::uint32_t       idx = 0;
 
 				if (name == "self") {
 					arg.SetMemberVarIdx(0);
@@ -1146,8 +1146,8 @@ namespace Source::BSScript
 
 		for (std::uint32_t i = 0; i < a_lhs->GetParamCount(); ++i) {
 			BSFixedString name;
-			TypeInfo lhsType;
-			TypeInfo rhsType;
+			TypeInfo      lhsType;
+			TypeInfo      rhsType;
 
 			a_lhs->GetParam(i, name, lhsType);
 			a_rhs->GetParam(i, name, rhsType);
@@ -1164,7 +1164,7 @@ namespace Source::BSScript
 	{
 		a_linkedType.propertiesMap.reserve(a_unlinkedObject.properties.size());
 
-		bool result = true;
+		bool                 result = true;
 		const BSFixedString& className = a_unlinkedObject.className;
 
 		for (auto& [propName, property] : a_unlinkedObject.properties) {

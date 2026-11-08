@@ -12,8 +12,8 @@ namespace Source::BSScript
 	{
 		static constexpr std::uint32_t kEmptySlot = 0x1FFFF;
 
-		std::uint32_t* slots;   // 00 - scrap-heap allocated, capacity entries
-		std::uint32_t capacity; // 08 - power of two, or 0 when the source is empty
+		std::uint32_t* slots;    // 00 - scrap-heap allocated, capacity entries
+		std::uint32_t  capacity; // 08 - power of two, or 0 when the source is empty
 		// 0C - never written here (likely pad, struct probably 0x10)
 	};
 
@@ -36,14 +36,14 @@ namespace Source::BSScript
 		bool ConvertVariableType(const BSFixedString& a_typeName, TypeInfo& a_outType);
 
 		// members
-		IVirtualMachine* vm;                                                   // 08
-		RE::BSScript::ErrorLogger* errorHandler;                               // 10
-		RE::BSScript::ILoader* loader;                                         // 18
-		bool allowRelinking;                                                   // 20 - whether to allow relinking when calling `Process` on already linked class
-		BSScrapArray<BSFixedString> loadedParents;                             // 28
-		BSScrapArray<BSFixedString> objectsToTypecheck;                        // 48
-		BSScrapArray<BSFixedString> processQueue;                              // 68
-		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* classMap; // 88
+		IVirtualMachine*                                             vm;                 // 08
+		RE::BSScript::ErrorLogger*                                   errorHandler;       // 10
+		RE::BSScript::ILoader*                                       loader;             // 18
+		bool                                                         allowRelinking;     // 20 - whether to allow relinking when calling `Process` on already linked class
+		BSScrapArray<BSFixedString>                                  loadedParents;      // 28
+		BSScrapArray<BSFixedString>                                  objectsToTypecheck; // 48
+		BSScrapArray<BSFixedString>                                  processQueue;       // 68
+		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* classMap;           // 88
 
 		TES_HEAP_REDEFINE_NEW()
 

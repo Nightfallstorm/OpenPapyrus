@@ -33,8 +33,8 @@ namespace Source::BSScript::Internal
 
 		// Only set to true once the operands have actually been read. A failed read must not report success: a call to a missing
 		// class would otherwise return true with a null a_objType and an unread name
-		bool result = false;
-		bool skipArgRead = true;
+		bool          result = false;
+		bool          skipArgRead = true;
 		std::uint32_t argCount = 0;
 
 		// Shared by CALLMETHOD / PROPGET / PROPSET: both operands must read, then the object is resolved.
@@ -140,7 +140,7 @@ namespace Source::BSScript::Internal
 			this->resumeReason = ResumeReason::kNotResuming;
 		}
 
-		bool keepProcessing{ true };
+		bool     keepProcessing{ true };
 		uint32_t instructionsProcessed{ 0 };
 
 		while (keepProcessing) {
@@ -456,7 +456,7 @@ namespace Source::BSScript::Internal
 		case ByteCode::Argument::Type::kLocalVarIdx:
 		{
 			const auto localVarIdx = argument.GetLocalVarIdx();
-			Variable localVar = topFrame->GetStackFrameVariable(localVarIdx, frameMemoryPage);
+			Variable   localVar = topFrame->GetStackFrameVariable(localVarIdx, frameMemoryPage);
 			outVariable = localVar;
 			return true;
 		}
@@ -660,18 +660,18 @@ namespace Source::BSScript::Internal
 	// TODO: Technically returns `bool`, but only one Skyrim caller that cares about the bool result appears unused. Verify for certainty
 	void CodeTasklet::StoreVariable(ByteCode::Argument& a_argIdentifier, Variable& a_variable, const bool allowTypeMismatchAsWarning, const bool isArrayIndexed, const std::int32_t arrayIndex) const
 	{
-		bool isSelf = false;
-		bool isState = false;
+		bool      isSelf = false;
+		bool      isState = false;
 		Variable* destVariable{ nullptr };
 
 		// Acquire ptr to the real object variable. The variable MUST NOT BE COPIED, it has to modified at the source!
-		bool resolved = GetVarForArgument(a_argIdentifier, isSelf, isState, destVariable);
+		bool                   resolved = GetVarForArgument(a_argIdentifier, isSelf, isState, destVariable);
 		BSTSmartPointer<Array> heldArrayObject = nullptr;
 
 		if (resolved && isArrayIndexed) {
 			if (destVariable != nullptr) {
 				const auto tempVariable = destVariable;
-				bool indexed = GetVarFromArray(*tempVariable, arrayIndex, destVariable);
+				bool       indexed = GetVarFromArray(*tempVariable, arrayIndex, destVariable);
 
 				if (!indexed || destVariable == nullptr) {
 					resolved = false;
@@ -795,8 +795,8 @@ namespace Source::BSScript::Internal
 
 	void CodeTasklet::CastAndStoreVariable(const ByteCode::Argument& a_argIdentifier, Variable& a_variable)
 	{
-		bool isSelf = false;
-		bool isState = false;
+		bool      isSelf = false;
+		bool      isState = false;
 		Variable* destVariable{ nullptr };
 
 		// Acquire ptr to the real object variable. The variable MUST NOT BE COPIED, it has to modified at the source!
@@ -857,7 +857,7 @@ namespace Source::BSScript::Internal
 
 			if (sourceType == TypeInfo::RawType::kObject) {
 				BSTSmartPointer<Object> resultPtr = nullptr;
-				bool success = vm->CastObject(sourceVar.GetObject(), BSTSmartPointer(targetType.GetTypeInfo()), resultPtr);
+				bool                    success = vm->CastObject(sourceVar.GetObject(), BSTSmartPointer(targetType.GetTypeInfo()), resultPtr);
 				if (success && resultPtr != nullptr) {
 					// Must retain target type, *not* result type (eg Casting `MyQuest` to `Quest` preserves `Quest` type, even though Object if `MyQuest`)
 					a_result.SetObject(resultPtr, targetType.GetRawType());
@@ -952,7 +952,7 @@ namespace Source::BSScript::Internal
 		uint64_t trailingArgsToSkip = 0;
 
 		ByteCode::Argument destArg{};
-		Variable stackReturnValue{};
+		Variable           stackReturnValue{};
 
 		auto opCode = static_cast<OpCode>(reader.readRawBits(6));
 
@@ -1653,8 +1653,8 @@ namespace Source::BSScript::Internal
 
 	void CodeTasklet::HandleJMPIfTrue(BSBitReader& reader)
 	{
-		auto arg = ByteCode::Argument();
-		auto value = Variable();
+		auto       arg = ByteCode::Argument();
+		auto       value = Variable();
 		const bool resolved = arg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
 		const std::uint64_t jumpAmount = reader.readRawBits(jumpBitCount);
@@ -1668,8 +1668,8 @@ namespace Source::BSScript::Internal
 
 	void CodeTasklet::HandleJMPIfFalse(BSBitReader& reader)
 	{
-		auto arg = ByteCode::Argument();
-		auto value = Variable();
+		auto       arg = ByteCode::Argument();
+		auto       value = Variable();
 		const bool resolved = arg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
 		const std::uint64_t jumpAmount = reader.readRawBits(jumpBitCount);
@@ -1688,7 +1688,7 @@ namespace Source::BSScript::Internal
 		topFrame->instructionPointer = callStartPosition;
 
 		BSTSmartPointer<IFuncCallQuery> a_query = BSTSmartPointer(this);
-		BSTSmartPointer<Stack> stackPtr = BSTSmartPointer(stack); // TODO: Should stack be BSTSmartPointer over raw ptr?
+		BSTSmartPointer<Stack>          stackPtr = BSTSmartPointer(stack); // TODO: Should stack be BSTSmartPointer over raw ptr?
 
 		switch (vm->AttemptFunctionCall(stackPtr, a_query, true)) {
 		case VirtualMachine::FunctionCallStatus::kRunning:
@@ -1715,7 +1715,7 @@ namespace Source::BSScript::Internal
 	bool CodeTasklet::HandleRETURN(BSBitReader& reader)
 	{
 		ByteCode::Argument destinationArg{};
-		Variable returnValue{};
+		Variable           returnValue{};
 		returnValue.SetNone();
 
 		bool resolved = destinationArg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
@@ -1790,9 +1790,9 @@ namespace Source::BSScript::Internal
 			}
 
 			Variable* destinationVarPtr = nullptr;
-			bool isSelf = false;
-			bool isState = false;
-			bool resolved = GetVarForArgument(destinationArg, isSelf, isState, destinationVarPtr);
+			bool      isSelf = false;
+			bool      isState = false;
+			bool      resolved = GetVarForArgument(destinationArg, isSelf, isState, destinationVarPtr);
 
 			if (resolved) {
 				if (destinationVarPtr == nullptr) {
@@ -1800,7 +1800,7 @@ namespace Source::BSScript::Internal
 				} else {
 					if (destinationVarPtr->IsArray()) {
 						BSTSmartPointer<Array> newArray = nullptr;
-						bool arrayCreated = vm->CreateArray1(destinationVarPtr->GetType(), size, newArray);
+						bool                   arrayCreated = vm->CreateArray1(destinationVarPtr->GetType(), size, newArray);
 
 						if (arrayCreated && newArray != nullptr) {
 							destinationVar.SetArray(newArray);
@@ -1865,8 +1865,8 @@ namespace Source::BSScript::Internal
 
 			const int32_t arrayIndex = indexVar.GetSInt();
 
-			bool isSelf = false;
-			bool isState = false;
+			bool      isSelf = false;
+			bool      isState = false;
 			Variable* outArray = nullptr;
 
 			bool resolved = GetVarForArgument(arrayArg, isSelf, isState, outArray);
@@ -1935,8 +1935,8 @@ namespace Source::BSScript::Internal
 				return;
 			}
 
-			bool isSelf = false;
-			bool isState = false;
+			bool      isSelf = false;
+			bool      isState = false;
 			Variable* outVariablePtr = nullptr;
 
 			bool resolved = GetVarForArgument(arrayArg, isSelf, isState, outVariablePtr);

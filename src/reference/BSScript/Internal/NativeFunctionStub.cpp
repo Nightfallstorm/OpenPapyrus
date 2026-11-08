@@ -20,8 +20,8 @@ namespace Source::BSScript::Internal
 	const BSFixedString& NativeFunctionStub::GetName() const { return name; }
 	const BSFixedString& NativeFunctionStub::GetObjectTypeName() const { return typeName; }
 	const BSFixedString& NativeFunctionStub::GetStateName() const { return stateName; }
-	TypeInfo NativeFunctionStub::GetReturnType() const { return retType; }
-	std::uint32_t NativeFunctionStub::GetParamCount() const { return descTable.paramCount; }
+	TypeInfo             NativeFunctionStub::GetReturnType() const { return retType; }
+	std::uint32_t        NativeFunctionStub::GetParamCount() const { return descTable.paramCount; }
 
 	void NativeFunctionStub::GetParam(std::uint32_t a_idx, BSFixedString& a_nameOut, TypeInfo& a_typeOut) const
 	{
@@ -34,14 +34,14 @@ namespace Source::BSScript::Internal
 		}
 	}
 
-	std::uint32_t NativeFunctionStub::GetStackFrameSize() const { return descTable.paramCount; }
-	bool NativeFunctionStub::GetIsNative() const { return true; }
-	bool NativeFunctionStub::GetIsStatic() const { return isGlobal; }
-	bool NativeFunctionStub::GetIsEmpty() const { return false; }
+	std::uint32_t           NativeFunctionStub::GetStackFrameSize() const { return descTable.paramCount; }
+	bool                    NativeFunctionStub::GetIsNative() const { return true; }
+	bool                    NativeFunctionStub::GetIsStatic() const { return isGlobal; }
+	bool                    NativeFunctionStub::GetIsEmpty() const { return false; }
 	IFunction::FunctionType NativeFunctionStub::GetFunctionType() const { return FunctionType::kNormal; }
-	std::uint32_t NativeFunctionStub::GetUserFlags() const { return userFlags; }
-	const BSFixedString& NativeFunctionStub::GetDocString() const { return docString; }
-	void NativeFunctionStub::InsertLocals([[maybe_unused]] StackFrame* a_frame) {}
+	std::uint32_t           NativeFunctionStub::GetUserFlags() const { return userFlags; }
+	const BSFixedString&    NativeFunctionStub::GetDocString() const { return docString; }
+	void                    NativeFunctionStub::InsertLocals([[maybe_unused]] StackFrame* a_frame) {}
 
 	IFunction::
 	CallResult NativeFunctionStub::Call(const BSTSmartPointer<Stack>& a_stack, ErrorLogger* a_logger, [[maybe_unused]] RE::BSScript::Internal::VirtualMachine* a_vm, [[maybe_unused]] bool a_callingFromTasklets)

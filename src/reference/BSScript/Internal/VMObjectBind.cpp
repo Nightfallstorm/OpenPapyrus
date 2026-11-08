@@ -81,7 +81,7 @@ namespace Source::BSScript::Internal
 		}
 
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk18);
-		BSSpinLockGuard scriptLock(attachedScriptsLock);
+		BSSpinLockGuard  scriptLock(attachedScriptsLock);
 
 		// First, erase object from existing VMHandle
 		auto currentHandle = a_objPtr->GetHandle();
@@ -116,8 +116,8 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::RemoveAllBoundObjects(const VMHandle a_handle)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk18);
-		BSSpinLockGuard scriptGuard(attachedScriptsLock);
-		const auto& scripts = attachedScripts.find(a_handle);
+		BSSpinLockGuard  scriptGuard(attachedScriptsLock);
+		const auto&      scripts = attachedScripts.find(a_handle);
 		if (scripts == attachedScripts.end()) {
 			return;
 		}
@@ -134,7 +134,7 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::RemoveAllDiskLoadedBoundObjects(const VMHandle a_handle)
 	{
 		BSSpinLockGuard scriptGuard(attachedScriptsLock);
-		const auto& scripts = attachedScripts.find(a_handle);
+		const auto&     scripts = attachedScripts.find(a_handle);
 		if (scripts == attachedScripts.end()) {
 			return;
 		}
@@ -162,7 +162,7 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::HandleCObjectDeletion(const VMHandle a_handle)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk16);
-		BSSpinLockGuard scriptGuard(attachedScriptsLock);
+		BSSpinLockGuard  scriptGuard(attachedScriptsLock);
 
 		if (attachedScripts.find(a_handle) == attachedScripts.end()) {
 			return;
@@ -255,7 +255,7 @@ namespace Source::BSScript::Internal
 		a_objPtr = nullptr;
 
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> type = nullptr;
-		bool success = GetScriptObjectType1(a_className, type);
+		bool                                          success = GetScriptObjectType1(a_className, type);
 
 		if (!success) {
 			return false;
@@ -285,7 +285,7 @@ namespace Source::BSScript::Internal
 		for (const auto& [propertyName, initialValue] : a_propertyMap) {
 			a_objPtr->remainingPropsToInit -= 1;
 			BSTSmartPointer<ObjectTypeInfo> targetTypeinfo = nullptr;
-			PropertyTypeInfo propertyTypeInfo{};
+			PropertyTypeInfo                propertyTypeInfo{};
 
 			// Copy in case the initial value has to be casted/coerced into the property's type
 			Variable initialPropertyValue = initialValue;
@@ -317,8 +317,8 @@ namespace Source::BSScript::Internal
 				} else {
 					// Attempt cast
 					BSTSmartPointer<Object> castResult = nullptr;
-					auto propertyType = BSTSmartPointer(propertyTypeInfo.type.GetTypeInfo());
-					const bool castable = CastObject(initialPropertyValue.GetObject(), propertyType, castResult);
+					auto                    propertyType = BSTSmartPointer(propertyTypeInfo.type.GetTypeInfo());
+					const bool              castable = CastObject(initialPropertyValue.GetObject(), propertyType, castResult);
 					if (castable) {
 						initialPropertyValue.SetObject(castResult, propertyType->GetRawType());
 					}
@@ -337,7 +337,7 @@ namespace Source::BSScript::Internal
 				auto query = BSTSmartPointer(new RawFuncCallQuery(IFuncCallQuery::CallType::kSetter, type, propertyName, self, setterArgs));
 
 				BSTSmartPointer<IStackCallbackFunctor> noCallback = nullptr;
-				BSTSmartPointer<Stack> stack;
+				BSTSmartPointer<Stack>                 stack;
 				CreateStack(Stack::StackType::kPropertyInitialize, noCallback, stack);
 
 				bool queued = stack != nullptr && QueueFunctionCall(stack, query);

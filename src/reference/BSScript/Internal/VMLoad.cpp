@@ -31,7 +31,7 @@ namespace Source::BSScript::Internal
 				static const BSFixedString kBool("BOOL");
 
 				BSFixedString baseName = *a_typeAsString;
-				bool isArray = false; // StripArraySuffix(*a_typeAsString, baseName);
+				bool          isArray = false; // StripArraySuffix(*a_typeAsString, baseName);
 				if (std::string_view(*a_typeAsString).ends_with("[]")) {
 					isArray = true;
 					baseName = std::string(a_typeAsString->c_str(), a_typeAsString->length() - 2);
@@ -108,35 +108,35 @@ namespace Source::BSScript::Internal
 			case 1: // Identifier
 			{
 				BSFixedString name("");
-				const bool ok = a_strings->ReadString(a_storage, name);
+				const bool    ok = a_strings->ReadString(a_storage, name);
 				a_argument.SetIdentifier(name); // assigned even after a failed read, as in the original
 				return ok;
 			}
 			case 2: // String
 			{
 				BSFixedString text("");
-				const bool ok = a_strings->ReadString(a_storage, text);
+				const bool    ok = a_strings->ReadString(a_storage, text);
 				a_argument.SetString(text);
 				return ok;
 			}
 			case 3: // Int
 			{
 				std::int32_t value = 0;
-				const bool ok = a_storage->ReadValue(value) == ErrorCode::kSuccess;
+				const bool   ok = a_storage->ReadValue(value) == ErrorCode::kSuccess;
 				a_argument.SetInt(value);
 				return ok;
 			}
 			case 4: // Float
 			{
 				std::uint32_t bits = 0;
-				const bool ok = a_storage->ReadValue(bits) == ErrorCode::kSuccess;
+				const bool    ok = a_storage->ReadValue(bits) == ErrorCode::kSuccess;
 				a_argument.SetFloat(std::bit_cast<float>(bits));
 				return ok;
 			}
 			case 5: // Bool
 			{
 				std::uint8_t value = 0;
-				const bool ok = a_storage->ReadValue(value) == ErrorCode::kSuccess;
+				const bool   ok = a_storage->ReadValue(value) == ErrorCode::kSuccess;
 				a_argument.SetBool(value != 0);
 				return ok;
 			}
@@ -157,11 +157,11 @@ namespace Source::BSScript::Internal
 		// ByteCode::PendingInstruction (BN): the instruction being read; the layout is the engine's, it is handed to unseen engine helpers
 		struct PendingInstruction
 		{
-			UnlinkedTypes::InstructionStream* stream{ nullptr };                        // 00
-			std::uint32_t opcode{ 0 };                                                  // 08
-			std::uint32_t argCount{ 0 };                                                // 10
+			UnlinkedTypes::InstructionStream*                    stream{ nullptr };     // 00
+			std::uint32_t                                        opcode{ 0 };           // 08
+			std::uint32_t                                        argCount{ 0 };         // 10
 			UnlinkedTypes::InstructionStream::InstructionRecord* recordSlot{ nullptr }; // 18
-			bool valid{ true };                                                         // 20
+			bool                                                 valid{ true };         // 20
 		};
 
 		static_assert(sizeof(PendingInstruction) == 0x20);
@@ -189,7 +189,7 @@ namespace Source::BSScript::Internal
 				}
 
 				const std::uint32_t nodeCount = node->argCount;
-				std::uint32_t take = a_pending.argCount;
+				std::uint32_t       take = a_pending.argCount;
 				if (take >= nodeCount) {
 					emptied = node;
 					take = nodeCount;
@@ -225,7 +225,7 @@ namespace Source::BSScript::Internal
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk17);
 
 			constexpr std::uint32_t kOpcodeCount = 0x24;
-			const auto* definitions = reinterpret_cast<const ByteCode::InstructionDefinition*>(REL::Offset(0x1842750).address()); // kInstructionDefsC
+			const auto*             definitions = reinterpret_cast<const ByteCode::InstructionDefinition*>(REL::Offset(0x1842750).address()); // kInstructionDefsC
 
 			const auto post = [&](Severity a_severity, const char* a_format, auto... a_args) {
 				char message[0x400];
@@ -236,7 +236,7 @@ namespace Source::BSScript::Internal
 			bool ok = true;
 			for (std::uint32_t index = 0; index < a_stream.functionCodeSize && ok; ++index) {
 				std::uint8_t opcode = 0;
-				const bool read = a_storage->ReadValue(opcode) == ErrorCode::kSuccess;
+				const bool   read = a_storage->ReadValue(opcode) == ErrorCode::kSuccess;
 				if (!read) {
 					FormatAndPostErrorNoStack(a_logger, Severity::kFatal, "%s : %s", a_relPath, "Error reading instruction opcode from store.");
 					ok = false;
@@ -267,7 +267,7 @@ namespace Source::BSScript::Internal
 				++a_stream.recordWriteCursor; // one 0xC-byte record
 
 				std::uint32_t slot = 0;
-				std::int32_t variableArgsLeft = 0; // rbx_2: arguments of the current '*' slot still to come
+				std::int32_t  variableArgsLeft = 0; // rbx_2: arguments of the current '*' slot still to come
 				while (slot < argumentSlots) {
 					ByteCode::Argument argument;
 					if (!ReadArgument(argument, a_strings, a_storage)) {
@@ -277,9 +277,9 @@ namespace Source::BSScript::Internal
 					}
 
 					if (ok) {
-						bool argumentOk = true;
-						bool isCount = false;  // rsi_2: this argument only announces the variable-length ones
-						bool reported = false; // the error was already posted
+						bool        argumentOk = true;
+						bool        isCount = false;  // rsi_2: this argument only announces the variable-length ones
+						bool        reported = false; // the error was already posted
 						const char* expected = "";
 
 						const auto type = argument.GetType();
@@ -420,7 +420,7 @@ namespace Source::BSScript::Internal
 		std::uint32_t high = a_count;
 		while (low < high) {
 			const std::uint32_t mid = (low + high) >> 1;
-			const int result = _stricmp(a_name, a_array[mid].name.c_str());
+			const int           result = _stricmp(a_name, a_array[mid].name.c_str());
 			if (result < 0) {
 				high = mid;
 			} else if (result > 0) {
@@ -454,7 +454,7 @@ namespace Source::BSScript::Internal
 		struct BuiltIn
 		{
 			BSFixedString name;
-			RawType type;
+			RawType       type;
 		};
 		static const std::array<BuiltIn, 9> builtIns{ {
 			{ BSFixedString("None"), RawType::kNone },
@@ -476,7 +476,7 @@ namespace Source::BSScript::Internal
 		}
 
 		BSFixedString baseName = a_typeName;
-		bool isArray = false; // StripArraySuffix(*a_typeAsString, baseName);
+		bool          isArray = false; // StripArraySuffix(*a_typeAsString, baseName);
 		if (std::string_view(a_typeName).ends_with("[]")) {
 			isArray = true;
 			baseName = std::string(a_typeName.c_str(), a_typeName.length() - 2);
@@ -521,7 +521,7 @@ namespace Source::BSScript::Internal
 		while (low < high) {
 			// the original is a do-while guarded by count != 0, the same thing
 			const std::uint32_t mid = (low + high) >> 1;
-			const int result = _stricmp(a_name, a_array[mid].name.c_str());
+			const int           result = _stricmp(a_name, a_array[mid].name.c_str());
 			if (result < 0) {
 				high = mid;
 			} else if (result > 0) {
@@ -570,7 +570,7 @@ namespace Source::BSScript::Internal
 		reader.seek(a_stream.instructions, 0);
 
 		std::uint32_t skipped = 0;
-		bool decoded = true;
+		bool          decoded = true;
 		while (reader.getBitPosition(a_stream.instructions) < a_stream.numInstructionBits && skipped < a_instructionNumber) {
 			++skipped;
 			decoded = a_stream.VisitNextInstructionOperands(reader, &ByteCode::Argument::SkipFromBitStream);
@@ -588,7 +588,7 @@ namespace Source::BSScript::Internal
 	{
 		using ErrorCode = BSStorageDefs::ErrorCode;
 
-		bool ok = true;
+		bool       ok = true;
 		const auto fail = [&](const char* a_message) {
 			FormatAndPostErrorNoStack(a_logger, ErrorLogger::Severity::kError, "%s : %s", a_relPath, a_message);
 			ok = false;
@@ -604,7 +604,7 @@ namespace Source::BSScript::Internal
 		if (ok) {
 			BSFixedString docString; // starts without data, not as '', and is assigned as such when the doc string is skipped
 			// 0x1251240 differs from ReadString only by assigning '' on a failed read, which is dropped (the function fails then)
-			const bool docOk = a_readDocStrings ? a_strings->ReadString(a_storage, docString) : SkipString(a_strings, a_storage);
+			const bool    docOk = a_readDocStrings ? a_strings->ReadString(a_storage, docString) : SkipString(a_strings, a_storage);
 			if (docOk) {
 				a_function.docString = docString;
 			} else {
@@ -694,8 +694,8 @@ namespace Source::BSScript::Internal
 	// sub_141282a30 - UnlinkedTypes::Function::ConvertFunction; the port has it as LinkerProcessor::ConvertFunction (private), which only reads Object::fileName (offset 0),
 	// so the original is called with the file name where it expects the object
 	// TODO: This is the same as LinkerProcessor::ConvertFunction. Should consolidate
-	bool ConvertUnlinkedFunction(UnlinkedTypes::Function* a_function, const BSFixedString& a_fileName, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_functionName,
-		BSTScrapHashMap<BSFixedString, std::uint32_t>* a_slotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_out)
+	bool ConvertUnlinkedFunction(UnlinkedTypes::Function* a_function, const BSFixedString&              a_fileName, const BSFixedString& a_typeName, const BSFixedString&      a_stateName, const BSFixedString& a_functionName,
+		BSTScrapHashMap<BSFixedString, std::uint32_t>*    a_slotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, ErrorLogger*          a_logger, BSTSmartPointer<IFunction>& a_out)
 	{
 		return LinkerProcessor::ConvertFunction(a_function, a_fileName, a_typeName, a_stateName, a_functionName, a_slotMap, a_functor, nullptr, a_logger, a_out);
 	}
@@ -730,8 +730,8 @@ namespace Source::BSScript::Internal
 		for (std::uint32_t i = 0; i < lhs->GetParamCount(); ++i) {
 			BSFixedString lhsName("");
 			BSFixedString rhsName("");
-			TypeInfo lhsType;
-			TypeInfo rhsType;
+			TypeInfo      lhsType;
+			TypeInfo      rhsType;
 			lhs->GetParam(i, lhsName, lhsType);
 			rhs->GetParam(i, rhsName, rhsType);
 			if (!(lhsName == rhsName) || rhsType != lhsType) {
@@ -754,7 +754,7 @@ namespace Source::BSScript::Internal
 
 		// an index past the table reads the static empty entry (EmptyDescTableEntry, sub_141247c50)
 		static const BSTTuple<BSFixedString, TypeInfo> emptyEntry{ BSFixedString(""), TypeInfo() };
-		const auto entryAt = [](const Internal::VDescTable& a_table, std::uint32_t a_index) -> const BSTTuple<BSFixedString, TypeInfo>& {
+		const auto                                     entryAt = [](const Internal::VDescTable& a_table, std::uint32_t a_index) -> const BSTTuple<BSFixedString, TypeInfo>& {
 			return a_index >= a_table.totalEntries ? emptyEntry : a_table.entries[a_index];
 		};
 
@@ -783,13 +783,13 @@ namespace Source::BSScript::Internal
 			FormatAndPostMessage(message, a_severity);
 		};
 		const auto stackID = static_cast<std::uint32_t>((*a_stack)->stackID);
-		auto* parent = a_frame->parent;
+		auto*      parent = a_frame->parent;
 
 		a_frame->instructionsValid = true; // the saved flag is read but ignored
 
 		std::uint8_t flags = 0;
-		bool ok = a_storage->ReadValue(flags) == ErrorCode::kSuccess;
-		bool frameOk = true; // arg_8: also the objectOk flag of every Variable::Load
+		bool         ok = a_storage->ReadValue(flags) == ErrorCode::kSuccess;
+		bool         frameOk = true; // arg_8: also the objectOk flag of every Variable::Load
 
 		std::uint8_t functionType = 0;
 		std::uint8_t type = 0;
@@ -815,15 +815,15 @@ namespace Source::BSScript::Internal
 		frameOk = GetScriptObjectType1(typeName, functionObjectType) && functionObjectType && frameOk;
 
 		BSTSmartPointer<IFunction> gameFunction;
-		BSFixedString functionName("");
-		const BSFixedString emptyStateName(""); // data_1431d0920, the empty state
-		BSFixedString stateName = emptyStateName;
+		BSFixedString              functionName("");
+		const BSFixedString        emptyStateName(""); // data_1431d0920, the empty state
+		BSFixedString              stateName = emptyStateName;
 		ok = ok && strings->ReadString(a_storage, functionName);
 
 		if (functionType != 0) {
 			if (ok && functionObjectType && HasProperty(functionObjectType.get(), functionName, true)) {
 				alignas(PropertyTypeInfo) std::byte propertyStorage[sizeof(PropertyTypeInfo)];
-				auto* property = reinterpret_cast<PropertyTypeInfo*>(propertyStorage);
+				auto*                               property = reinterpret_cast<PropertyTypeInfo*>(propertyStorage);
 				GetProperty(functionObjectType.get(), property, functionName, true);
 				if (functionType != 1) {
 					property->GetSetFunction(gameFunction);
@@ -848,17 +848,17 @@ namespace Source::BSScript::Internal
 		if (ok) {
 			std::uint8_t major = 0;
 			std::uint8_t minor = 0;
-			const bool versionsOk = a_storage->ReadValue(major) == ErrorCode::kSuccess && a_storage->ReadValue(minor) == ErrorCode::kSuccess;
+			const bool   versionsOk = a_storage->ReadValue(major) == ErrorCode::kSuccess && a_storage->ReadValue(minor) == ErrorCode::kSuccess;
 
 			static const BSFixedString sourceFileName("<savegame>");
-			Function unlinked;
-			auto* logger = GetErrorLogger();
+			Function                   unlinked;
+			auto*                      logger = GetErrorLogger();
 
 			if (!versionsOk || !ReadUnlinkedFunction(unlinked, strings, a_storage, major, minor, false, sourceFileName.c_str(), logger)) {
 				ok = false;
 			} else {
 				VMTypeResolveFunctor functor{ this };
-				auto* convertFunctor = reinterpret_cast<UnlinkedTypes::ConvertTypeFunctor*>(&functor);
+				auto*                convertFunctor = reinterpret_cast<UnlinkedTypes::ConvertTypeFunctor*>(&functor);
 
 				if (!unlinked.isGlobal) {
 					if (functionObjectType) {
@@ -917,7 +917,7 @@ namespace Source::BSScript::Internal
 		if (parent->pages.size() > 0) {
 			bool found = false;
 			while (!found) {
-				auto* page = parent->pages[pageHint].page.get();
+				auto*       page = parent->pages[pageHint].page.get();
 				const auto* begin = reinterpret_cast<const char*>(page) + 4;
 				const auto* frame = reinterpret_cast<const char*>(a_frame);
 				if (frame < begin || frame >= begin + page->pageSize) {
@@ -937,8 +937,8 @@ namespace Source::BSScript::Internal
 				sizeOk = a_frame->size == function->GetStackFrameSize();
 				if (sizeOk) {
 					BSFixedString paramName("");
-					TypeInfo paramType;
-					const auto paramCount = function->GetParamCount();
+					TypeInfo      paramType;
+					const auto    paramCount = function->GetParamCount();
 					for (std::uint32_t i = 0; i < paramCount; ++i) {
 						function->GetParam(i, paramName, paramType);
 						const Variable typed(paramType);
@@ -1000,7 +1000,7 @@ namespace Source::BSScript::Internal
 		};
 
 		std::uint32_t typeCount = 0;
-		bool ok = a_storage->ReadValue(typeCount) == ErrorCode::kSuccess;
+		bool          ok = a_storage->ReadValue(typeCount) == ErrorCode::kSuccess;
 
 		auto* table = GetOrCreateReadableTypeTable(*a_slot);
 		table->reserve(typeCount); // sub_141255770 (also done when the count read failed)
@@ -1021,8 +1021,8 @@ namespace Source::BSScript::Internal
 			variableMap.reserve(variableCount);
 
 			BSTSmartPointer<ObjectTypeInfo> typeInfo;
-			const bool found = a_vm->GetScriptObjectType1(scriptName, typeInfo); // vtable slot 9, GetScriptObjectType1
-			const bool valid = found && typeInfo && typeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid;
+			const bool                      found = a_vm->GetScriptObjectType1(scriptName, typeInfo); // vtable slot 9, GetScriptObjectType1
+			const bool                      valid = found && typeInfo && typeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid;
 
 			BSTScrapHashMap<BSFixedString, std::uint32_t> variableIndices; // actual variable name -> index
 			if (valid) {
@@ -1097,7 +1097,7 @@ namespace Source::BSScript::Internal
 		// Header: the VM save version
 		saveGameVersion = 0;
 		std::uint16_t version = 0;
-		const bool headerRead = a_wrapper->ReadValue(version) == ErrorCode::kSuccess;
+		const bool    headerRead = a_wrapper->ReadValue(version) == ErrorCode::kSuccess;
 		if (headerRead) {
 			saveGameVersion = version;
 		}
@@ -1194,7 +1194,7 @@ namespace Source::BSScript::Internal
 		bool objectResetOk = false;
 		{
 			BSSpinLockGuard guard(objectResetLock);
-			std::uint32_t count = 0;
+			std::uint32_t   count = 0;
 			objectResetOk = ok && a_wrapper->ReadValue(count) == ErrorCode::kSuccess;
 			for (std::uint32_t i = 0; objectResetOk && i < count; ++i) {
 				VMHandle handle = 0;
@@ -1242,8 +1242,8 @@ namespace Source::BSScript::Internal
 
 				// move up to (collected / 2) + 1 entries out of each ring queue into its overflow array
 				const std::uint32_t drainCount = static_cast<std::uint32_t>(ownedStacks.size() >> 1) + 1;
-				bool suspendDrained = false;
-				bool resumeDrained = false;
+				bool                suspendDrained = false;
+				bool                resumeDrained = false;
 				for (std::uint32_t i = 0; (!suspendDrained || !resumeDrained) && i < drainCount; ++i) {
 					SuspendedStack entry{};
 
@@ -1305,10 +1305,10 @@ namespace Source::BSScript::Internal
 		}
 
 		for (std::uint32_t i = 0; ok && i < *a_objectCount; ++i) {
-			VMHandle id = 0;
+			VMHandle      id = 0;
 			BSFixedString className("");
-			VMHandle gameHandle = handlePolicy->EmptyHandle();
-			std::uint8_t diskLoaded = 0;
+			VMHandle      gameHandle = handlePolicy->EmptyHandle();
+			std::uint8_t  diskLoaded = 0;
 
 			if (!ReadVMHandle(a_storage, id) ||
 			    !readableStringTable.ReadString(a_storage, className) ||
@@ -1320,7 +1320,7 @@ namespace Source::BSScript::Internal
 			}
 
 			BSTSmartPointer<Object> object;
-			bool needsBinding = false;
+			bool                    needsBinding = false;
 
 			if (FindBoundObjectNoLock(gameHandle, className.c_str(), object, true)) {
 				reusedObjects.emplace(object.get(), object);
@@ -1346,7 +1346,7 @@ namespace Source::BSScript::Internal
 			}
 
 			BSSpinLockGuard objectGuard(objectLock);
-			const auto it = objectTable.find(id);
+			const auto      it = objectTable.find(id);
 			if (it != objectTable.end() && it->second != nullptr) {
 				post(Severity::kError, "Duplicate object handle 0x%X loaded from object handle table - second object ignored", static_cast<std::uint32_t>(id));
 				*a_bLoadOk = false;
@@ -1362,7 +1362,7 @@ namespace Source::BSScript::Internal
 			*a_objectCount += detachedCount;
 
 			for (std::uint32_t i = 0; ok && i < detachedCount; ++i) {
-				VMHandle id = 0;
+				VMHandle      id = 0;
 				BSFixedString className("");
 				if (!ReadVMHandle(a_storage, id) || !readableStringTable.ReadString(a_storage, className)) {
 					ok = false;
@@ -1378,7 +1378,7 @@ namespace Source::BSScript::Internal
 				}
 
 				BSSpinLockGuard objectGuard(objectLock);
-				const auto it = objectTable.find(id);
+				const auto      it = objectTable.find(id);
 				if (it == objectTable.end() || it->second == nullptr) {
 					objectTable.insert_or_assign(id, object);
 					continue;
@@ -1386,7 +1386,7 @@ namespace Source::BSScript::Internal
 
 				// the id was already registered: if that object is attached to a game object, erase it from the attached scripts
 				const BSTSmartPointer<Object> existing = it->second;
-				bool forciblyDetached = false;
+				bool                          forciblyDetached = false;
 				if (existing->GetHandle() != handlePolicy->EmptyHandle()) {
 					const VMHandle attachedHandle = existing->GetHandle();
 					if (const auto scriptsIt = attachedScripts.find(attachedHandle); scriptsIt != attachedScripts.end()) {
@@ -1424,11 +1424,11 @@ namespace Source::BSScript::Internal
 		while (PopNextFunctionMessage(message)) {
 			bool keep = false;
 			if (message.funcQuery) {
-				CallType callType = CallType::kMember;
+				CallType                        callType = CallType::kMember;
 				BSTSmartPointer<ObjectTypeInfo> typeInfo;
-				BSFixedString name("");
-				Variable self;
-				BSScrapArray<Variable> args;
+				BSFixedString                   name("");
+				Variable                        self;
+				BSScrapArray<Variable>          args;
 				if (message.funcQuery->GetFunctionCallInfo(callType, typeInfo, name, self, args)) {
 					BSTSmartPointer<Object> selfObject;
 					if (self.IsObject()) {
@@ -1475,7 +1475,7 @@ namespace Source::BSScript::Internal
 
 		for (std::uint32_t i = 0; ok && i < *a_arrayCount; ++i) {
 			VMHandle id = 0;
-			bool recordRead = ReadVMHandle(a_storage, id) && a_storage->ReadValue(kind) == ErrorCode::kSuccess;
+			bool     recordRead = ReadVMHandle(a_storage, id) && a_storage->ReadValue(kind) == ErrorCode::kSuccess;
 
 			std::uint32_t elementKind = kind;
 			if (!(kind <= 5 || (kind >= 0xB && kind <= 0xF))) {
@@ -1497,7 +1497,7 @@ namespace Source::BSScript::Internal
 			}
 
 			TypeInfo elementType(static_cast<TypeInfo::RawType>(elementKind));
-			bool classKnown = true;
+			bool     classKnown = true;
 			if (elementKind == 1) {
 				BSTSmartPointer<ObjectTypeInfo> classType;
 				classKnown = GetScriptObjectType1(className, classType) && classType;
@@ -1514,7 +1514,7 @@ namespace Source::BSScript::Internal
 			}
 
 			BSSpinLockGuard objectGuard(objectLock);
-			const auto it = arrayTable.find(id);
+			const auto      it = arrayTable.find(id);
 			if (it != arrayTable.end() && it->second != nullptr) {
 				post("Duplicate array handle 0x%X loaded from object handle table - second object ignored", static_cast<std::uint32_t>(id));
 				*a_bLoadOk = false;
@@ -1548,11 +1548,11 @@ namespace Source::BSScript::Internal
 			FormatAndPostMessage("Unable to load basic stack information from save game", Severity::kError);
 		}
 
-		BSTSmartPointer<Stack> stack; // kept across records like the original: CreateStackImpl leaves it alone for an id already in use
+		BSTSmartPointer<Stack>                 stack; // kept across records like the original: CreateStackImpl leaves it alone for an id already in use
 		BSTSmartPointer<IStackCallbackFunctor> noCallback;
 
 		for (std::uint32_t i = 0; ok && i < *a_stackCount; ++i) {
-			VMStackID stackID = 0;
+			VMStackID    stackID = 0;
 			std::uint8_t waitingOnLatent = 0;
 			if (a_storage->ReadValue(stackID) != ErrorCode::kSuccess || a_storage->ReadValue(waitingOnLatent) != ErrorCode::kSuccess) {
 				ok = false;
@@ -1621,7 +1621,7 @@ namespace Source::BSScript::Internal
 
 		// flags: 0x01 constructed, 0x02 valid, 0x04 has an owning stack, 0x08 initialized, 0x10 pending reset
 		std::uint8_t flags = 0;
-		const bool flagsRead = a_storage->ReadValue(flags) == ErrorCode::kSuccess;
+		const bool   flagsRead = a_storage->ReadValue(flags) == ErrorCode::kSuccess;
 		if (a_object) {
 			a_object->constructed = (flags & 0x01) != 0;
 			a_object->valid = (flags & 0x02) != 0;
@@ -1630,7 +1630,7 @@ namespace Source::BSScript::Internal
 
 		BSFixedString state("");
 		std::uint32_t remainingProps = 0;
-		bool headerOk = flagsRead && readableStringTable.ReadString(a_storage, state) &&
+		bool          headerOk = flagsRead && readableStringTable.ReadString(a_storage, state) &&
 		                a_storage->ReadValue(remainingProps) == ErrorCode::kSuccess;
 		if (a_object) {
 			a_object->currentState = state;
@@ -1673,7 +1673,7 @@ namespace Source::BSScript::Internal
 
 		// saved variable i -> variable index in the actual object, from the type table the load built
 		BSScrapArray<std::uint32_t> variableMap;
-		bool hasVariableMap = false;
+		bool                        hasVariableMap = false;
 		if (a_object) {
 			hasVariableMap = GetSavedVariableMap(a_object->type->name, variableMap); // CALL(0x1252C00, bool, ReadableTypeTable**, const BSFixedString*, BSScrapArray<std::uint32_t>*)(GetReadableTypeTable(), &a_object->type->name, &variableMap);  // sub_141252c00, unseen
 			if (!hasVariableMap) {
@@ -1710,7 +1710,7 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::ReadObjects(LoadStorageWrapper* a_storage, std::uint32_t a_objectCount, bool* a_bLoadOk, std::set<VMStackID>& a_pendingResetOwners)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
-		BSSpinLockGuard objectGuard(objectLock); // held for the whole loop: Object::Load runs under it
+		BSSpinLockGuard  objectGuard(objectLock); // held for the whole loop: Object::Load runs under it
 
 		const auto post = [&](const char* a_format, VMHandle a_id) {
 			char message[0x400];
@@ -1732,7 +1732,7 @@ namespace Source::BSScript::Internal
 				object = it->second; // may be null
 			}
 
-			bool objectOk = true;
+			bool      objectOk = true;
 			VMStackID ownerStackID = 0;
 			// Object::Load_141233d40 - unseen; with a null object it must still consume the record
 			ok = ReadObjectBody(object.get(), a_storage, &objectOk, &ownerStackID); // CALL(0x1233D40, bool, Object*, LoadStorageWrapper*, IVMSaveLoadInterface*, VirtualMachine*, bool*, VMStackID*)(object.get(), a_storage, this, this, &objectOk, &ownerStackID);
@@ -1762,11 +1762,11 @@ namespace Source::BSScript::Internal
 		a_out = nullptr;
 
 		std::uint8_t callType = 0;
-		bool ok = a_storage->ReadValue(callType) == ErrorCode::kSuccess && callType < 4;
+		bool         ok = a_storage->ReadValue(callType) == ErrorCode::kSuccess && callType < 4;
 
 		auto* strings = GetReadableStringTable();
 
-		BSFixedString typeName("");
+		BSFixedString                   typeName("");
 		BSTSmartPointer<ObjectTypeInfo> objectType;
 		ok = ok && strings->ReadString(a_storage, typeName);
 		if (!typeName.empty()) {
@@ -1803,8 +1803,8 @@ namespace Source::BSScript::Internal
 		using ErrorCode = BSStorageDefs::ErrorCode;
 
 		std::uint8_t type = 0;
-		bool ok = a_storage->ReadValue(type) == ErrorCode::kSuccess; // type stays 0 when the read fails
-		a_message.type = static_cast<FunctionMessage::Type>(type);   // stored even on failure, as in the original
+		bool         ok = a_storage->ReadValue(type) == ErrorCode::kSuccess; // type stays 0 when the read fails
+		a_message.type = static_cast<FunctionMessage::Type>(type);           // stored even on failure, as in the original
 		ok = ok && type < 3;
 
 		std::uint32_t stackID = 0;
@@ -1834,7 +1834,7 @@ namespace Source::BSScript::Internal
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
 		std::uint32_t count = 0;
-		bool ok = a_wrapper->ReadValue(count) == ErrorCode::kSuccess;
+		bool          ok = a_wrapper->ReadValue(count) == ErrorCode::kSuccess;
 		if (!ok) {
 			count = 0; // the original leaves count at 0 when the read fails
 		}
@@ -1862,7 +1862,7 @@ namespace Source::BSScript::Internal
 	static bool ReadCodeTasklet(RE::BSScript::Internal::CodeTasklet* a_tasklet, BSStorage* a_storage)
 	{
 		std::uint8_t reason = 0; // stays 0 when the read fails
-		const bool readOk = a_storage->ReadValue(reason) == BSStorageDefs::ErrorCode::kSuccess;
+		const bool   readOk = a_storage->ReadValue(reason) == BSStorageDefs::ErrorCode::kSuccess;
 		a_tasklet->resumeReason = static_cast<RE::BSScript::Internal::CodeTasklet::ResumeReason>(reason); // stored even for an invalid byte, as in the original
 		return readOk && reason < 6;
 	}
@@ -1884,7 +1884,7 @@ namespace Source::BSScript::Internal
 		// the original shares one byte between the state, freeze state and stack type, and stores each field unconditionally;
 		// ReadValue only assigns on success, so a failed read leaves the previous value, as in the original
 		std::uint8_t value = 0;
-		bool ok = a_storage->ReadValue(value) == ErrorCode::kSuccess;
+		bool         ok = a_storage->ReadValue(value) == ErrorCode::kSuccess;
 		a_stack->state = static_cast<Stack::State>(value);
 		ok = ok && value < 9;
 
@@ -1915,7 +1915,7 @@ namespace Source::BSScript::Internal
 		ok = ok && stackCallbackSaveInterface->LoadCallback(a_storage, a_bOk, a_stack->callback); // slot 2
 
 		std::uint32_t frameCount = 0;
-		bool frameOk = ok && a_storage->ReadValue(frameCount) == ErrorCode::kSuccess; // frameCount stays 0 when the read fails
+		bool          frameOk = ok && a_storage->ReadValue(frameCount) == ErrorCode::kSuccess; // frameCount stays 0 when the read fails
 
 		std::uint32_t frameSize = 0; // keeps its previous value when a read fails, as in the original
 		for (std::uint32_t i = 0; i < frameCount && frameOk; ++i) {
@@ -1932,7 +1932,7 @@ namespace Source::BSScript::Internal
 				continue;
 			}
 
-			bool frameLoaded = true;
+			bool                   frameLoaded = true;
 			BSTSmartPointer<Stack> stackRef(a_stack);
 			frameOk = ReadStackFrame(top, a_storage, &stackRef, i, &frameLoaded);
 			if (!frameOk || !frameLoaded) {
@@ -1967,8 +1967,8 @@ namespace Source::BSScript::Internal
 			FormatAndPostMessage(message, Severity::kError);
 		};
 
-		bool ok = true;    // the stream is still in sync
-		bool allOk = true; // every stack loaded
+		bool                    ok = true;    // the stream is still in sync
+		bool                    allOk = true; // every stack loaded
 		BSScrapArray<VMStackID> failedStackIDs;
 
 		for (std::uint32_t i = 0; i < a_stackCount && ok; ++i) {
@@ -2027,9 +2027,9 @@ namespace Source::BSScript::Internal
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
 		std::uint32_t count = 0;
-		bool ok = a_storage->ReadValue(count) == ErrorCode::kSuccess;
+		bool          ok = a_storage->ReadValue(count) == ErrorCode::kSuccess;
 
-		SuspendedStack suspended{}; // one object for the whole loop, as in the original; Load overwrites it
+		SuspendedStack          suspended{}; // one object for the whole loop, as in the original; Load overwrites it
 		BSScrapArray<VMStackID> failedStackIDs;
 
 		for (std::uint32_t i = 0; i < count && ok; ++i) {
@@ -2066,7 +2066,7 @@ namespace Source::BSScript::Internal
 		using ErrorCode = BSStorageDefs::ErrorCode;
 
 		std::uint32_t stackID = 0;
-		bool ok = a_storage->ReadValue(stackID) == ErrorCode::kSuccess;
+		bool          ok = a_storage->ReadValue(stackID) == ErrorCode::kSuccess;
 
 		// runs even after a failed read, with id 0; a_suspended.stack is always overwritten
 		*a_bOk = GetStackByID(stackID, a_suspended.stack) && a_suspended.stack != nullptr && *a_bOk;
@@ -2087,7 +2087,7 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::ReadArrays(LoadStorageWrapper* a_storage, std::uint32_t a_arrayCount, bool* a_bLoadOk)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
-		BSSpinLockGuard objectGuard(objectLock); // held for the whole loop: Array::Load runs under it
+		BSSpinLockGuard  objectGuard(objectLock); // held for the whole loop: Array::Load runs under it
 
 		const auto post = [&](const char* a_format, VMHandle a_id) {
 			char message[0x400];
@@ -2159,10 +2159,10 @@ namespace Source::BSScript::Internal
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk18);
 
 		std::uint32_t count = 0;
-		bool ok = a_storage->ReadValue(count) == ErrorCode::kSuccess;
+		bool          ok = a_storage->ReadValue(count) == ErrorCode::kSuccess;
 
 		for (std::uint32_t i = 0; i < count && ok; ++i) {
-			VMHandle id = 0;
+			VMHandle      id = 0;
 			std::uint32_t refCount = 0;
 			ok = ReadVMHandle(a_storage, id) && a_storage->ReadValue(refCount) == ErrorCode::kSuccess;
 
@@ -2202,7 +2202,7 @@ namespace Source::BSScript::Internal
 
 		{
 			BSSpinLockGuard guard(suspendQueueLock);
-			SuspendedStack emptySuspendStack{};
+			SuspendedStack  emptySuspendStack{};
 			while (stacksToResume->Pop(&emptySuspendStack)) {}
 			stacksToResumeOverflow->clear();
 			stacksToResumeOverflow->shrink_to_fit();
@@ -2233,7 +2233,7 @@ namespace Source::BSScript::Internal
 
 		{
 			BSSpinLockGuard guard(frozenStacksLock);
-			auto frozenStack = frozenStacks;
+			auto            frozenStack = frozenStacks;
 			while (frozenStack != nullptr) {
 				const auto nextFrozenStack = frozenStack->nextStack;
 				frozenStack->nextStack = nullptr;
@@ -2317,7 +2317,7 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::CleanupObjects()
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard guard(objectLock);
+		BSSpinLockGuard  guard(objectLock);
 
 		objectTable.clear();
 		arrayTable.clear();

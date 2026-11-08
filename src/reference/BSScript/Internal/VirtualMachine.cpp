@@ -75,7 +75,7 @@ namespace
 
 		for (std::uint32_t i = 0; i < expected; ++i) {
 			BSFixedString paramName = "";
-			TypeInfo paramType{};
+			TypeInfo      paramType{};
 			a_func->GetParam(i, paramName, paramType);
 
 			Variable& arg = a_args[i];
@@ -160,7 +160,7 @@ namespace
 
 		// Hold onto last object/array as part of the circular search
 		BSTSmartPointer<Object> pendingObjectRelease = nullptr;
-		BSTSmartPointer<Array> pendingArrayRelease = nullptr;
+		BSTSmartPointer<Array>  pendingArrayRelease = nullptr;
 
 		for (auto& var : std::span(a_object->variables, numVars)) {
 			auto visited = std::unordered_set<const void*>();
@@ -187,8 +187,8 @@ namespace
 
 namespace Source::BSScript::Internal
 {
-	VirtualMachine::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
-		IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface) :
+	VirtualMachine::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy*           a_memoryPagePolicy, IObjectHandlePolicy*      a_handlePolicy, ObjectBindPolicy*       a_objectBindPolicy,
+		IFreezeQuery*                           a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface) :
 		errorLogger(a_errorLogger), memoryPagePolicy(a_memoryPagePolicy), handlePolicy(a_handlePolicy), objectBindPolicy(a_objectBindPolicy), freezeQuery(a_freezeQuery),
 		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface), linker(LinkerProcessor(errorLogger, &objectTypeMap)), funcMsgQueue(&funcMsgPool)
 	{
@@ -288,7 +288,7 @@ namespace Source::BSScript::Internal
 
 		{
 			BSSpinLockGuard freezeGuard(frozenStacksLock);
-			const bool isFreezingOrFrozen = freezeState == FreezeState::kFreezing || freezeState == FreezeState::kFrozen;
+			const bool      isFreezingOrFrozen = freezeState == FreezeState::kFreezing || freezeState == FreezeState::kFrozen;
 
 			if (!freezeQuery->GetIsFrozen()) {
 				if (isFreezingOrFrozen) {
@@ -391,9 +391,9 @@ namespace Source::BSScript::Internal
 
 	bool VirtualMachine::RegisterObjectType(VMTypeID a_typeID, const char* a_className)
 	{
-		auto classNameAsFixedString = BSFixedString(a_className);
+		auto             classNameAsFixedString = BSFixedString(a_className);
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard typeInfoGuard(typeInfoLock);
+		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
 
 		BSFixedString className(a_className ? a_className : "");
 
@@ -417,7 +417,7 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::GetScriptObjectType1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
 	{
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard typeInfoGuard(typeInfoLock);
+		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
 
 		return GetOrLoadObjectTypeInfoNoLock(a_className, a_outTypeInfoPtr);
 	}
@@ -438,7 +438,7 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::GetScriptObjectTypeNoLoad1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const
 	{
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard typeInfoGuard(typeInfoLock);
+		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
 		return GetObjectTypeInfoNoLock(a_className, a_outTypeInfoPtr);
 	}
 
@@ -459,7 +459,7 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::GetTypeIDForScriptObject(const BSFixedString& a_className, VMTypeID& a_outTypeID) const
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard typeInfoGuard(typeInfoLock);
+		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
 
 		if (objectTypeToTypeID.contains(a_className)) {
 			a_outTypeID = objectTypeToTypeID.find(a_className)->second;
@@ -503,7 +503,7 @@ namespace Source::BSScript::Internal
 	{
 		BREADCRUMB()
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typeInfo;
-		bool resolved = GetScriptObjectType1(a_className, typeInfo);
+		bool                                          resolved = GetScriptObjectType1(a_className, typeInfo);
 
 		if (resolved && typeInfo != nullptr && typeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid) {
 			return true;
@@ -522,7 +522,7 @@ namespace Source::BSScript::Internal
 		bool reloadSuccessful = false;
 		if (linker.Process(className)) {
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-			const auto it = objectTypeMap.find(className);
+			const auto       it = objectTypeMap.find(className);
 			reloadSuccessful = it != objectTypeMap.end() &&
 			                   it->second != nullptr &&
 			                   it->second->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid;
@@ -538,7 +538,7 @@ namespace Source::BSScript::Internal
 
 		for (const auto& task : vmTasks) {
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk59);
-			auto jobInstance = BSJobs::JobListLocal::JobInstance();
+			auto             jobInstance = BSJobs::JobListLocal::JobInstance();
 			jobInstance.func = TaskProcess;
 			jobInstance.data = task;
 			a_jobList.jobList->jobArray.emplace_back(jobInstance);
@@ -553,7 +553,7 @@ namespace Source::BSScript::Internal
 		// the engine builds this in a scrap-heap hash map of refcounted 0x28-byte nodes; the port owns them in a plain map
 		struct ReloadNode
 		{
-			RE::BSFixedString name;            // 08
+			RE::BSFixedString        name;     // 08
 			std::vector<ReloadNode*> children; // 10 - append order
 		};
 
@@ -607,7 +607,7 @@ namespace Source::BSScript::Internal
 
 			ReloadNode* CreateNode(const BSFixedString& a_name)
 			{
-				auto node = std::make_unique<ReloadNode>();
+				auto  node = std::make_unique<ReloadNode>();
 				auto* raw = node.get();
 				node->name = a_name;
 				nodes[a_name.raw()] = std::move(node);
@@ -653,12 +653,12 @@ namespace Source::BSScript::Internal
 				}
 			}
 
-			const Source::BSScript::Internal::VirtualMachine& vm;
+			const Source::BSScript::Internal::VirtualMachine&                  vm;
 			const BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* objectMap;
-			const BSTSet<BSFixedString>& changedClasses;
-			BSScrapArray<BSFixedString>& out;
-			std::unordered_map<const char*, std::unique_ptr<ReloadNode> > nodes;
-			std::unordered_set<const char*> visited;
+			const BSTSet<BSFixedString>&                                       changedClasses;
+			BSScrapArray<BSFixedString>&                                       out;
+			std::unordered_map<const char*, std::unique_ptr<ReloadNode> >      nodes;
+			std::unordered_set<const char*>                                    visited;
 		};
 	}
 
@@ -666,7 +666,7 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard lock(typeInfoLock);
+		BSSpinLockGuard  lock(typeInfoLock);
 
 		ReloadListBuilder builder(*this, &objectTypeMap, a_changedClasses, a_reloadList);
 		builder.BuildNodeTable();
@@ -921,7 +921,7 @@ namespace Source::BSScript::Internal
 		}
 
 		BSTSmartPointer<ObjectTypeInfo> owningType = nullptr;
-		PropertyTypeInfo propertyInfo{};
+		PropertyTypeInfo                propertyInfo{};
 
 		if (!GetPropertyInfo(a_obj->type, a_propertyName, owningType, propertyInfo)) {
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "%s does not have a property named %s.", a_obj->type->GetName(), a_propertyName);
@@ -939,7 +939,7 @@ namespace Source::BSScript::Internal
 			bool coerced = false;
 
 			if (propertyInfo.type.IsObject() && a_setVal.GetType().IsObject()) {
-				BSTSmartPointer targetType((propertyInfo.type.GetTypeInfo()));
+				BSTSmartPointer         targetType((propertyInfo.type.GetTypeInfo()));
 				BSTSmartPointer<Object> castedObject = nullptr;
 
 				if (CastObject(a_setVal.GetObject(), targetType, castedObject)) {
@@ -968,9 +968,9 @@ namespace Source::BSScript::Internal
 
 			Variable setValue;
 		};
-		auto args = OneArg(valueToSet);
+		auto                                   args = OneArg(valueToSet);
 		BSTSmartPointer<IStackCallbackFunctor> noCallback = nullptr;
-		const BSFixedString propertyName(a_propertyName ? a_propertyName : "");
+		const BSFixedString                    propertyName(a_propertyName ? a_propertyName : "");
 
 		return DispatchPropertyCall(false, a_obj, propertyName, &args, noCallback);
 	}
@@ -986,7 +986,7 @@ namespace Source::BSScript::Internal
 		}
 
 		BSTSmartPointer<ObjectTypeInfo> owningType = nullptr;
-		PropertyTypeInfo propertyInfo{};
+		PropertyTypeInfo                propertyInfo{};
 
 		if (!GetPropertyInfo(a_obj->type, a_propertyName, owningType, propertyInfo)) {
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "%s does not have a property named %s.", a_obj->type->GetName(), a_propertyName);
@@ -998,7 +998,7 @@ namespace Source::BSScript::Internal
 			return false;
 		}
 
-		const BSFixedString propertyName(a_propertyName ? a_propertyName : "");
+		const BSFixedString   propertyName(a_propertyName ? a_propertyName : "");
 		ZeroFunctionArguments args; // the engine's ZeroArguments
 
 		return DispatchPropertyCall(true, a_obj, propertyName, &args, a_callback);
@@ -1126,7 +1126,7 @@ namespace Source::BSScript::Internal
 		const auto type = a_obj->type;
 
 		BSTSmartPointer<ObjectTypeInfo> methodOwnerType = nullptr;
-		BSTSmartPointer<IFunction> method = nullptr;
+		BSTSmartPointer<IFunction>      method = nullptr;
 
 		bool methodFound = GetMemberMethod(type, a_fnName, a_obj->currentState, methodOwnerType, method);
 
@@ -1175,7 +1175,7 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
 		BSTSmartPointer<Object> boundObject = nullptr;
-		bool found = FindBoundObject(a_handle, a_className.c_str(), boundObject);
+		bool                    found = FindBoundObject(a_handle, a_className.c_str(), boundObject);
 
 		if (found && boundObject != nullptr) {
 			return DispatchMethodCall1(boundObject, a_fnName, a_args, a_result);
@@ -1271,7 +1271,7 @@ namespace Source::BSScript::Internal
 		if (previousFrame != nullptr) {
 			// Note: We are assuming that `self` is always an object
 			const auto topSelf = topFrame->self.GetObject();
-			auto previousSelf = previousFrame->self.GetObject();
+			auto       previousSelf = previousFrame->self.GetObject();
 
 			if (topSelf != nullptr && previousSelf != nullptr && topSelf == previousSelf) {
 				topFrame->self = Variable(); // NONE
@@ -1284,11 +1284,11 @@ namespace Source::BSScript::Internal
 		AttemptFunctionReturn(stack, true, false);
 	}
 
-	ErrorLogger* VirtualMachine::GetErrorLogger() { return errorLogger; }
-	IObjectHandlePolicy* VirtualMachine::GetObjectHandlePolicy1() { return handlePolicy; }
-	IObjectHandlePolicy* VirtualMachine::GetObjectHandlePolicy2() const { return handlePolicy; }
-	ObjectBindPolicy* VirtualMachine::GetObjectBindPolicy1() { return objectBindPolicy; }
-	ObjectBindPolicy* VirtualMachine::GetObjectBindPolicy2() const { return objectBindPolicy; }
+	ErrorLogger*           VirtualMachine::GetErrorLogger() { return errorLogger; }
+	IObjectHandlePolicy*   VirtualMachine::GetObjectHandlePolicy1() { return handlePolicy; }
+	IObjectHandlePolicy*   VirtualMachine::GetObjectHandlePolicy2() const { return handlePolicy; }
+	ObjectBindPolicy*      VirtualMachine::GetObjectBindPolicy1() { return objectBindPolicy; }
+	ObjectBindPolicy*      VirtualMachine::GetObjectBindPolicy2() const { return objectBindPolicy; }
 	ISavePatcherInterface* VirtualMachine::GetSavePatcherInterface() { return savePatcherInterface; }
 
 
@@ -1334,9 +1334,9 @@ namespace Source::BSScript::Internal
 		return false;
 	}
 
-	WritableStringTable* VirtualMachine::GetWritableStringTable() { return &writableStringTable; }
-	const WritableStringTable* VirtualMachine::GetWritableStringTable2() { return GetWritableStringTable(); }
-	ReadableStringTable* VirtualMachine::GetReadableStringTable() { return &readableStringTable; }
+	WritableStringTable*                                               VirtualMachine::GetWritableStringTable() { return &writableStringTable; }
+	const WritableStringTable*                                         VirtualMachine::GetWritableStringTable2() { return GetWritableStringTable(); }
+	ReadableStringTable*                                               VirtualMachine::GetReadableStringTable() { return &readableStringTable; }
 	BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >** VirtualMachine::GetWritableTypeTable() { return &writeableTypeTable; }
 
 	const BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >** VirtualMachine::GetWritableTypeTable2()
@@ -1490,7 +1490,7 @@ namespace Source::BSScript::Internal
 		}
 
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard funcQueueGuard(funcQueueLock);
+		BSSpinLockGuard  funcQueueGuard(funcQueueLock);
 
 		FunctionMessage functionMessage{};
 		functionMessage.type = FunctionMessage::Type::kReturn;
@@ -1524,12 +1524,12 @@ namespace Source::BSScript::Internal
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
-		FunctionCallStatus result = FunctionCallStatus::kStalled;
-		IFuncCallQuery::CallType callType{};
+		FunctionCallStatus                            result = FunctionCallStatus::kStalled;
+		IFuncCallQuery::CallType                      callType{};
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectTypeInfo{};
-		BSFixedString fnName = "";
-		Variable functionSelf{};
-		BSScrapArray<Variable> args{};
+		BSFixedString                                 fnName = "";
+		Variable                                      functionSelf{};
+		BSScrapArray<Variable>                        args{};
 
 		// ---------------- Guard checks before calling function ------------------------------
 
@@ -1609,9 +1609,9 @@ namespace Source::BSScript::Internal
 		// topSelf copy goes out of scope, implied cleanup here
 
 		if (!functionLockAcquired) {} else {
-			bool functionAcquired = true;
+			bool                            functionAcquired = true;
 			BSTSmartPointer<ObjectTypeInfo> targetTypeInfo = nullptr;
-			BSTSmartPointer<IFunction> function = nullptr;
+			BSTSmartPointer<IFunction>      function = nullptr;
 			switch (callType) {
 			case IFuncCallQuery::CallType::kMember:
 			{
@@ -1646,8 +1646,8 @@ namespace Source::BSScript::Internal
 				}
 
 				PropertyTypeInfo propertyTypeInfo{};
-				auto fixedObjectTypeInfo = reinterpret_cast<ObjectTypeInfo*>(objectTypeInfo.get());
-				auto fixedSmartObject = BSTSmartPointer(fixedObjectTypeInfo);
+				auto             fixedObjectTypeInfo = reinterpret_cast<ObjectTypeInfo*>(objectTypeInfo.get());
+				auto             fixedSmartObject = BSTSmartPointer(fixedObjectTypeInfo);
 				if (!GetPropertyInfo(fixedSmartObject, fnName.c_str(), targetTypeInfo, propertyTypeInfo)) {
 					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s not found on %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
 					abortCall = true;
@@ -1953,8 +1953,8 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) const
 	{
 		BSSpinLockGuard suspendGuard(suspendQueueLock);
-		auto suspendedStack = SuspendedStack{ .stack = a_stack, .funcCallQuery = a_query };
-		const bool pushed = stacksToSuspend->Push(&suspendedStack);
+		auto            suspendedStack = SuspendedStack{ .stack = a_stack, .funcCallQuery = a_query };
+		const bool      pushed = stacksToSuspend->Push(&suspendedStack);
 		if (!pushed) {
 			stacksToSuspendOverflow->push_back(suspendedStack);
 		}
@@ -2024,7 +2024,7 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::ProcessResetQueue(float a_budgetMS)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard guard(objectResetLock);
+		BSSpinLockGuard  guard(objectResetLock);
 
 		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
 
@@ -2051,8 +2051,8 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::ProcessMessageQueue(float a_budgetMS, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
-		const auto startTime = std::chrono::steady_clock::now();
+		const auto       totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
+		const auto       startTime = std::chrono::steady_clock::now();
 
 		runningStacksLock.Lock();
 		a_outRunningStacksCount = allRunningStacks.size();
@@ -2062,7 +2062,7 @@ namespace Source::BSScript::Internal
 		a_outFunctionMsgCount = uiWaitingFunctionMessages;
 		funcQueueLock.Unlock();
 
-		long long microSecondsElapsed = 0;
+		long long       microSecondsElapsed = 0;
 		FunctionMessage message;
 		while (microSecondsElapsed < totalBudgetMicroseconds) {
 			funcQueueLock.Lock();
@@ -2099,7 +2099,7 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::ProcessObjectCleanup(float a_budgetMS, uint32_t& a_outDetachObjectCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
-		BSSpinLockGuard guard(attachedScriptsLock);
+		BSSpinLockGuard  guard(attachedScriptsLock);
 		a_outDetachObjectCount = objectsAwaitingCleanup.size();
 
 		RoundRobinCleanup(a_budgetMS, objectsAwaitingCleanup, nextObjectToClean, [this](BSTSmartPointer<Object>& a_object) {
@@ -2116,7 +2116,7 @@ namespace Source::BSScript::Internal
 	void VirtualMachine::ProcessArrayCleanup(float a_budgetMS)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
-		BSSpinLockGuard guard(arraysLock);
+		BSSpinLockGuard  guard(arraysLock);
 
 		RoundRobinCleanup(a_budgetMS, arrays, nextArrayToClean, [](const BSTSmartPointer<Array>& a_array) {
 			return a_array == nullptr || a_array->GetRefCount() == 1;
@@ -2128,13 +2128,13 @@ namespace Source::BSScript::Internal
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
 		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
-		auto startTime = std::chrono::steady_clock::now();
+		auto       startTime = std::chrono::steady_clock::now();
 		const auto elapsedMicroseconds = [&startTime] {
 			return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - startTime).count();
 		};
 
 		// NOTE: Interestingly, frozen stacks is *not* locked here with frozenStacksLock (Update already holds it)
-		auto currentStack = frozenStacks;
+		auto                   currentStack = frozenStacks;
 		BSTSmartPointer<Stack> lastFrozenStack = nullptr;
 
 		// Original skips the whole frozen-stack walk when the budget is already exceeded on entry
@@ -2165,7 +2165,7 @@ namespace Source::BSScript::Internal
 
 		SuspendedStack suspendedStack{};
 		// Overstressed ignores the budget; otherwise the timer is re-read here rather than reusing the frozen walk's result
-		bool continueProcessing = overstressed || elapsedMicroseconds() <= totalBudgetMicroseconds;
+		bool           continueProcessing = overstressed || elapsedMicroseconds() <= totalBudgetMicroseconds;
 
 		{
 			BSSpinLockGuard guard(suspendQueueLock);
@@ -2238,10 +2238,10 @@ namespace Source::BSScript::Internal
 
 	void VirtualMachine::DispatchObjectInit(const BSTSmartPointer<Object>& a_object)
 	{
-		const auto objectTypeInfo = BSTSmartPointer(a_object->type.get());
+		const auto                      objectTypeInfo = BSTSmartPointer(a_object->type.get());
 		BSTSmartPointer<ObjectTypeInfo> functionTypeInfo = nullptr;
-		BSTSmartPointer<IFunction> function = nullptr;
-		bool methodFound = GetMemberMethod(objectTypeInfo, "OnInit", a_object->currentState, functionTypeInfo, function);
+		BSTSmartPointer<IFunction>      function = nullptr;
+		bool                            methodFound = GetMemberMethod(objectTypeInfo, "OnInit", a_object->currentState, functionTypeInfo, function);
 
 		if (!methodFound || function == nullptr || function->GetIsEmpty()) {
 			a_object->initialized = true;
@@ -2254,7 +2254,7 @@ namespace Source::BSScript::Internal
 		selfVariable.SetObject(a_object);
 		const BSTSmartPointer<IFuncCallQuery> rawFuncCallQuery = BSTSmartPointer(new RawFuncCallQuery(IFuncCallQuery::CallType::kMember, objectTypeInfo, "OnInit", selfVariable, {}));
 
-		BSTSmartPointer<Stack> stack = nullptr;
+		BSTSmartPointer<Stack>                 stack = nullptr;
 		BSTSmartPointer<IStackCallbackFunctor> callback = nullptr;
 		CreateStack(Stack::StackType::kInitialize, callback, stack);
 
@@ -2319,7 +2319,7 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::PopNextFunctionMessage(FunctionMessage& a_functionMessage)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		bool popped = funcMsgQueue.TryPop(&a_functionMessage);
+		bool             popped = funcMsgQueue.TryPop(&a_functionMessage);
 
 		if (popped) {
 			uiWaitingFunctionMessages--;
@@ -2396,7 +2396,7 @@ namespace Source::BSScript::Internal
 		}
 
 		BSTScrapHashMap<BSFixedString, Variable> propertyMap{};
-		std::uint32_t nonConvertedProperties;
+		std::uint32_t                            nonConvertedProperties;
 		objectBindPolicy->GetInitialPropertyValues(a_object->handleRef.GetHandle(), a_object->type->name, propertyMap, nonConvertedProperties);
 
 		if (a_object->constructed) {
@@ -2433,7 +2433,7 @@ namespace Source::BSScript::Internal
 		Variable selfVar{};
 		selfVar.SetObject(a_obj);
 		const auto callType = a_isGetter ? IFuncCallQuery::CallType::kGetter : IFuncCallQuery::CallType::kSetter;
-		auto query = BSTSmartPointer(new RawFuncCallQuery(callType, type, a_propertyName, selfVar, argsArray));
+		auto       query = BSTSmartPointer(new RawFuncCallQuery(callType, type, a_propertyName, selfVar, argsArray));
 
 		BSTSmartPointer<Stack> stack = nullptr;
 		CreateStack(Stack::StackType::kNormal, a_callback, stack);
