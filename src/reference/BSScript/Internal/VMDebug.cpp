@@ -4,12 +4,6 @@
 
 #include "reference/BSScript/Util.h"
 
-// TODO: Deduplicate
-namespace
-{
-
-}
-
 #undef GetObject
 namespace Source::BSScript::Internal
 {

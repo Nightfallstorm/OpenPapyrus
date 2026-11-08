@@ -22,96 +22,6 @@ namespace Source::BSScript::Internal
 
 	static_assert(sizeof(ObjectWriteContext) == 0x30);
 
-	// TODO: Should be more appropriately placed
-	static void RegisterVariableStrings(Variable& a_var, IVMSaveLoadInterface* a_saveInterface)
-	{
-		auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
-		if (a_var.IsObject() || a_var.IsObjectArray()) {
-			// class-typed: object or object array, the type word is the ObjectTypeInfo* (bit 0 = array)
-			stringTable->RegisterWritableString(a_var.GetType().GetTypeInfo()->name);
-		} else if (a_var.IsString()) {
-			stringTable->RegisterWritableString(a_var.GetString());
-		}
-	}
-
-	// UnlinkedTypes::Function::sub_141283710 - registers every string an unlinked function description carries
-	static void RegisterUnlinkedFunctionStrings(UnlinkedTypes::Function* a_function, WritableStringTable* a_stringTable)
-	{
-		a_stringTable->RegisterWritableString(a_function->returnTypeName); // RegisterString_141251990 on the first member
-		a_stringTable->RegisterWritableString(a_function->docString);
-
-		for (std::uint32_t i = 0; i < a_function->paramNameArray.size(); ++i) {
-			a_stringTable->RegisterWritableString(a_function->paramNameArray[i]);
-			a_stringTable->RegisterWritableString(a_function->paramTypeArray[i]);
-		}
-
-		if (a_function->isNative) {
-			return;
-		}
-
-		for (std::uint32_t i = 0; i < a_function->localNameArray.size(); ++i) {
-			a_stringTable->RegisterWritableString(a_function->localNameArray[i]);
-			a_stringTable->RegisterWritableString(a_function->localTypeArray[i]);
-		}
-
-		// UnlinkedTypes::(anon)::CollectStringsFunctor : InstructionStream::InstructionFunctor - {vtable, stringTable}
-
-		class CollectStringsFunctor : public UnlinkedTypes::InstructionStream::InstructionFunctor
-		{
-		public:
-			explicit CollectStringsFunctor(WritableStringTable* a_stringTable) :
-				stringTable(a_stringTable) {}
-
-			~CollectStringsFunctor() override = default;
-
-			bool VisitArgument(RE::BSScript::ByteCode::Argument& a_arg) override // VisitArgument_141285510
-			{
-				auto arg = reinterpret_cast<ByteCode::Argument*>(&a_arg);
-				if (arg->IsIdentifier() || arg->IsString()) {
-					stringTable->RegisterWritableString(arg->GetString());
-				}
-				return true;
-			}
-
-			bool VisitInstruction([[maybe_unused]] std::uint32_t opCode, [[maybe_unused]] std::uint32_t info) override
-			{
-				return true;
-			}
-
-			WritableStringTable* stringTable;
-		} functor{ a_stringTable };
-
-		a_function->instructionStream.ForEachInstruction(functor); // CALL(0x12817A0, void, UnlinkedTypes::InstructionStream*, CollectStringsFunctor*)(&a_function->instructionStream, &functor);  // sub_1412817a0
-	}
-
-	// BSScript::StackFrame::sub_141242cd0 - registers the strings a frame refers to (owner/function/state names, unlinked function metadata, self, frame variables)
-	static void RegisterStackFrameStrings(StackFrame* a_frame, IVMSaveLoadInterface* a_saveInterface)
-	{
-		auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
-
-		stringTable->RegisterWritableString(a_frame->owningObjectType->name);
-		auto* function = a_frame->owningFunction.get();
-		stringTable->RegisterWritableString(function->GetObjectTypeName());
-		stringTable->RegisterWritableString(function->GetName());
-		if (!function->GetIsStatic()) {
-			stringTable->RegisterWritableString(function->GetStateName());
-		}
-
-		UnlinkedTypes::Function unlinked; // original: Function_141246FB0 ctor
-		if (a_frame->owningFunction->BuildUnlinkedFunction(&a_frame->owningObjectType, &unlinked)) {
-			// sub_1412476a0
-			RegisterUnlinkedFunctionStrings(&unlinked, stringTable);
-		}
-
-		RegisterVariableStrings(a_frame->self, a_saveInterface);
-
-		auto* stack = a_frame->parent;
-		const std::uint32_t pageHint = stack->GetPageForFrame(a_frame);
-		for (std::uint32_t i = 0; i < a_frame->size; ++i) {
-			RegisterVariableStrings(stack->GetStackFrameVariable(a_frame, i, pageHint), a_saveInterface);
-		}
-	}
-
 	// sub_1412453e0 - writes the body of a null stack: zero version bytes, a None return value, zero flags, an empty callback record and no frames
 	static bool WriteNullStackBody(BSStorage* a_storage, IVMSaveLoadInterface* a_saveInterface, IStackCallbackSaveInterface* a_callbackSaveInterface)
 	{
@@ -205,35 +115,9 @@ namespace Source::BSScript::Internal
 
 		const auto count = a_object->type->GetTotalNumVariables();
 		for (std::uint32_t i = 0; i < count; ++i) {
-			RegisterVariableStrings(a_object->variables[i], a_saveInterface);
+			a_object->variables[i].SaveStrings(a_saveInterface);
 		}
 	}
-
-	// BSScript::Stack::sub_141244f60 - registers the strings a stack holds: its return value and every frame's
-	static void RegisterStackStrings(Stack* a_stack, IVMSaveLoadInterface* a_saveInterface)
-	{
-		RegisterVariableStrings(a_stack->returnValue, a_saveInterface); // sub_141236000
-
-		for (auto* frame = a_stack->top; frame != nullptr; frame = frame->previousFrame) {
-			RegisterStackFrameStrings(frame, a_saveInterface); // CALL(0x1242CD0, void, StackFrame*, IVMSaveLoadInterface*, VirtualMachine*)(frame, a_saveInterface, a_vm);  // sub_141242cd0
-		}
-	}
-
-	// sub_141242060 - registers an array's strings: the element class name (class-typed arrays) and every element's strings
-	static void RegisterArrayStrings(Array* a_array, IVMSaveLoadInterface* a_saveInterface)
-	{
-		// the original normalises class types to kObject / kObjectArray first, only a class element type without the array bit registers its name
-		const auto& elementType = a_array->type_info();
-		if (elementType.IsObject()) {
-			auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
-			stringTable->RegisterWritableString(elementType.GetTypeInfo()->name);
-		}
-
-		for (auto& element : *a_array) {
-			RegisterVariableStrings(element, a_saveInterface); // sub_141236000
-		}
-	}
-
 
 	// the closure state sub_141254d70 receives, layout must match the original
 	struct WriteContext
@@ -523,33 +407,6 @@ namespace Source::BSScript::Internal
 		DestroyWritableTypeTable(writeableTypeTable); // WritableTypeTable::Clear 0x1253230
 	}
 
-	// TODO: Should likely be part of IFuncCallQuery
-	static void RegisterFuncCallQueryStrings(const BSTSmartPointer<IFuncCallQuery>& a_query, IVMSaveLoadInterface* a_saveInterface)
-	{
-		using CallType = IFuncCallQuery::CallType;
-
-		CallType callType = CallType::kMember;
-		BSTSmartPointer<ObjectTypeInfo> functionTypeInfo;
-		BSFixedString name(""); // original: copy of defaultBSFixedString, the interned empty string
-		Variable object;
-		BSScrapArray<Variable> args;
-
-		auto* stringTable = const_cast<WritableStringTable*>(a_saveInterface->GetWritableStringTable2());
-		const bool ok = a_query->GetFunctionCallInfo(callType, functionTypeInfo, name, object, args);
-
-		if (functionTypeInfo) {
-			stringTable->RegisterWritableString(functionTypeInfo->name);
-		}
-		stringTable->RegisterWritableString(name);
-
-		RegisterVariableStrings(object, a_saveInterface); // CALL(0x1236000, void, Variable*, IVMSaveLoadInterface*)(&object, a_saveInterface);  // sub_141236000 - always
-		if (ok) {
-			for (auto& arg : args) {
-				RegisterVariableStrings(arg, a_saveInterface); // 				CALL(0x1236000, void, Variable*, IVMSaveLoadInterface*)(&arg, a_saveInterface);
-			}
-		}
-	}
-
 	// closure state of sub_141270710, layout must match the original
 	struct AttachedScriptContext
 	{
@@ -674,7 +531,7 @@ namespace Source::BSScript::Internal
 
 		const auto visitFuncQuery = [&](const BSTSmartPointer<IFuncCallQuery>& a_query) {
 			if (a_query) {
-				RegisterFuncCallQueryStrings(a_query, saveInterface); // CALL(0x1286C40, void, IFuncCallQuery*, IVMSaveLoadInterface*)(a_query.get(), saveInterface);
+				a_query->SaveStrings(saveInterface); // CALL(0x1286C40, void, IFuncCallQuery*, IVMSaveLoadInterface*)(a_query.get(), saveInterface);
 			}
 		};
 
@@ -703,7 +560,7 @@ namespace Source::BSScript::Internal
 
 			for (auto& [id, stack] : allRunningStacks) {
 				if (stack) {
-					RegisterStackStrings(stack.get(), saveInterface); // CALL(0x1244F60, void, Stack*, IVMSaveLoadInterface*, VirtualMachine*)(stack.get(), saveInterface, this);  // sub_141244f60
+					stack->SaveStrings(saveInterface); // CALL(0x1244F60, void, Stack*, IVMSaveLoadInterface*, VirtualMachine*)(stack.get(), saveInterface, this);  // sub_141244f60
 				}
 			}
 
@@ -718,7 +575,7 @@ namespace Source::BSScript::Internal
 			for (auto& array : arrays) {
 				++count; // null slots are counted
 				if (array) {
-					RegisterArrayStrings(array.get(), saveInterface);
+					array->SaveStrings(saveInterface);
 				}
 			}
 			arrayCount = count;
