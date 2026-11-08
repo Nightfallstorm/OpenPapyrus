@@ -185,37 +185,12 @@ namespace
 	}
 }
 
-namespace
-{
-	// Same locking as the message queues' own Push/Pop: CAS 0 -> 1 to acquire, 1 -> 0 to release
-	class MessageQueueLockGuard
-	{
-	public:
-		explicit MessageQueueLockGuard(volatile std::uint32_t& a_lock) :
-			lock(reinterpret_cast<volatile long*>(&a_lock))
-		{
-			while (_InterlockedCompareExchange(lock, 1, 0) != 0) {
-				_mm_pause();
-			}
-		}
-
-		~MessageQueueLockGuard() { _InterlockedCompareExchange(lock, 0, 1); }
-
-		MessageQueueLockGuard(const MessageQueueLockGuard&) = delete;
-
-		MessageQueueLockGuard& operator=(const MessageQueueLockGuard&) = delete;
-
-	private:
-		volatile long* lock;
-	};
-}
-
 namespace Source::BSScript::Internal
 {
 	VirtualMachine::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
 		IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface) :
 		errorLogger(a_errorLogger), memoryPagePolicy(a_memoryPagePolicy), handlePolicy(a_handlePolicy), objectBindPolicy(a_objectBindPolicy), freezeQuery(a_freezeQuery),
-		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface), linker(LinkerProcessor(errorLogger, &objectTypeMap))
+		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface), linker(LinkerProcessor(errorLogger, &objectTypeMap)), funcMsgQueue(&funcMsgPool)
 	{
 		// Potential overkill, but clearing all lists/maps/etc. just in case
 		{
@@ -239,23 +214,6 @@ namespace Source::BSScript::Internal
 			sinks.clear();
 		}
 
-		// --- TODO: These require real VTables, and CLIB-NG does not implement the VFuncs so we must do hacky workarounds for now ----
-		auto BSTCommonLLMessageQueueVtblAddr = REL::VariantID(302431, 252617, 0x18e2058);
-
-		const auto funcMsgQueuePtr = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
-		*(reinterpret_cast<void**>(&funcMsgQueue)) = REL::Relocation<void*>(REL::Offset(BSTCommonLLMessageQueueVtblAddr.offset())).get();
-		funcMsgQueuePtr->lock = 0;
-		funcMsgQueuePtr->freeList = &funcMsgPool;
-		funcMsgQueuePtr->head = nullptr;
-		funcMsgQueuePtr->tail = &funcMsgQueuePtr->head;
-
-		auto BSTCommonStaticMessageQueueVtblAddr = REL::VariantID(302433, 252629, 0x18e2108);
-		std::memset(&suspendQueue1, 0, sizeof(suspendQueue1));
-		std::memset(&suspendQueue2, 0, sizeof(suspendQueue2));
-		*(reinterpret_cast<void**>(&suspendQueue1)) = REL::Relocation<void*>(REL::Offset(BSTCommonStaticMessageQueueVtblAddr.offset())).get();
-		*(reinterpret_cast<void**>(&suspendQueue2)) = REL::Relocation<void*>(REL::Offset(BSTCommonStaticMessageQueueVtblAddr.offset())).get();
-		// -----------------------------------------------------------------------------
-
 		uiWaitingFunctionMessages = 0;
 		overstressed = false;
 		initialized = false;
@@ -264,9 +222,9 @@ namespace Source::BSScript::Internal
 		scriptCount = 0;
 		arrayCount = 0;
 
-		stacksToResume = reinterpret_cast<BSTCommonStaticMessageQueue<SuspendedStack, 128>*>(&suspendQueue1);
+		stacksToResume = &suspendQueue1;
 		stacksToResumeOverflow = &overflowSuspendArray1;
-		stacksToSuspend = reinterpret_cast<BSTCommonStaticMessageQueue<SuspendedStack, 128>*>(&suspendQueue2);
+		stacksToSuspend = &suspendQueue2;
 		stacksToSuspendOverflow = &overflowSuspendArray2;
 
 		writableStringTable.indexSize = StringIndexSize::kLarge; // Table fully 0-initialized, outside of this
@@ -1361,362 +1319,8 @@ namespace Source::BSScript::Internal
 		this->RemoveEventSink(statsEventSink);
 	}
 
-
-	// sub_14126b510 body - writes one ArrayInfo record: save id, element kind, element class name (object arrays only), length
-	bool VirtualMachine::WriteArrayInfo(SaveStorageWrapper* a_wrapper, Array* a_array)
-	{
-		using ErrorCode = BSStorageDefs::ErrorCode;
-
-		BSFixedString className("");
-		std::uint64_t id = 0;
-		std::uint8_t kind = 0;
-		std::uint32_t length = 0;
-		if (a_array) {
-			id = GetArraySaveID(a_array);
-			const auto& elementType = a_array->type_info();
-			kind = static_cast<std::uint8_t>(elementType.GetUnmangledRawType());
-			if (elementType.IsObject()) {
-				className = elementType.GetTypeInfo()->name;
-			}
-			length = a_array->size();
-		}
-
-		bool ok = a_wrapper->WriteValue(id) == ErrorCode::kSuccess && a_wrapper->WriteValue(kind) == ErrorCode::kSuccess;
-		if (kind == 1) {
-			ok = ok && GetWritableStringTable()->WriteStringIndex(a_wrapper, className);
-		}
-		ok = ok && a_wrapper->WriteValue(length) == ErrorCode::kSuccess;
-
-		if (!ok) {
-			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-
-			char message[0x400];
-			std::snprintf(message, sizeof(message), "Failed to write array table entry for array 0x%X to save game", static_cast<unsigned>(id));
-			FormatAndPostMessage(message, Severity::kError);
-		}
-		return ok;
-	}
-
-	// sub_141267620 - section 3, part 2: the array table (count, then one record per array)
-	bool VirtualMachine::WriteArrayTable(SaveStorageWrapper* a_wrapper)
-	{
-		const auto fail = [this] {
-			FormatAndPostMessage("Unable to write array table to save game", Severity::kError);
-			return false;
-		};
-
-		if (a_wrapper->WriteValue(arrayCount) != BSStorageDefs::ErrorCode::kSuccess) {
-			// inlined Write<u32>
-			return fail();
-		}
-
-		for (auto& array : arrays) {
-			if (!WriteArrayInfo(a_wrapper, array.get())) {
-				return fail();
-			}
-		}
-		return true;
-	}
-
-	// sub_141267cc0 + sub_141270960 - section 3, part 3: the stack table (next stack id, count, then [stack id][waiting on latent] per running stack)
-	bool VirtualMachine::WriteStackTable(SaveStorageWrapper* a_wrapper)
-	{
-		using ErrorCode = BSStorageDefs::ErrorCode;
-
-		const auto fail = [this] {
-			FormatAndPostMessage("Unable to write stack table to save game", Severity::kError);
-			return false;
-		};
-
-		if (a_wrapper->WriteValue(nextStackID) != ErrorCode::kSuccess) {
-			// inlined Write<u32>
-			return fail();
-		}
-		if (a_wrapper->WriteValue(allRunningStacks.size()) != ErrorCode::kSuccess) {
-			// sub_1402a5010
-			return fail();
-		}
-
-		for (const auto& [stackID, stack] : allRunningStacks) {
-			bool ok = a_wrapper->WriteValue(stackID) == ErrorCode::kSuccess; // the id (u32)
-			ok = ok && a_wrapper->WriteValue(static_cast<std::uint8_t>(IsWaitingOnLatent(stackID) ? 1 : 0)) == ErrorCode::kSuccess;
-			if (!ok) {
-				TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-
-				char message[0x400];
-				std::snprintf(message, sizeof(message), "Failed to write stack table entry for stack %u to save game", static_cast<unsigned>(stackID));
-				FormatAndPostMessage(message, Severity::kError);
-				return fail(); // the original posts the entry message, then the table message
-			}
-		}
-		return true;
-	}
-
-
-	// closure state of sub_141277a40, layout must match until that function is ported
-	struct ObjectWriteContext
-	{
-		BSStorage* storage;                  // 00
-		IObjectHandlePolicy* handlePolicy;   // 08
-		IVMSaveLoadInterface* saveInterface; // 10
-		VirtualMachine* vm;                  // 18
-		VMHandle handle;                     // 20
-		bool ok;                             // 28
-	};
-
-	static_assert(sizeof(ObjectWriteContext) == 0x30);
-
-	// sub_141233b70 - writes the body of a null object: zero flag, the empty state name, three zero u32 fields
-	static bool WriteNullObjectBody(BSStorage* a_storage, IVMSaveLoadInterface* a_saveInterface)
-	{
-		using ErrorCode = BSStorageDefs::ErrorCode;
-
-		return a_storage->WriteValue(std::uint8_t{ 0 }) == ErrorCode::kSuccess &&
-		       a_saveInterface->GetWritableStringTable()->WriteStringIndex(a_storage, BSFixedString("")) && // QEmptyString_14019A900, the interned empty string
-		       a_storage->WriteValue(std::uint32_t{ 0 }) == ErrorCode::kSuccess &&
-		       a_storage->WriteValue(std::uint32_t{ 0 }) == ErrorCode::kSuccess &&
-		       a_storage->WriteValue(std::uint32_t{ 0 }) == ErrorCode::kSuccess;
-	}
-
-	// sub_141233830 - writes the object body: flags, state name, remaining property count, the owning stack id (when locked), then the member variables
-	static bool WriteObjectBody(Object* a_object, BSStorage* a_storage, IVMSaveLoadInterface* a_saveInterface, VirtualMachine* a_vm)
-	{
-		using ErrorCode = BSStorageDefs::ErrorCode;
-
-		const auto owningStack = a_object->GetOwningStack();
-		std::uint8_t flags = 0;
-		if (a_object->constructed) flags |= 0x01;
-		if (a_object->valid) flags |= 0x02;
-		if (owningStack) flags |= 0x04;
-		if (a_object->initialized) flags |= 0x08;
-		if (a_object->IsPendingReset()) flags |= 0x10;
-
-		const auto handleName = [&a_object] {
-			BSFixedString name;
-			Object::ObjectHandleRef::GetHandlePolicy()->ConvertHandleToString(a_object->handleRef._handle, name);
-			return name;
-		};
-
-		bool ok = a_storage->WriteValue(flags) == ErrorCode::kSuccess &&
-		          a_saveInterface->GetWritableStringTable()->WriteStringIndex(a_storage, a_object->currentState) &&
-		          a_storage->WriteValue(a_object->remainingPropsToInit) == ErrorCode::kSuccess;
-		if (owningStack) {
-			ok = ok && a_storage->WriteValue(owningStack->stackID) == ErrorCode::kSuccess;
-		}
-
-		if (!ok) {
-			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-
-			char message[0x400];
-			std::snprintf(message, sizeof(message), "Failed to write basic script data for %s attached to %s", a_object->type->name.c_str(), handleName().c_str());
-			a_vm->FormatAndPostMessage(message, ErrorLogger::Severity::kError);
-			return false;
-		}
-
-		if (!a_object->constructed) {
-			return a_storage->WriteValue(std::uint32_t{ 0 }) == ErrorCode::kSuccess;
-		}
-
-		const std::uint32_t count = a_object->type->GetTotalNumVariables();
-		if (a_storage->WriteValue(count) != ErrorCode::kSuccess) {
-			return false; // no message in the original
-		}
-
-		for (std::uint32_t i = 0; i < count; ++i) {
-			if (!a_object->variables[i].SaveToStorage(a_storage, a_saveInterface) /*CALL(0x1236190, bool, Variable*, BSStorage*, IVMSaveLoadInterface*)(&a_object->variables[i], a_storage, a_saveInterface)*/) {
-				// sub_141236190
-				ObjectTypeInfo::VariableInfo variable;
-				variable.name = "<unknown variable>";
-				a_object->type->LookupMemberVariable(variable, i); // GetMemberVariableNameByIndex_141238320
-
-				char message[0x400];
-				std::snprintf(message, sizeof(message), "Failed to write variable %s on script %s attached to %s to save game",
-					variable.name.c_str(), a_object->type->name.c_str(), handleName().c_str());
-				a_vm->FormatAndPostMessage(message, ErrorLogger::Severity::kError);
-				return false;
-			}
-		}
-		return true;
-	}
-
-	// sub_141277a40 - writes one object record: its save id, then its body; a null object gets the null record
-	static void WriteObject(ObjectWriteContext* a_context, Object* a_object)
-	{
-		using ErrorCode = BSStorageDefs::ErrorCode;
-
-		if (!a_object) {
-			bool ok = a_context->ok && a_context->storage->WriteValue(std::uint32_t{ 0 }) == ErrorCode::kSuccess;
-			ok = ok && WriteNullObjectBody(a_context->storage, a_context->saveInterface); // CALL(0x1233B70, bool, BSStorage*, IVMSaveLoadInterface*)(a_context->storage, a_context->saveInterface);  // sub_141233b70
-			a_context->ok = ok;
-			a_context->vm->FormatAndPostMessage(
-				ok ? "Null object written to save game" : "Failed to write Null object to save game",
-				ok ? ErrorLogger::Severity::kWarning : ErrorLogger::Severity::kError);
-			return;
-		}
-
-		const std::uint64_t id = a_context->saveInterface->GetObjectSaveID(a_object);
-		bool ok = a_context->ok && a_context->storage->WriteValue(id) == ErrorCode::kSuccess;              // sub_140c38a90
-		ok = ok && WriteObjectBody(a_object, a_context->storage, a_context->saveInterface, a_context->vm); // CALL(0x1233830, bool, Object*, BSStorage*, IVMSaveLoadInterface*, VirtualMachine*)(a_object, a_context->storage, a_context->saveInterface, a_context->vm);  // sub_141233830, the object body
-		a_context->ok = ok;
-
-		if (!ok) {
-			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-
-			BSFixedString typeName("<unknown>");
-			if (const BSTSmartPointer<ObjectTypeInfo> type = a_object->type) {
-				typeName = type->name;
-			}
-			BSFixedString handleName;
-			a_context->handlePolicy->ConvertHandleToString(a_context->handle, handleName);
-
-			char message[0x400];
-			std::snprintf(message, sizeof(message), "Failed to write script %s attached to %s to save game", typeName.c_str(), handleName.c_str());
-			a_context->vm->FormatAndPostMessage(message, ErrorLogger::Severity::kError);
-		}
-	}
-
-	// sub_141268570 - section 3, part 4: object data (variables) of every attached script, then of every detached object
-	bool VirtualMachine::WriteObjects(SaveStorageWrapper* a_wrapper)
-	{
-		const auto fail = [this] {
-			FormatAndPostMessage("Unable to write objects to save game", Severity::kError);
-			return false;
-		};
-
-		bool ok = true;
-		for (auto& [handle, scripts] : attachedScripts) {
-			ObjectWriteContext context{ a_wrapper, handlePolicy, this, this, handle, true };
-			for (auto& script : scripts) {
-				WriteObject(&context, script.get()); // CALL(0x1277A40, void, ObjectWriteContext*, Object*)(&context, script.get());  // sub_141277a40, get() strips the flag bit
-				if (!context.ok) {
-					break;
-				}
-			}
-
-			ok = ok && context.ok;
-			if (!ok) {
-				break;
-			}
-		}
-		if (!ok) {
-			return fail();
-		}
-
-		ObjectWriteContext detachedContext{ a_wrapper, handlePolicy, this, this, handlePolicy->EmptyHandle(), true };
-		for (auto& object : objectsAwaitingCleanup) {
-			WriteObject(&detachedContext, object.get()); // CALL(0x1277A40, void, ObjectWriteContext*, Object*)(&detachedContext, object.get());
-			if (!detachedContext.ok) {
-				return fail();
-			}
-		}
-		return true;
-	}
-
-	// sub_14126b8b0 body - writes one array record: save id then body; a null array gets the null record
-	// sub_14126b8b0 body + sub_141242130 - writes one array record: save id then its elements; a null array gets the null record
-	bool VirtualMachine::WriteArray(SaveStorageWrapper* a_wrapper, Array* a_array)
-	{
-		using ErrorCode = BSStorageDefs::ErrorCode;
-
-		if (!a_array) {
-			const bool ok = a_wrapper->WriteValue(std::uint32_t{ 0 }) == ErrorCode::kSuccess; // sub_141242200 is just `return 1`, a null array has no body
-			FormatAndPostMessage(
-				ok ? "Null array written to save game" : "Failed to write Null array to save game",
-				ok ? Severity::kWarning : Severity::kError);
-			return ok;
-		}
-
-		const std::uint64_t id = GetArraySaveID(a_array);
-		bool ok = a_wrapper->WriteValue(id) == ErrorCode::kSuccess;
-
-		// Array::Save_141242130
-		for (std::uint32_t i = 0; ok && i < a_array->size(); ++i) {
-			if (!(*a_array)[i].SaveToStorage(a_wrapper, this)) {
-				char message[0x400];
-				std::snprintf(message, sizeof(message), "Failed to write element %u on array 0x%X to save game", i, static_cast<unsigned>(id));
-				FormatAndPostMessage(message, Severity::kError);
-				ok = false;
-			}
-		}
-
-		if (!ok) {
-			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-
-			char message[0x400];
-			std::snprintf(message, sizeof(message), "Failed to write array 0x%08X to save game", static_cast<unsigned>(id));
-			FormatAndPostMessage(message, Severity::kError);
-		}
-		return ok;
-	}
-
-	// sub_141268a70 - section 3, part 5: the element data of every array
-	bool VirtualMachine::WriteArrays(SaveStorageWrapper* a_wrapper)
-	{
-		for (auto& array : arrays) {
-			if (!WriteArray(a_wrapper, array.get())) {
-				FormatAndPostMessage("Unable to write arrays to save game", Severity::kError);
-				return false;
-			}
-		}
-		return true;
-	}
-
-
-	// sub_141268d80 - section 3, part 6: the saved data of every running stack
-	bool VirtualMachine::WriteStacks(SaveStorageWrapper* a_wrapper)
-	{
-		for (auto& [stackID, stack] : allRunningStacks) {
-			if (!WriteStack(a_wrapper, stackID, stack.get())) {
-				FormatAndPostMessage("Unable to write stacks to save game", Severity::kError);
-				return false;
-			}
-		}
-		return true;
-	}
-
-
-	std::uint64_t VirtualMachine::GetObjectSaveID(Object* a_obj) { return reinterpret_cast<std::uint64_t>(a_obj); }
 	void VirtualMachine::Unk_09() {} // nullsub
-
-	bool VirtualMachine::GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out)
-	{
-		BSSpinLockGuard guard(objectLock);
-		a_out = nullptr;
-		if (objectTable.contains(a_handle)) {
-			a_out = objectTable.find(a_handle)->second;
-			return true;
-		}
-		return false;
-	}
-
-	std::uint64_t VirtualMachine::GetArraySaveID(Array* a_array) { return reinterpret_cast<std::uint64_t>(a_array); }
 	void VirtualMachine::Unk_0C() {} // nullsub
-
-	bool VirtualMachine::GetSavedArray(const VMHandle a_handle, BSTSmartPointer<Array>& a_out)
-	{
-		BSSpinLockGuard guard(objectLock);
-		a_out = nullptr;
-		if (arrayTable.contains(a_handle)) {
-			a_out = arrayTable.find(a_handle)->second;
-			return true;
-		}
-		return false;
-	}
-
-	// DIVERGENCE: Save Game version is always assumed to be the current format (version 6)
-	bool VirtualMachine::ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle)
-	{
-		a_outHandle = 0;
-
-		// SE save games
-		std::uint64_t handle = 0;
-		if (a_wrapper->ReadValue(handle) != BSStorageDefs::ErrorCode::kSuccess) {
-			return false;
-		}
-		a_outHandle = handle;
-
-		return true;
-	}
 
 	bool VirtualMachine::GetStackByID(VMStackID a_stackID, BSTSmartPointer<Stack>& a_out)
 	{
@@ -1741,16 +1345,6 @@ namespace Source::BSScript::Internal
 	}
 
 	ReadableTypeTable** VirtualMachine::GetReadableTypeTable() { return &readableTypeTable; }
-
-	bool VirtualMachine::CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet)
-	{
-		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk15);
-
-		const auto tasklet = reinterpret_cast<RE::BSScript::Internal::CodeTasklet*>(new CodeTasklet(a_stack, this, errorLogger));
-		a_outTasklet = BSTSmartPointer(tasklet);
-		return true;
-	}
-
 
 	bool VirtualMachine::GetPropertyInfo(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const char* a_propertyName, BSTSmartPointer<ObjectTypeInfo>& a_outType, PropertyTypeInfo& a_outInfo)
 	{
@@ -1876,9 +1470,7 @@ namespace Source::BSScript::Internal
 		functionMessage.stack = a_stack;
 		functionMessage.funcQuery = a_query;
 
-		// TODO: Simplify when funcMsgQueue properly setup
-		auto* realFuncMsgQueue = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
-		bool pushed = realFuncMsgQueue->Push(&functionMessage);
+		bool pushed = funcMsgQueue.Push(&functionMessage);
 
 		if (!pushed) {
 			overflowFuncMsgs.push_back(functionMessage);
@@ -1905,9 +1497,7 @@ namespace Source::BSScript::Internal
 		functionMessage.stack = a_stack;
 		functionMessage.funcQuery = nullptr;
 
-		// TODO: Simplify when funcMsgQueue properly setup
-		auto* realFuncMsgQueue = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
-		bool pushed = realFuncMsgQueue->Push(&functionMessage);
+		bool pushed = funcMsgQueue.Push(&functionMessage);
 
 		if (!pushed) {
 			overflowFuncMsgs.push_back(functionMessage);
@@ -2579,7 +2169,7 @@ namespace Source::BSScript::Internal
 
 		{
 			BSSpinLockGuard guard(suspendQueueLock);
-			a_suspendedStacksCount = stacksToSuspendOverflow->size() + stacksToSuspend->numEntries + stacksToResume->numEntries + stacksToResumeOverflow->size();
+			a_suspendedStacksCount = stacksToSuspendOverflow->size() + stacksToSuspend->size() + stacksToResume->size() + stacksToResumeOverflow->size();
 
 			const auto currentStacksToResume = stacksToSuspend;
 			const auto currentStacksToResumeOverFlow = stacksToSuspendOverflow;
@@ -2634,7 +2224,7 @@ namespace Source::BSScript::Internal
 
 			// Original re-takes the lock first, then evaluates the budget/overstress check and pops inside it
 			BSSpinLockGuard guard(suspendQueueLock);
-			if (!overstressed || stacksToResume->numEntries == 0) {
+			if (!overstressed || stacksToResume->size() == 0) {
 				continueProcessing = elapsedMicroseconds() <= totalBudgetMicroseconds;
 			} else {
 				// Overstressed VM only counts budget from the moment of non-overstressed and/or empty `stacksToResume`; keep going
@@ -2721,7 +2311,7 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard funcQueueGuard(funcQueueLock);
 
 		const auto runningStacks = allRunningStacks.size();
-		const auto suspendedStacks = stacksToSuspend->numEntries + stacksToSuspendOverflow->size() + stacksToResume->numEntries + stacksToResumeOverflow->size();
+		const auto suspendedStacks = stacksToSuspend->size() + stacksToSuspendOverflow->size() + stacksToResume->size() + stacksToResumeOverflow->size();
 
 		return suspendedStacks + waitingLatentReturns.size() + frozenStacksCount + uiWaitingFunctionMessages >= runningStacks;
 	}
@@ -2729,8 +2319,7 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::PopNextFunctionMessage(FunctionMessage& a_functionMessage)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		const auto funcMsgQueuePtr = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
-		bool popped = funcMsgQueuePtr->TryPop(&a_functionMessage);
+		bool popped = funcMsgQueue.TryPop(&a_functionMessage);
 
 		if (popped) {
 			uiWaitingFunctionMessages--;

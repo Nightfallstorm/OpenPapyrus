@@ -1,7 +1,6 @@
 #include "Util.h"
 
 #include "Internal/ScriptFunction.h"
-#include "reference/Stub.h"
 #include "reference/TLSTaskFlagGuard.h"
 
 #undef GetObject
@@ -164,107 +163,6 @@ namespace Source::BSScript
 		va_end(args);
 
 		a_logger->PostErrorImpl(message, a_severity);
-	}
-
-	// TODO: Could be part of `Variable`/`TypeInfo` instead of here in utils
-	bool FormatTypeName(const RE::BSScript::TypeInfo& a_type, RE::BSFixedString& a_outTypeName)
-	{
-		switch (a_type.GetUnmangledRawType()) {
-		case RE::BSScript::TypeInfo::RawType::kNone:
-		{
-			a_outTypeName = "None";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kObject:
-		{
-			auto typeInfo = a_type.GetTypeInfo();
-			if (typeInfo != nullptr) {
-				a_outTypeName = typeInfo->name;
-			} else {
-				a_outTypeName = "<bad_type>";
-			}
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kString:
-		{
-			a_outTypeName = "String";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kInt:
-		{
-			a_outTypeName = "Int";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kFloat:
-		{
-			a_outTypeName = "Float";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kBool:
-		{
-			a_outTypeName = "Bool";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kNoneArray:
-		{
-			a_outTypeName = "<bad_type>";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kObjectArray:
-		{
-			auto typeInfo = a_type.GetTypeInfo();
-			if (typeInfo != nullptr) {
-				a_outTypeName = typeInfo->name;
-			} else {
-				a_outTypeName = "<bad_type>";
-			}
-			a_outTypeName = std::string(a_outTypeName) + "[]";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kStringArray:
-		{
-			a_outTypeName = "String[]";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kIntArray:
-		{
-			a_outTypeName = "Int[]";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kFloatArray:
-		{
-			a_outTypeName = "Float[]";
-			return true;
-			break;
-		}
-		case RE::BSScript::TypeInfo::RawType::kBoolArray:
-		{
-			a_outTypeName = "Bool[]";
-			return true;
-			break;
-		}
-		default:
-		{
-			a_outTypeName = "<bad_type>";
-			return false;
-			break;
-		}
-		}
-	}
-
-	bool FormatVariableTypeName(const RE::BSScript::Variable& a_variable, RE::BSFixedString& a_outTypeName)
-	{
-		return FormatTypeName(a_variable.GetType(), a_outTypeName);
 	}
 
 	namespace

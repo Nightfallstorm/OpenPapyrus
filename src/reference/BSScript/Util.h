@@ -16,10 +16,6 @@ namespace Source::BSScript
 
 	void FormatAndPostErrorNoStack(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...);
 
-	bool FormatVariableTypeName(const RE::BSScript::Variable& a_variable, RE::BSFixedString& a_outTypeName);
-
-	bool FormatTypeName(const RE::BSScript::TypeInfo& a_type, RE::BSFixedString& a_outTypeName);
-
 	/* 0x1236A10
 	 * This differs from Vanilla Skyrim in the following ways:
 	 * - VM passed as additional arg (Vanilla Skyrim invokes hardcoded SkyrimScript::HandlePolicy singleton directly, we route through VM for flexibility)

@@ -458,15 +458,15 @@ namespace Source::BSScript::Internal
 		BSTArray<BSTSmartPointer<ObjectTypeInfo> > typesToUnload;                                        // 01E8
 		mutable BSSpinLock funcQueueLock;                                                                // 0200
 		BSTStaticFreeList<FunctionMessage, 1024> funcMsgPool;                                            // 0208
-		void* funcMsgQueue[0x5]{};                                                                       // 8220 - TODO: Proper type requires proper VFuncs
+		BSTCommonLLMessageQueue<FunctionMessage> funcMsgQueue;                                           // 8220
 		BSTArray<FunctionMessage> overflowFuncMsgs;                                                      // 8248
 		BSTArray<CodeTasklet*> vmTasks;                                                                  // 8260
 		std::uint32_t uiWaitingFunctionMessages{ 0 };                                                    // 8278
 		bool overstressed{ false };                                                                      // 827C
 		bool initialized{ false };                                                                       // 827D
 		std::uint16_t pad827E{};                                                                         // 827E
-		void* suspendQueue1[0x104]{};                                                                    // 8280 - TODO: Proper type requires proper VFuncs
-		void* suspendQueue2[0x104]{};                                                                    // 8AA0 - TODO: Proper type requires proper VFuncs
+		BSTCommonStaticMessageQueue<SuspendedStack, 128> suspendQueue1;                                  // 8280
+		BSTCommonStaticMessageQueue<SuspendedStack, 128> suspendQueue2;                                  // 8AA0
 		BSTArray<SuspendedStack> overflowSuspendArray1;                                                  // 92C0
 		BSTArray<SuspendedStack> overflowSuspendArray2;                                                  // 92D8
 		mutable BSSpinLock suspendQueueLock;                                                             // 92F0
@@ -505,7 +505,7 @@ namespace Source::BSScript::Internal
 		WritableStringTable writableStringTable{};                                                       // 94D8 - Created/Used only while saving
 		ReadableStringTable readableStringTable{};                                                       // 94F0 - Created/Used only while loading a save
 		BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* writeableTypeTable{ nullptr }; // 9508 - Created/Used only while saving
-		ReadableTypeTable* readableTypeTable{ nullptr };                                                 // 9510 - Created/Used only while loading a save - TODO: Likely also scrap hasp map, verify
+		ReadableTypeTable* readableTypeTable{ nullptr };                                                 // 9510 - Created/Used only while loading a save
 	};
 
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");

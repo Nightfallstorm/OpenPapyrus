@@ -2,34 +2,12 @@
 
 #include <utility>
 
-#include "RawFuncCallQuery.h"
-#include "reference/TLSTaskFlagGuard.h"
 #include "reference/BSScript/Util.h"
 
 // TODO: Deduplicate
 namespace
 {
-	// Same locking as the message queues' own Push/Pop: CAS 0 -> 1 to acquire, 1 -> 0 to release
-	class MessageQueueLockGuard
-	{
-	public:
-		explicit MessageQueueLockGuard(volatile std::uint32_t& a_lock) :
-			lock(reinterpret_cast<volatile long*>(&a_lock))
-		{
-			while (_InterlockedCompareExchange(lock, 1, 0) != 0) {
-				_mm_pause();
-			}
-		}
 
-		~MessageQueueLockGuard() { _InterlockedCompareExchange(lock, 0, 1); }
-
-		MessageQueueLockGuard(const MessageQueueLockGuard&) = delete;
-
-		MessageQueueLockGuard& operator=(const MessageQueueLockGuard&) = delete;
-
-	private:
-		volatile long* lock;
-	};
 }
 
 #undef GetObject
@@ -51,33 +29,21 @@ namespace Source::BSScript::Internal
 
 		// sub_14126b390 followed by the matching overflow array
 		const auto dumpSuspendQueue = [&](BSTCommonStaticMessageQueue<SuspendedStack, 128>& a_queue, BSTArray<SuspendedStack>& a_overflow) {
-			{
-				MessageQueueLockGuard queueGuard(a_queue.lock);
-
-				auto* entries = reinterpret_cast<SuspendedStack*>(a_queue.queueBuffer);
-				std::uint32_t index = a_queue.popIdx;
-				for (std::uint32_t remaining = a_queue.numEntries; remaining > 0; --remaining) {
-					dumpIfPending(entries[index].stack.get(), entries[index].funcCallQuery);
-					index = (index + 1) & 0x7f;
-				}
+			for (auto& [stack, funcCallQuery] : a_queue.Locked()) {
+				dumpIfPending(stack.get(), funcCallQuery);
 			}
 
-			for (auto& suspended : a_overflow) {
-				dumpIfPending(suspended.stack.get(), suspended.funcCallQuery);
+			for (auto& [stack, funcCallQuery] : a_overflow) {
+				dumpIfPending(stack.get(), funcCallQuery);
 			}
 		};
 
 		{
 			BSSpinLockGuard queueGuard(funcQueueLock);
 
-			auto* queue = reinterpret_cast<BSTCommonLLMessageQueue<FunctionMessage>*>(&funcMsgQueue);
-			{
-				MessageQueueLockGuard listGuard(queue->lock);
-				for (auto* node = queue->head; node != nullptr; node = node->next) {
-					auto& message = *reinterpret_cast<FunctionMessage*>(node->elem);
-					if (message.type == FunctionMessage::Type::kCall) {
-						dumpIfPending(message.stack.get(), message.funcQuery);
-					}
+			for (auto& message : funcMsgQueue.Locked()) {
+				if (message.type == FunctionMessage::Type::kCall) {
+					dumpIfPending(message.stack.get(), message.funcQuery);
 				}
 			}
 

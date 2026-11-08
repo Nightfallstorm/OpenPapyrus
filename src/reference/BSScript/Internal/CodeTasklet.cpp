@@ -936,11 +936,9 @@ namespace Source::BSScript::Internal
 		}
 
 		// Only reached on failure
-		BSFixedString sourceTypeName;
-		BSFixedString destinationTypeName;
-		FormatVariableTypeName(sourceVar, sourceTypeName);
-		FormatVariableTypeName(varWithTargetType, destinationTypeName);
-		FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Cannot cast from %s to %s", sourceTypeName.c_str(), destinationTypeName.c_str());
+		FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Cannot cast from %s to %s",
+			sourceVar.GetType().TypeAsString().c_str(), varWithTargetType.GetType().TypeAsString().c_str()
+			);
 		return a_result;
 	}
 
