@@ -249,9 +249,9 @@ namespace Source::BSScript::Internal
 
 		ReadableStringTable* GetReadableStringTable() override;
 
-		BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo> >** GetWritableTypeTable() override;
+		WritableTypeTable* GetWritableTypeTable() override;
 
-		const BSTScrapHashMap<BSFixedString, BSTSmartPointer<RE::BSScript::ObjectTypeInfo> >** GetWritableTypeTable2() override;
+		const WritableTypeTable* GetWritableTypeTable2() override;
 
 		ReadableTypeTable** GetReadableTypeTable() override;
 
@@ -389,10 +389,6 @@ namespace Source::BSScript::Internal
 
 		bool ReadObjects(LoadStorageWrapper* a_storage, std::uint32_t a_objectCount, bool* a_bLoadOk, std::set<VMStackID>& a_pendingResetOwners);
 
-		bool ReadObjectBody(Object* a_object, LoadStorageWrapper* a_storage, bool* a_bObjectOk, VMStackID* a_ownerStackID);
-
-		bool GetSavedVariableMap(const BSFixedString& a_typeName, BSScrapArray<std::uint32_t>& a_out);
-
 		bool FillSavedVariableMap(const BSFixedString& a_typeName, BSScrapArray<std::uint32_t>& a_out, std::size_t a_depth = 0);
 
 		bool ReadArrays(LoadStorageWrapper* a_storage, std::uint32_t a_arrayCount, bool* a_bLoadOk);
@@ -504,7 +500,7 @@ namespace Source::BSScript::Internal
 		std::uint32_t                                                     arrayCount{ 0 };                                   // 94D0 - number of arrays
 		WritableStringTable                                               writableStringTable{};                             // 94D8 - Created/Used only while saving
 		ReadableStringTable                                               readableStringTable{};                             // 94F0 - Created/Used only while loading a save
-		BSTScrapHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* writeableTypeTable{ nullptr };                     // 9508 - Created/Used only while saving
+		WritableTypeTable writeableTypeTable{};                     // 9508 - Created/Used only while saving
 		ReadableTypeTable*                                                readableTypeTable{ nullptr };                      // 9510 - Created/Used only while loading a save
 	};
 
