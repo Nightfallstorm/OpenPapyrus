@@ -30,10 +30,6 @@ namespace hook
 				a_savePatcherInterface
 			);
 
-#ifdef STRICT_VM_ACCESS
-			trappedVM = vm;
-#endif
-
 
 			// NOTE: Testing has shown, in vanilla Skyrim at least with a few seconds of scripts running, this only requires a valid `IVirtualMachine`* instance
 			// VirtualMachine implements IVMSaveLoad/Object/Debug interface, and StatsEvent etc. Those are *not* required to
@@ -89,7 +85,8 @@ namespace hook
 	struct VirtualMachineSetWaitingOnLatentHook
 	{
 		// `SetWaitingOnLatent` called as part of `NativeFunctionBase` for latent vanilla functions
-		// Capturing here means we get (AFAIK) 100% coverage on all VM logic
+		// Capturing here means we get (AFAIK) 100% coverage on all VM logic, minus save/load logic
+		// NOTE: This does not capture SKSE native latent functions, as those touch the VM directly
 		static void thunk(Source::BSScript::Internal::VirtualMachine* a_vm, RE::VMStackID a_stackID)
 		{
 			return a_vm->SetWaitingForLatent(a_stackID);
