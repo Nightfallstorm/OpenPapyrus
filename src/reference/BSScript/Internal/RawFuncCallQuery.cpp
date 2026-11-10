@@ -8,6 +8,7 @@ namespace Source::BSScript::Internal
 		callType(a_callType), objType(a_objType), name(std::move(name)), self(a_self)
 	{
 		args.clear();
+		args.reserve(a_args.size());
 		for (const auto& arg : a_args) {
 			args.push_back(arg);
 		}

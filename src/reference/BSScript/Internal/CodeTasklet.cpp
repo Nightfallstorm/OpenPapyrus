@@ -1217,10 +1217,11 @@ namespace Source::BSScript::Internal
 				const auto leftString = leftVar.GetString();
 				const auto rightString = rightVar.GetString();
 
-				// TODO: Would this leak? Validate and check
-				const auto combinedString = std::string(leftString) + std::string(rightString);
-
-				destinationVar.SetString(combinedString);
+				std::string combined;
+				combined.reserve(leftString.size() + rightString.size());
+				combined.append(leftString);
+				combined.append(rightString);
+				destinationVar.SetString(combined);
 
 				StoreVariable(destinationArg, destinationVar, false, false, 0);
 			}
@@ -1347,10 +1348,8 @@ namespace Source::BSScript::Internal
 			resolved = GetVarFromArray(*outArray, arrayIndex, outArrayElement);
 
 			if (resolved && outArrayElement != nullptr) {
-				// TODO: BSSpinLockGuard
-				outArray->GetArray()->getLock().Lock();
+				BSSpinLockGuard guard(outArray->GetArray()->getLock());
 				CastAndStoreVariable(destinationArg, *outArrayElement);
-				outArray->GetArray()->getLock().Unlock();
 			}
 		}
 	}
@@ -1412,45 +1411,47 @@ namespace Source::BSScript::Internal
 				return;
 			}
 
-			if (outVariablePtr == nullptr || !outVariablePtr->IsArray() || outVariablePtr->GetArray() == nullptr) {
+			if (outVariablePtr == nullptr || !outVariablePtr->IsArray()) {
 				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Variable isn't an array and cannot be searched");
 				return;
 			}
 
-			if (!itemToSearchVar.IsNoneObject() && itemToSearchVar.GetType() != outVariablePtr->GetArray()->type_info()) {
+			if (!itemToSearchVar.IsNoneObject() && itemToSearchVar.GetType() != outVariablePtr->GetType().GetElementTypeOfArray()) {
 				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Type of element to find doesn't match array element type");
 				return;
 			}
 
 			auto array = outVariablePtr->GetArray();
-
-			auto startIndex = startIndexVar.GetSInt();
-
-			if (reverseFind && startIndex == -1) {
-				startIndex = array->size() - 1;
-			}
-
 			std::int32_t foundIndex = -1;
-			if (startIndex < 0 || startIndex >= (int32_t)array->size()) {
-				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Array start index %d is out of range (%d-%u)", startIndex, 0, array->size() - 1);
-			} else {
-				array->getLock().Lock();
+			if (array != nullptr) {
+				auto startIndex = startIndexVar.GetSInt();
 
-				// Find first element that matches `secondVar`, including none if secondVar is none
-				for (int i = startIndex; i < (int32_t)array->size() && i >= 0; reverseFind ? i-- : i++) {
-					const auto& arrayElement = array->operator[](i);
-					auto arrayElementIsNoneObject = arrayElement.IsNoneObject() || (arrayElement.IsObject() && arrayElement.GetObject() == nullptr);
-					if (itemToSearchVar.IsNoneObject() && arrayElementIsNoneObject) {
-						foundIndex = i;
-						break;
-					}
-
-					if (!itemToSearchVar.IsNoneObject() && CompareVariables(arrayElement, itemToSearchVar) == 0) {
-						foundIndex = i;
-						break;
-					}
+				if (reverseFind && startIndex == -1) {
+					startIndex = array->size() - 1;
 				}
-				array->getLock().Unlock();
+
+
+				if (startIndex < 0 || startIndex >= (int32_t)array->size()) {
+					FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Array start index %d is out of range (%d-%u)", startIndex, reverseFind ? -1 : 0, array->size() - 1);
+				} else {
+					array->getLock().Lock();
+
+					// Find first element that matches `secondVar`, including none if secondVar is none
+					for (int i = startIndex; i < (int32_t)array->size() && i >= 0; reverseFind ? i-- : i++) {
+						const auto& arrayElement = array->operator[](i);
+						auto arrayElementIsNoneObject = arrayElement.IsNoneObject() || (arrayElement.IsObject() && arrayElement.GetObject() == nullptr);
+						if (itemToSearchVar.IsNoneObject() && arrayElementIsNoneObject) {
+							foundIndex = i;
+							break;
+						}
+
+						if (!itemToSearchVar.IsNoneObject() && CompareVariables(arrayElement, itemToSearchVar) == 0) {
+							foundIndex = i;
+							break;
+						}
+					}
+					array->getLock().Unlock();
+				}
 			}
 
 			destinationVar.SetSInt(foundIndex);
@@ -1922,7 +1923,7 @@ namespace Source::BSScript::Internal
 			return;
 
 		// TODO: Check if `owningFunction` should always be ScriptFunction. Likely not depending on other RE findings
-		auto topOwningFunction = BSTSmartPointer(reinterpret_cast<ScriptFunction*>(top->owningFunction.get()));
+		const auto topOwningFunction = reinterpret_cast<ScriptFunction*>(top->owningFunction.get());
 
 		if (topOwningFunction != nullptr && topOwningFunction->instructions.instructions != nullptr) {
 			void* instructionsStart = topOwningFunction->instructions.instructions;

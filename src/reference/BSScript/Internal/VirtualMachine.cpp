@@ -75,7 +75,7 @@ namespace
 		bool validArgs = true;
 
 		for (std::uint32_t i = 0; i < expected; ++i) {
-			BSFixedString paramName = "";
+			BSFixedString paramName;
 			TypeInfo      paramType{};
 			a_func->GetParam(i, paramName, paramType);
 
@@ -363,11 +363,9 @@ namespace Source::BSScript::Internal
 		{
 			BSSpinLockGuard guard(runningStacksLock);
 
-			for (const auto& [stackID, stack] : allRunningStacks) {
-				if (stackID == a_stackID) {
-					foundStack = stack;
-					break;
-				}
+			const auto it = allRunningStacks.find(a_stackID);
+			if (it != allRunningStacks.end()) {
+				foundStack = it->second;
 			}
 		}
 
@@ -533,8 +531,9 @@ namespace Source::BSScript::Internal
 	{
 		BSSpinLockGuard typeInfoGuard(typeInfoLock);
 		a_outTypeInfoPtr = nullptr;
-		if (typeIDToObjectType.contains(a_typeID)) {
-			const auto className = typeIDToObjectType.find(a_typeID)->second;
+		const auto it = typeIDToObjectType.find(a_typeID);
+		if (it != typeIDToObjectType.end()) {
+			const auto className = it->second;
 			return GetOrLoadObjectTypeInfoNoLock(className, a_outTypeInfoPtr);
 		}
 
@@ -554,8 +553,9 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard typeInfoGuard(typeInfoLock);
 		BREADCRUMB()
 		a_outTypeInfoPtr = nullptr;
-		if (typeIDToObjectType.contains(a_typeID)) {
-			const auto className = typeIDToObjectType.find(a_typeID)->second;
+		const auto it = typeIDToObjectType.find(a_typeID);
+		if (it != typeIDToObjectType.end()) {
+			const auto className = it->second;
 			return GetObjectTypeInfoNoLock(className, a_outTypeInfoPtr);
 		}
 
@@ -567,8 +567,9 @@ namespace Source::BSScript::Internal
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
 
-		if (objectTypeToTypeID.contains(a_className)) {
-			a_outTypeID = objectTypeToTypeID.find(a_className)->second;
+		const auto it = objectTypeToTypeID.find(a_className);
+		if (it != objectTypeToTypeID.end()) {
+			a_outTypeID = it->second;
 			return true;
 		}
 
@@ -601,9 +602,9 @@ namespace Source::BSScript::Internal
 		}
 
 		// The nearest ancestor that is a registered native type, not only the direct parent
-		for (auto parent = typeInfo->parentTypeInfo; parent != nullptr; parent = parent->parentTypeInfo) {
+		for (auto parent = typeInfo->GetParent(); parent != nullptr; parent = parent->GetParent()) {
 			if (objectTypeToTypeID.contains(parent->name)) {
-				a_outTypeInfoPtr = parent;
+				a_outTypeInfoPtr = BSTSmartPointer(parent);
 				return true;
 			}
 		}
@@ -724,8 +725,9 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard typeGuard(typeInfoLock);
 
 		BSTSmartPointer<ObjectTypeInfo> typeInfo = nullptr;
-		if (objectTypeMap.contains(className) && objectTypeMap.find(className)->second != nullptr) {
-			typeInfo = objectTypeMap.find(className)->second;
+		const auto it = objectTypeMap.find(className);
+		if (it != objectTypeMap.end() && it->second != nullptr) {
+			typeInfo = it->second;
 		} else {
 			auto newTypeInfo = new ObjectTypeInfo(className);
 			typeInfo = BSTSmartPointer(newTypeInfo);
@@ -742,7 +744,8 @@ namespace Source::BSScript::Internal
 		const BSFixedString functionName = a_fnName ? a_fnName : "";
 
 		BSSpinLockGuard guard(typeInfoLock);
-		if (!objectTypeMap.contains(className) || objectTypeMap.find(className)->second == nullptr) {
+		const auto it = objectTypeMap.find(className);
+		if (it == objectTypeMap.end() || it->second == nullptr) {
 			if (stateName.empty()) {
 				FormatAndPostErrorNoStack(errorLogger, Severity::kError, "Type %s does not exist. Function %s in the empty state will not be flagged as callable from tasklets.", className.c_str(), functionName.c_str());
 			} else {
@@ -751,7 +754,7 @@ namespace Source::BSScript::Internal
 			return;
 		}
 
-		const auto typeInfo = objectTypeMap.find(className)->second;
+		const auto typeInfo = it->second;
 
 		BSTSmartPointer<IFunction> outFunc = nullptr;
 
@@ -788,14 +791,25 @@ namespace Source::BSScript::Internal
 		SetCallableFromTasklets1(a_className, nullptr, a_fnName, a_callable);
 	}
 
-	void VirtualMachine::ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor)
+	void VirtualMachine::ForEachBoundObject(const VMHandle a_handle, IForEachScriptObjectFunctor* a_functor)
 	{
 		BSSpinLockGuard guard(attachedScriptsLock);
-		if (!attachedScripts.contains(a_handle)) {
+
+		const auto it = attachedScripts.find(a_handle);
+		if (it == attachedScripts.end()) {
 			return;
 		}
 
-		const auto& attachedObjects = attachedScripts.find(a_handle)->second;
+		const auto& attachedObjects = it->second;
+
+		// A handle with a single script is visited through a pinned copy of its object. The reference keeps it alive, and the visit never touches the array again,
+		// so a visitor that binds or unbinds (moving the inline entry or erasing the array) cannot invalidate the loop. The engine does the same
+		// for size 1 only; larger arrays are iterated in place, so that part stays as-is
+		if (attachedObjects.size() == 1) {
+			const BSTSmartPointer pinned(attachedObjects[0].get());
+			a_functor->Visit(pinned.get());
+			return;
+		}
 
 		auto result = IForEachScriptObjectFunctor::ForEachResult::kContinue;
 		for (const auto& object : attachedObjects) {
@@ -822,17 +836,18 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard guard(attachedScriptsLock);
 
 		// First, discard a_to's stale contents
-		if (attachedScripts.find(a_to) != attachedScripts.end()) {
-			for (auto& script : attachedScripts.find(a_to)->second) {
+		auto it = attachedScripts.find(a_to);
+		if (it != attachedScripts.end()) {
+			for (auto& script : it->second) {
 				if (script.get() != nullptr) {
 					script->ReleaseProperties();
 				}
 			}
-			attachedScripts.erase(a_to);
+			attachedScripts.erase(it);
 		}
 
 		// Second, extract a_from's scripts and move each handle
-		auto it = attachedScripts.find(a_from);
+		it = attachedScripts.find(a_from);
 		if (it != attachedScripts.end()) {
 			auto attachedScriptsToMove = std::move(it->second);
 			for (auto& script : attachedScriptsToMove) {
@@ -854,8 +869,9 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard resetGuard(objectResetLock);
 		BSSpinLockGuard attachedScriptsGuard(attachedScriptsLock);
 
-		if (attachedScripts.find(a_handle) != attachedScripts.end()) {
-			for (auto& script : attachedScripts.find(a_handle)->second) {
+		auto it = attachedScripts.find(a_handle);
+		if (it != attachedScripts.end()) {
+			for (auto& script : it->second) {
 				if (script.get() != nullptr && !script.get()->IsPendingReset()) {
 					script->LockPendingReset();
 					objectsAwaitingReset.emplace_back(script.get());
@@ -869,15 +885,15 @@ namespace Source::BSScript::Internal
 		a_toObjPtr = nullptr;
 
 		// First Pass: Static cast through parent hierarchy
-		auto currentType = a_fromObjPtr->type;
+		auto currentType = a_fromObjPtr->type.get();
 
 		while (currentType != nullptr) {
-			if (currentType == a_toTypeInfoPtr) {
+			if (currentType == a_toTypeInfoPtr.get()) {
 				a_toObjPtr = a_fromObjPtr;
 				return true;
 			}
 
-			currentType = currentType->parentTypeInfo;
+			currentType = currentType->GetParent();
 		}
 
 		// Second Pass: Find a matching object attached to the original object's handle
@@ -917,7 +933,7 @@ namespace Source::BSScript::Internal
 		BSTSmartPointer<ObjectTypeInfo> owningType = nullptr;
 		PropertyTypeInfo                propertyInfo{};
 
-		if (!GetPropertyInfo(a_obj->type, a_propertyName, owningType, propertyInfo)) {
+		if (a_obj->type == nullptr || !a_obj->type->GetPropertyInfo(a_propertyName, owningType, propertyInfo)) {
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "%s does not have a property named %s.", a_obj->type->GetName(), a_propertyName);
 			return false;
 		}
@@ -982,7 +998,7 @@ namespace Source::BSScript::Internal
 		BSTSmartPointer<ObjectTypeInfo> owningType = nullptr;
 		PropertyTypeInfo                propertyInfo{};
 
-		if (!GetPropertyInfo(a_obj->type, a_propertyName, owningType, propertyInfo)) {
+		if (a_obj->type == nullptr || !a_obj->type->GetPropertyInfo(a_propertyName, owningType, propertyInfo)) {
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "%s does not have a property named %s.", a_obj->type->GetName(), a_propertyName);
 			return false;
 		}
@@ -1036,11 +1052,12 @@ namespace Source::BSScript::Internal
 		BSScrapArray<BSTSmartPointer<Object> > targetObjects;
 		{
 			BSSpinLockGuard attachedScriptGuard(attachedScriptsLock);
-			if (!attachedScripts.contains(a_handle)) {
+			auto it = attachedScripts.find(a_handle);
+			if (it == attachedScripts.end()) {
 				return;
 			}
 
-			for (const auto& object : attachedScripts.find(a_handle)->second) {
+			for (const auto& object : it->second) {
 				targetObjects.push_back(BSTSmartPointer(object.get()));
 			}
 		}
@@ -1232,32 +1249,34 @@ namespace Source::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::IsWaitingOnLatent(VMStackID a_stackID) const
+	bool VirtualMachine::IsWaitingOnLatent(const VMStackID a_stackID) const
 	{
 		BSSpinLockGuard guard(runningStacksLock);
-		return std::ranges::any_of(waitingLatentReturns, [a_stackID](const auto& pair) { return pair.first == a_stackID; });
+		return waitingLatentReturns.contains(a_stackID);
 	}
 
 	void VirtualMachine::ReturnFromLatent(VMStackID a_stackID, const Variable& a_val)
 	{
 		BSSpinLockGuard guard(runningStacksLock);
 
-		if (!allRunningStacks.contains(a_stackID)) {
+		auto it = allRunningStacks.find(a_stackID);
+		if (it == allRunningStacks.end()) {
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Received a latent return for stack %d, but stack is no longer running - ignoring.", a_stackID);
 			return;
 		}
 
-		auto stack = allRunningStacks.find(a_stackID)->second;
+		const auto stack = it->second;
 
-		if (!waitingLatentReturns.contains(a_stackID)) {
+		it = waitingLatentReturns.find(a_stackID);
+		if (it == waitingLatentReturns.end()) {
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 			FormatAndPostError(errorLogger, stack.get(), Severity::kError, "Received a latent return for stack %d, but stack is not waiting on a latent - ignoring.", a_stackID);
 			return;
 		}
 
-		auto waitingStack = waitingLatentReturns.find(a_stackID)->second;
-		waitingLatentReturns.erase(a_stackID);
+		auto waitingStack = it->second;
+		waitingLatentReturns.erase(it);
 
 		const auto topFrame = stack->top;
 		const auto previousFrame = topFrame->previousFrame;
@@ -1328,18 +1347,19 @@ namespace Source::BSScript::Internal
 			return false;
 		}
 
-		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectTypeInfo;
+		BSTSmartPointer<ObjectTypeInfo> objectTypeInfo;
 
 		if (!GetScriptObjectType1(a_className, objectTypeInfo)) {
 			return false;
 		}
 
 		VMTypeID typeId = 0;
-		while (objectTypeInfo != nullptr) {
-			if (GetTypeIDForScriptObject(objectTypeInfo->name, typeId)) {
+		auto typeToCheck = objectTypeInfo.get();
+		while (typeToCheck != nullptr) {
+			if (GetTypeIDForScriptObject(typeToCheck->name, typeId)) {
 				return handlePolicy->HandleIsType(typeId, a_handle);
 			}
-			objectTypeInfo = objectTypeInfo->parentTypeInfo;
+			typeToCheck = typeToCheck->GetParent();
 		}
 
 		return false;
@@ -1355,7 +1375,7 @@ namespace Source::BSScript::Internal
 		HandleLoadedBinding(a_objPtr, a_handle, a_diskLoaded);
 
 		bool typeMatches = false;
-		auto typeInfo = a_objPtr->type;
+		auto typeInfo = a_objPtr->type.get();
 		if (typeInfo == nullptr) {
 			a_objPtr->handleRef.ChangeHandle(handlePolicy->EmptyHandle());
 			return;
@@ -1370,7 +1390,7 @@ namespace Source::BSScript::Internal
 				break;
 			}
 
-			typeInfo = typeInfo->parentTypeInfo;
+			typeInfo = typeInfo->GetParent();
 		}
 
 		if (!typeMatches) {
@@ -1388,9 +1408,10 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard  scriptLock(attachedScriptsLock);
 
 		// First, erase object from existing VMHandle
-		auto currentHandle = a_objPtr->GetHandle();
-		if (attachedScripts.find(currentHandle) != attachedScripts.end()) {
-			auto& currentScripts = attachedScripts.find(currentHandle)->second;
+		const auto currentHandle = a_objPtr->GetHandle();
+		auto it = attachedScripts.find(currentHandle);
+		if (it != attachedScripts.end()) {
+			auto& currentScripts = it->second;
 			for (auto& script : currentScripts) {
 				if (script.get() == a_objPtr.get()) {
 					currentScripts.erase(&script);
@@ -1398,18 +1419,19 @@ namespace Source::BSScript::Internal
 				}
 			}
 			if (currentScripts.empty()) {
-				attachedScripts.erase(currentHandle);
+				attachedScripts.erase(it);
 			}
 		}
 
 		// Second, get or create the new VMHandle script array
-		if (attachedScripts.find(a_handle) == attachedScripts.end()) {
+		it = attachedScripts.find(a_handle);
+		if (it == attachedScripts.end()) {
 			auto newScripts = BSTSmallSharedArray<AttachedScript>();
-			attachedScripts.emplace(a_handle, newScripts);
+			it = attachedScripts.emplace(a_handle, newScripts).first;
 		}
 
 		// Third, push the new object and move handles
-		auto& handleScripts = attachedScripts.find(a_handle)->second;
+		auto& handleScripts = it->second;
 
 		const auto newScript = AttachedScript(a_objPtr, a_diskLoaded);
 		handleScripts.push_back(newScript);
@@ -1432,7 +1454,7 @@ namespace Source::BSScript::Internal
 			}
 		}
 
-		attachedScripts.erase(a_handle);
+		attachedScripts.erase(scripts);
 	}
 
 	void VirtualMachine::RemoveAllDiskLoadedBoundObjects(const VMHandle a_handle)
@@ -1459,7 +1481,7 @@ namespace Source::BSScript::Internal
 		}
 
 		if (attachedScriptsArray.empty()) {
-			attachedScripts.erase(a_handle);
+			attachedScripts.erase(scripts);
 		}
 	}
 
@@ -1468,13 +1490,14 @@ namespace Source::BSScript::Internal
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk16);
 		BSSpinLockGuard  scriptGuard(attachedScriptsLock);
 
-		if (attachedScripts.find(a_handle) == attachedScripts.end()) {
+		auto it = attachedScripts.find(a_handle);
+		if (it == attachedScripts.end()) {
 			return;
 		}
 
 		const auto emptyHandle = handlePolicy->EmptyHandle();
 
-		const auto& scripts = attachedScripts.find(a_handle)->second;
+		const auto& scripts = it->second;
 		for (auto& script : scripts) {
 			if (script.get() == nullptr) {
 				continue;
@@ -1486,7 +1509,7 @@ namespace Source::BSScript::Internal
 			}
 		}
 
-		attachedScripts.erase(a_handle);
+		attachedScripts.erase(it);
 	}
 
 	void VirtualMachine::UnbindObject(const BSTSmartPointer<Object>& a_objPtr)
@@ -1535,7 +1558,7 @@ namespace Source::BSScript::Internal
 
 		BSSpinLockGuard scriptGuard(attachedScriptsLock);
 
-		if (auto it = attachedScripts.find(objHandle); it != attachedScripts.end()) {
+		if (const auto it = attachedScripts.find(objHandle); it != attachedScripts.end()) {
 			auto& scripts = it->second;
 			for (auto& script : scripts) {
 				if (script.get() == a_objPtr.get()) {
@@ -1544,7 +1567,7 @@ namespace Source::BSScript::Internal
 				}
 			}
 			if (scripts.empty()) {
-				attachedScripts.erase(objHandle);
+				attachedScripts.erase(it);
 			}
 		}
 
@@ -1594,7 +1617,7 @@ namespace Source::BSScript::Internal
 			// Copy in case the initial value has to be cast/coerced into the property's type
 			Variable initialPropertyValue = initialValue;
 
-			if (!GetPropertyInfo(type, propertyName.c_str(), targetTypeinfo, propertyTypeInfo)) {
+			if (type == nullptr || !type->GetPropertyInfo(propertyName.c_str(), targetTypeinfo, propertyTypeInfo)) {
 				FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "%s does not have a property named %s, property skipped", type->GetName(), propertyName.c_str());
 				continue;
 			}
@@ -1834,8 +1857,9 @@ namespace Source::BSScript::Internal
 	{
 		BSSpinLockGuard guard(objectLock);
 		a_out = nullptr;
-		if (objectTable.contains(a_handle)) {
-			a_out = objectTable.find(a_handle)->second;
+		const auto it = objectTable.find(a_handle);
+		if (it != objectTable.end()) {
+			a_out = it->second;
 			return true;
 		}
 		return false;
@@ -1847,8 +1871,9 @@ namespace Source::BSScript::Internal
 	{
 		BSSpinLockGuard guard(objectLock);
 		a_out = nullptr;
-		if (arrayTable.contains(a_handle)) {
-			a_out = arrayTable.find(a_handle)->second;
+		const auto it = arrayTable.find(a_handle);
+		if (it != arrayTable.end()) {
+			a_out = it->second;
 			return true;
 		}
 		return false;
@@ -1862,13 +1887,14 @@ namespace Source::BSScript::Internal
 		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_outHandle);
 	}
 
-	bool VirtualMachine::GetStackByID(VMStackID a_stackID, BSTSmartPointer<Stack>& a_out)
+	bool VirtualMachine::GetStackByID(const VMStackID a_stackID, BSTSmartPointer<Stack>& a_out)
 	{
 		BSSpinLockGuard guard(runningStacksLock);
 		a_out = nullptr;
 
-		if (allRunningStacks.contains(a_stackID)) {
-			a_out = allRunningStacks.find(a_stackID)->second;
+		const auto it = allRunningStacks.find(a_stackID);
+		if (it != allRunningStacks.end()) {
+			a_out = it->second;
 			return true;
 		}
 		return false;
@@ -2074,7 +2100,7 @@ namespace Source::BSScript::Internal
 		FunctionCallStatus                            result = FunctionCallStatus::kStalled;
 		IFuncCallQuery::CallType                      callType{};
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectTypeInfo{};
-		BSFixedString                                 fnName = "";
+		BSFixedString                                 fnName;
 		Variable                                      functionSelf{};
 		BSScrapArray<Variable>                        args{};
 
@@ -2190,9 +2216,7 @@ namespace Source::BSScript::Internal
 			case IFuncCallQuery::CallType::kSetter:
 			{
 				PropertyTypeInfo propertyTypeInfo{};
-				auto             fixedObjectTypeInfo = reinterpret_cast<ObjectTypeInfo*>(objectTypeInfo.get());
-				auto             fixedSmartObject = BSTSmartPointer(fixedObjectTypeInfo);
-				if (!GetPropertyInfo(fixedSmartObject, fnName.c_str(), targetTypeInfo, propertyTypeInfo)) {
+				if (objectTypeInfo == nullptr || !objectTypeInfo->GetPropertyInfo(fnName.c_str(), targetTypeInfo, propertyTypeInfo)) {
 					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s not found on %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
 					abortCall = true;
 					functionAcquired = false;
@@ -2717,8 +2741,8 @@ namespace Source::BSScript::Internal
 	{
 		a_outTypeInfo = nullptr;
 
-		if (objectTypeMap.contains(a_className)) {
-			a_outTypeInfo = objectTypeMap.find(a_className)->second;
+		if (const auto it = objectTypeMap.find(a_className); it != objectTypeMap.end()) {
+			a_outTypeInfo = it->second;
 		}
 
 		if (a_outTypeInfo != nullptr && a_outTypeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid) {
@@ -2733,8 +2757,8 @@ namespace Source::BSScript::Internal
 	{
 		a_outTypeInfo = nullptr;
 
-		if (objectTypeMap.contains(a_className)) {
-			a_outTypeInfo = objectTypeMap.find(a_className)->second;
+		if (const auto it = objectTypeMap.find(a_className); it != objectTypeMap.end()) {
+			a_outTypeInfo = it->second;
 		}
 
 		if (a_outTypeInfo != nullptr && (a_outTypeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid || a_outTypeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedInvalid)) {
@@ -2742,10 +2766,13 @@ namespace Source::BSScript::Internal
 		}
 
 		linker.allowRelinking = false;
-		if (linker.Process(a_className) && objectTypeMap.contains(a_className)) {
-			a_outTypeInfo = objectTypeMap.find(a_className)->second;
-			if (a_outTypeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid) {
-				return true;
+		if (linker.Process(a_className)) {
+			const auto it = objectTypeMap.find(a_className);
+			if (it != objectTypeMap.end()) {
+				a_outTypeInfo = it->second;
+				if (a_outTypeInfo->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedValid) {
+					return true;
+				}
 			}
 		}
 
@@ -2884,11 +2911,12 @@ namespace Source::BSScript::Internal
 
 		BSSpinLockGuard runningStacksGuard(runningStacksLock);
 
-		if (!allRunningStacks.contains(a_stack->stackID)) {
+		const auto it = allRunningStacks.find(a_stack->stackID);
+		if (it == allRunningStacks.end()) {
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 			FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "warning: stack id %d has already been cleaned up - ignoring cleanup request", a_stack->stackID);
 		} else {
-			allRunningStacks.erase(a_stack->stackID);
+			allRunningStacks.erase(it);
 		}
 	}
 
@@ -2972,25 +3000,26 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const
 	{
 		a_result = nullptr;
-		if (!attachedScripts.contains(a_handle)) {
+		auto it = attachedScripts.find(a_handle);
+		if (it == attachedScripts.end()) {
 			return false;
 		}
 
-		const auto attachedScriptObjects = &attachedScripts.find(a_handle)->second;
+		const auto attachedScriptObjects = &it->second;
 
 		const BSFixedString className = a_className ? a_className : "";
 		for (const auto& scriptObject : *attachedScriptObjects) {
 			if (scriptObject.get() == nullptr) {
 				continue;
 			}
-			auto typeInfo = scriptObject->type;
+			auto typeInfo = scriptObject->type.get();
 			while (typeInfo != nullptr) {
 				if (typeInfo->name == className) {
 					a_result = BSTSmartPointer(scriptObject.get());
 					return true;
 				}
 
-				typeInfo = typeInfo->parentTypeInfo;
+				typeInfo = typeInfo->GetParent();
 				if (requireExactMatch) {
 					// Exact match does not walk the parent chain
 					typeInfo = nullptr;
@@ -3037,29 +3066,6 @@ namespace Source::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::GetPropertyInfo(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const char* a_propertyName, BSTSmartPointer<ObjectTypeInfo>& a_outType, PropertyTypeInfo& a_outInfo)
-	{
-		if (a_objectType == nullptr) {
-			return false;
-		}
-
-		const BSFixedString propertyName = a_propertyName != nullptr ? a_propertyName : "";
-
-		for (size_t i = 0; i < a_objectType->GetNumProperties(); i++) {
-			if (auto& [name, info] = a_objectType->GetPropertyIter()[i]; name == propertyName) {
-				a_outInfo = info;
-				a_outType = a_objectType;
-				return true;
-			}
-		}
-
-		// Source-level type info re-casting
-		const auto correctedParentInfo = BSTSmartPointer(reinterpret_cast<ObjectTypeInfo*>(a_objectType->GetParent()));
-
-		// Recursive walk up the parent chain to find the property info
-		return GetPropertyInfo(correctedParentInfo, a_propertyName, a_outType, a_outInfo);
-	}
-
 	bool VirtualMachine::GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc)
 	{
 		// Locate member method through the parent chain, falling back to empty state if no state-specific variant found
@@ -3068,16 +3074,15 @@ namespace Source::BSScript::Internal
 			return false;
 		}
 
-		BSTSmartPointer<ObjectTypeInfo> currentObjectType = a_objectType;
+		auto* currentObjectType = a_objectType.get();
 		while (currentObjectType != nullptr) {
 			currentObjectType->LookupMemberFunction(a_stateName, a_fnName, a_outFunc, true);
 			if (a_outFunc != nullptr) {
-				a_outType = currentObjectType;
+				a_outType = BSTSmartPointer(currentObjectType);
 				return true;
 			}
 
-			// Source-level type info re-casting
-			currentObjectType = BSTSmartPointer(reinterpret_cast<ObjectTypeInfo*>(currentObjectType->GetParent()));
+			currentObjectType = currentObjectType->GetParent();
 		}
 
 		// If no function for the specific state found, retry with default state
