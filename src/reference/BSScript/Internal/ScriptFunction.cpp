@@ -6,7 +6,7 @@ namespace Source::BSScript::Internal
 {
 	ScriptFunction::ScriptFunction(ScriptFunctionData& data) :
 		name(data.name), objName(data.typeName), stateName(data.stateName),
-		retType(data.retType), descTable(std::move(data.descTable)), userFlags(data.flags), instructions(data.instructionStream), functionType(data.functionType), isStatic(data.isStatic),
+		retType(data.retType), descTable(std::move(data.descTable)), userFlags(data.flags), instructions(std::move(data.instructionStream)), functionType(data.functionType), isStatic(data.isStatic),
 		docString(data.docString), sourceFileName(data.sourceFileName)
 	{
 		data.instructionStream.instructions = nullptr;
@@ -21,13 +21,6 @@ namespace Source::BSScript::Internal
 				lineNumbers[i] = line < 0xFFFF ? static_cast<std::uint16_t>(line) : std::uint16_t{ 0xFFFF };
 			}
 		}
-	}
-
-	ScriptFunction::~ScriptFunction()
-	{
-		// TODO: `instructions` has manual destruction that clears each argument in the instructions list
-		// Currently memory leak those instructions
-		instructions = {};
 	}
 
 	const BSFixedString& ScriptFunction::GetName() const { return name; }

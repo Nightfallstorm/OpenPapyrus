@@ -71,105 +71,99 @@ namespace Source::BSScript::Internal
 
 		void Process();
 
-		void SetupFromStack(BSBitReader& reader);
-
-		bool ConvertArgumentToVariable(const Argument& argument, RE::BSScript::Variable& outVariable) const;
-
-		static std::int32_t CompareVariables(const RE::BSScript::Variable& left, const RE::BSScript::Variable& right);
-
-		bool GetVarForArgument(const Argument& argument, bool& isSelf, bool& isStateTBD, RE::BSScript::Variable*& outVariable) const;
-
-		bool GetVarFromArray(const RE::BSScript::Variable& arrayVariable, int32_t arrayIndex, RE::BSScript::Variable*& outVariable) const;
-
-		// TODO: Improve name when fully reversed
-		void StoreVariable(Argument& a_argIdentifier, RE::BSScript::Variable& a_variable, bool allowTypeMismatchAsWarning, bool isArrayIndexed, std::int32_t arrayIndex) const;
-
-		void CastAndStoreVariable(const Argument& a_argIdentifier, RE::BSScript::Variable& a_variable);
-
-		RE::BSScript::Variable& ConvertVariable(RE::BSScript::Variable& a_result, const RE::BSScript::Variable& varWithTargetType, const RE::BSScript::Variable& sourceVar);
+		bool ReturnValueAndResumeCaller(const RE::BSScript::Variable& returnValue, BSBitReader& reader);
 
 		void CompleteFunctionCall(BSBitReader& reader) const;
 
-		bool ReturnValueAndResumeCaller(const RE::BSScript::Variable& returnValue, BSBitReader& reader);
+		void HandleIADD(BSBitReader& reader) const;
 
-		bool VariableIsTruthy(const RE::BSScript::Variable& variable);
+		void HandleFADD(BSBitReader& reader) const;
 
-		// TODO: Sort by address and private/public
+		void HandleISUB(BSBitReader& reader) const;
 
-		void HandleIADD(BSBitReader& reader);
+		void HandleFSUB(BSBitReader& reader) const;
 
-		void HandleFADD(BSBitReader& reader);
+		void HandleIMUL(BSBitReader& reader) const;
 
-		void HandleISUB(BSBitReader& reader);
+		void HandleFMUL(BSBitReader& reader) const;
 
-		void HandleFSUB(BSBitReader& reader);
+		void HandleIDIV(BSBitReader& reader) const;
 
-		void HandleIMUL(BSBitReader& reader);
+		void HandleFDIV(BSBitReader& reader) const;
 
-		void HandleFMUL(BSBitReader& reader);
+		void HandleIMOD(BSBitReader& reader) const;
 
-		void HandleIDIV(BSBitReader& reader);
+		void HandleNOT(BSBitReader& reader) const;
 
-		void HandleFDIV(BSBitReader& reader);
+		void HandleINEG(BSBitReader& reader) const;
 
-		void HandleIMOD(BSBitReader& reader);
+		void HandleFNEG(BSBitReader& reader) const;
 
-		void HandleNOT(BSBitReader& reader);
+		void HandleASSIGN(BSBitReader& reader) const;
 
-		void HandleINEG(BSBitReader& reader);
+		void HandleCAST(BSBitReader& reader) const;
 
-		void HandleFNEG(BSBitReader& reader);
+		void HandleCMP_EQ(BSBitReader& reader) const;
 
-		void HandleASSIGN(BSBitReader& reader);
+		void HandleCMP_LT(BSBitReader& reader) const;
 
-		void HandleCAST(BSBitReader& reader);
+		void HandleCMP_LTE(BSBitReader& reader) const;
 
-		void HandleCMP_EQ(BSBitReader& reader);
+		void HandleCMP_GT(BSBitReader& reader) const;
 
-		void HandleCMP_LT(BSBitReader& reader);
-
-		void HandleCMP_LTE(BSBitReader& reader);
-
-		void HandleCMP_GT(BSBitReader& reader);
-
-		void HandleCMP_GTE(BSBitReader& reader);
+		void HandleCMP_GTE(BSBitReader& reader) const;
 
 		void HandleJMP(BSBitReader& reader) const;
 
-		void HandleJMPIfTrue(BSBitReader& reader);
+		void HandleJMPIfTrue(BSBitReader& reader) const;
 
-		void HandleJMPIfFalse(BSBitReader& reader);
+		void HandleJMPIfFalse(BSBitReader& reader) const;
 
 		bool HandleCALL(BSBitReader& reader);
 
 		bool HandleRETURN(BSBitReader& reader);
 
-		void HandleSTRCAT(BSBitReader& reader);
+		void HandleSTRCAT(BSBitReader& reader) const;
 
-		void HandleARRAY_CREATE(BSBitReader& reader);
+		void HandleARRAY_CREATE(BSBitReader& reader) const;
 
-		void HandleARRAY_LENGTH(BSBitReader& reader);
+		void HandleARRAY_LENGTH(BSBitReader& reader) const;
 
-		void HandleARRAY_GETELEMENT(BSBitReader& reader);
+		void HandleARRAY_GETELEMENT(BSBitReader& reader) const;
 
-		void HandleARRAY_SETELEMENT(BSBitReader& reader);
+		void HandleARRAY_SETELEMENT(BSBitReader& reader) const;
 
 		void HandleARRAY_FINDELEMENT(BSBitReader& reader, bool reverseFind) const;
+
+		// TODO: Improve name when fully reversed
+		void StoreVariable(const Argument& a_argIdentifier, const RE::BSScript::Variable& a_variable, bool allowTypeMismatchAsWarning, bool isArrayIndexed, std::int32_t arrayIndex) const;
+
+		void CastAndStoreVariable(const Argument& a_argIdentifier, const RE::BSScript::Variable& a_variable) const;
+
+		RE::BSScript::Variable& ConvertVariable(RE::BSScript::Variable& a_result, const RE::BSScript::Variable& varWithTargetType, const RE::BSScript::Variable& sourceVar) const;
+
+		bool ConvertArgumentToVariable(const Argument& argument, RE::BSScript::Variable& outVariable) const;
+
+		bool GetVarForArgument(const Argument& argument, bool& isSelf, bool& isStateTBD, RE::BSScript::Variable*& outVariable) const;
+
+		bool GetVarFromArray(const RE::BSScript::Variable& arrayVariable, int32_t arrayIndex, RE::BSScript::Variable*& outVariable) const;
+
+		void SetupFromStack(BSBitReader& reader);
 
 		// Members
 		RE::BSScript::Stack*                      stack;                     // 10 - Must be non-owning to prevent CodeTasklet and Stack holding each other alive
 		VirtualMachine*                           vm;                        // 18
 		RE::BSScript::ErrorLogger*                errorLogger;               // 20
 		REX::EnumSet<ResumeReason, std::uint32_t> resumeReason;              // 28
-		[[maybe_unused]] std::uint32_t            pad2C;                     // 2C
+		[[maybe_unused]] std::uint32_t            pad2C{};                     // 2C
 		RE::BSScript::StackFrame*                 topFrame{ nullptr };       // 30
 		std::uint32_t                             frameMemoryPage{};         // 38
 		std::int8_t                               jumpBitCount{};            // 3C
 		std::int8_t                               localVarBitCount{};        // 3D
 		std::int8_t                               memberVarBitCount{};       // 3E
-		[[maybe_unused]] std::uint8_t             pad3F;                     // 3F
+		[[maybe_unused]] std::uint8_t             pad3F{};                     // 3F
 		std::uint32_t                             instructionDataBitCount{}; // 40
-		[[maybe_unused]] std::uint32_t            pad44;                     // 44
+		[[maybe_unused]] std::uint32_t            pad44{};                     // 44
 		const void*                               instructionDataStart{};    // 48
 	};
 

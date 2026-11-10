@@ -32,7 +32,7 @@ namespace Source::BSScript::Internal
 	public:
 		explicit ScriptFunction(ScriptFunctionData& data);
 
-		~ScriptFunction() override; // 00
+		~ScriptFunction() override = default; // 00
 
 		// override (IFunction)
 		const BSFixedString&   GetName() const override;                                                                                                                                                          // 01 - { return functionName; }

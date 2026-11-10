@@ -2,7 +2,6 @@ set(sources ${sources}
 	src/PCH.cpp
 	src/main.cpp
 	src/reference/BSScript/Internal/CodeTasklet.cpp
-	src/reference/BSScript/Internal/LinkedType.cpp
 	src/reference/BSScript/Internal/NativeFunctionStub.cpp
 	src/reference/BSScript/Internal/RawFuncCallQuery.cpp
 	src/reference/BSScript/Internal/ScriptFunction.cpp

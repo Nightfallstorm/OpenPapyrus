@@ -17,7 +17,6 @@ namespace Source::BSScript::Internal
 
 		// members
 		CallType                        callType; // 10
-		std::uint32_t                   pad14;    // 14
 		BSTSmartPointer<ObjectTypeInfo> objType;  // 18
 		BSFixedString                   name;     // 20
 		Variable                        self;     // 28

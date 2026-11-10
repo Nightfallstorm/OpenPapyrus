@@ -1,8 +1,6 @@
 #pragma once
 
 #include "RE/B/BSFixedString.h"
-#include "RE/B/BSIntrusiveRefCounted.h"
-#include "RE/B/BSTArray.h"
 #include "RE/B/BSTSmartPointer.h"
 
 // TODO: Consider if this should be in CLIB
