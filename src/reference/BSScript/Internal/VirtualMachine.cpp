@@ -57,7 +57,7 @@ namespace
 		return tasklet->Process();
 	}
 
-	/*Noting divergence from original Skyrim. We pass stack and errorlogger manually to avoid the logging in `AttemptFunctionCall`
+	/*Noting divergence from original Skyrim. We pass stack and ErrorLogger manually to avoid the logging in `AttemptFunctionCall`
 	 * This means each individual argument error is its own full stack error log.
 	*/
 	bool ValidateSignatureAndFixupNones(const BSTSmartPointer<IFunction>& a_func, BSScrapArray<Variable>& a_args, ErrorLogger* a_errorLogger, const BSTSmartPointer<Stack>& a_stack)
@@ -126,7 +126,7 @@ namespace
 		}
 
 		bool found = false;
-		auto numVars = a_currentObject->type->GetTotalNumVariables();
+		const auto numVars = a_currentObject->type->GetTotalNumVariables();
 		for (auto& var : std::span(a_currentObject->variables, numVars)) {
 			switch (var.GetType().GetUnmangledRawType()) {
 			case TypeInfo::RawType::kObjectArray:
@@ -590,18 +590,23 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::GetParentNativeType(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
 	{
 		BREADCRUMB()
-		BSSpinLockGuard typeInfoGuard(typeInfoLock);
+		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
 		a_outTypeInfoPtr = nullptr;
 
-		if (GetOrLoadObjectTypeInfoNoLock(a_className, a_outTypeInfoPtr)) {
-			const auto parentTypeInfo = a_outTypeInfoPtr->parentTypeInfo;
+		BSSpinLockGuard typeInfoGuard(typeInfoLock);
 
-			if (parentTypeInfo != nullptr && objectTypeToTypeID.contains(parentTypeInfo->name)) {
-				a_outTypeInfoPtr = parentTypeInfo;
+		BSTSmartPointer<ObjectTypeInfo> typeInfo = nullptr;
+		if (!GetOrLoadObjectTypeInfoNoLock(a_className, typeInfo)) {
+			return false;
+		}
+
+		// The nearest ancestor that is a registered native type, not only the direct parent
+		for (auto parent = typeInfo->parentTypeInfo; parent != nullptr; parent = parent->parentTypeInfo) {
+			if (objectTypeToTypeID.contains(parent->name)) {
+				a_outTypeInfoPtr = parent;
 				return true;
 			}
 		}
-
 		return false;
 	}
 
@@ -790,11 +795,11 @@ namespace Source::BSScript::Internal
 			return;
 		}
 
-		const auto attachedObjects = &attachedScripts.find(a_handle)->second;
+		const auto& attachedObjects = attachedScripts.find(a_handle)->second;
 
 		auto result = IForEachScriptObjectFunctor::ForEachResult::kContinue;
-		for (const auto& object : *attachedObjects) {
-			if (result == IForEachScriptObjectFunctor::ForEachResult::kStop) {
+		for (const auto& object : attachedObjects) {
+			if (result != IForEachScriptObjectFunctor::ForEachResult::kContinue) {
 				break;
 			}
 			result = a_functor->Visit(object.get());
@@ -1575,7 +1580,7 @@ namespace Source::BSScript::Internal
 			return false;
 		}
 
-		// We use source-level `ObjectTypeInfo` as temporary sub-class as part of source engine recreation, so we have to do an odd re-cast to compensate
+		// We use source-level `ObjectTypeInfo` as temporary subclass as part of source engine recreation, so we have to do an odd re-cast to compensate
 		const auto type = BSTSmartPointer(a_objPtr->type.get());
 
 		auto self = Variable();
@@ -1586,7 +1591,7 @@ namespace Source::BSScript::Internal
 			BSTSmartPointer<ObjectTypeInfo> targetTypeinfo = nullptr;
 			PropertyTypeInfo                propertyTypeInfo{};
 
-			// Copy in case the initial value has to be casted/coerced into the property's type
+			// Copy in case the initial value has to be cast/coerced into the property's type
 			Variable initialPropertyValue = initialValue;
 
 			if (!GetPropertyInfo(type, propertyName.c_str(), targetTypeinfo, propertyTypeInfo)) {
@@ -1606,7 +1611,7 @@ namespace Source::BSScript::Internal
 			 * Identical Types -> Always true
 			 * Literals (floats, bools, etc.) -> Not compatible (although casting will coerce it, not the case here)
 			 * Objects -> Determined by `CastObject` if castable
-			 * Arrays -> Always false, different arrays can't be casted/coerced as typical in other lanugages (mainly JVM)
+			 * Arrays -> Always false, different arrays can't be cast/coerced (No variance)
 			 */
 			if (propertyTypeInfo.type != initialPropertyValue.GetType()) {
 				bool isPropertyTypeObject = propertyTypeInfo.type.IsObject();
@@ -1849,7 +1854,6 @@ namespace Source::BSScript::Internal
 		return false;
 	}
 
-	// DIVERGENCE: Save Game version is always assumed to be the current format (version 6)
 	bool VirtualMachine::ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle)
 	{
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, VMHandle&)>(
@@ -2125,17 +2129,19 @@ namespace Source::BSScript::Internal
 		char abortCall = false;
 		char functionLockNewlyAcquired = false;
 
-		// TODO: Appears to do the lock/unlock mechanism, ensuring only one stack runs in a given script object's instance
-		if (functionSelf == topSelf) {
+		const auto topSelfObject = topSelf.IsObject() ? topSelf.GetObject() : nullptr;
+		const auto functionSelfObject = functionSelf.IsObject() ? functionSelf.GetObject() : nullptr;
+
+		if (functionSelfObject == topSelfObject) {
 			functionLockAcquired = true;
 		} else {
-			if (topSelf.GetObject() != nullptr) {
-				topSelf.GetObject()->UnlockFromStack(a_stack.get());
+			if (topSelfObject != nullptr) {
+				topSelfObject->UnlockFromStack(a_stack.get());
 			}
 
-			if (!functionSelf.IsObject() || functionSelf.GetObject() == nullptr) {
+			if (functionSelfObject == nullptr) {
 				functionLockAcquired = true; // Technically lock acquired even though it's not actually needed
-			} else if (!functionSelf.GetObject()->TryLockToStack(a_stack.get())) {
+			} else if (!functionSelfObject->TryLockToStack(a_stack.get())) {
 				if (!a_callingFromTasklets) {
 					SuspendStack(a_stack, a_query);
 					a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
@@ -2277,7 +2283,6 @@ namespace Source::BSScript::Internal
 							return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
 						}
 						return FunctionCallStatus::kStalled;
-						break;
 					}
 					case IMemoryPagePolicy::AllocationStatus::kOutOfMemory:
 					{
@@ -2310,7 +2315,7 @@ namespace Source::BSScript::Internal
 	}
 
 	// TODO: a_frameCompleted is accurate, but not correct for describing what behavior `AttemptFunctionReturn` should do when true/false
-	// TODO: Simplify spagetti code, work as-is so logic must be functionally intact
+	// TODO: Simplify spaghetti code, work as-is so logic must be functionally intact
 	bool VirtualMachine::AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
@@ -2482,7 +2487,7 @@ namespace Source::BSScript::Internal
 					return false;
 				}
 			}
-		} else if (!a_callingFromTasklets) {
+		} else if (a_callingFromTasklets) {
 			QueueReturn(a_stack);
 			return false;
 		} else {
@@ -3041,11 +3046,10 @@ namespace Source::BSScript::Internal
 		const BSFixedString propertyName = a_propertyName != nullptr ? a_propertyName : "";
 
 		for (size_t i = 0; i < a_objectType->GetNumProperties(); i++) {
-			if (auto [name, info] = a_objectType->GetPropertyIter()[i]; name == propertyName) {
+			if (auto& [name, info] = a_objectType->GetPropertyIter()[i]; name == propertyName) {
 				a_outInfo = info;
 				a_outType = a_objectType;
 				return true;
-				break;
 			}
 		}
 

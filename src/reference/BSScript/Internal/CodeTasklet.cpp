@@ -1438,7 +1438,7 @@ namespace Source::BSScript::Internal
 
 				// Find first element that matches `secondVar`, including none if secondVar is none
 				for (int i = startIndex; i < (int32_t)array->size() && i >= 0; reverseFind ? i-- : i++) {
-					auto arrayElement = array->operator[](i);
+					const auto& arrayElement = array->operator[](i);
 					auto arrayElementIsNoneObject = arrayElement.IsNoneObject() || (arrayElement.IsObject() && arrayElement.GetObject() == nullptr);
 					if (itemToSearchVar.IsNoneObject() && arrayElementIsNoneObject) {
 						foundIndex = i;
@@ -1502,14 +1502,14 @@ namespace Source::BSScript::Internal
 
 			if (!a_variable.IsString()) {
 				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Cannot set an object to a non-string state");
-			}
-
-			// TODO: Weird bug where we receive `nullptr` or otherwise invalid empty states. Using explicit "" string as workaround
-			// Skyrim uses the empty string this way, but this should be a compiler artifact, not an explicit C++ statement here
-			if (a_variable.GetString().empty()) {
-				object->currentState = BSFixedString("");
 			} else {
-				object->currentState = a_variable.GetString();
+				// TODO: Weird bug where we receive `nullptr` or otherwise invalid empty states. Using explicit "" string as workaround
+				// Skyrim uses the empty string this way, but this should be a compiler artifact, not an explicit C++ statement here
+				if (a_variable.GetString().empty()) {
+					object->currentState = BSFixedString("");
+				} else {
+					object->currentState = a_variable.GetString();
+				}
 			}
 		}
 
@@ -1780,8 +1780,7 @@ namespace Source::BSScript::Internal
 		case ByteCode::Argument::Type::kLocalVarIdx:
 		{
 			const auto localVarIdx = argument.GetLocalVarIdx();
-			Variable   localVar = topFrame->GetStackFrameVariable(localVarIdx, frameMemoryPage);
-			outVariable = localVar;
+			outVariable = topFrame->GetStackFrameVariable(localVarIdx, frameMemoryPage);
 			return true;
 		}
 		case ByteCode::Argument::Type::kMemberVarIdx:

@@ -2,8 +2,6 @@
 
 #include <utility>
 
-#include "reference/Stub.h"
-
 namespace Source::BSScript::Internal
 {
 	RawFuncCallQuery::RawFuncCallQuery(const CallType a_callType, const BSTSmartPointer<ObjectTypeInfo>& a_objType, BSFixedString name, Variable& a_self, const BSScrapArray<Variable>& a_args) :
@@ -23,9 +21,6 @@ namespace Source::BSScript::Internal
 		a_objType = objType;
 		a_name = name;
 		a_obj = self;
-		if (args.empty()) {
-			return true;
-		}
 		a_arg.clear();
 		a_arg.reserve(args.size());
 		for (const auto& arg : args) {
