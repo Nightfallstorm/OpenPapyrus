@@ -63,11 +63,7 @@ namespace Source::BSScript::Internal
 
 		void TraceStack(const char* a_str, VMStackID a_stackID, Severity a_severity) override;
 
-		void FormatAndPostMessage(const char* a_message, Severity a_severity) override
-		{
-			// TODO: Flesh out properly
-			errorLogger->PostErrorImpl(a_message, a_severity);
-		}
+		void FormatAndPostMessage(const char* a_message, Severity a_severity) override;
 
 		void Update(float a_budget) override;
 
@@ -101,9 +97,9 @@ namespace Source::BSScript::Internal
 
 		void CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const override;
 
-		bool CreateObjectWithProperties(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result) override;
+		bool CreateObject1(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result) override;
 
-		bool CreateObjectWithoutProperties(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result) override;
+		bool CreateObject2(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result) override;
 
 		bool CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr) override;
 
@@ -201,7 +197,7 @@ namespace Source::BSScript::Internal
 
 		bool CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr) override;
 
-		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, bool a_arg3) override;
+		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, std::uint32_t a_numExtraDecrements) override;
 
 		// IVMSaveLoadInterface
 		bool SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState) override;

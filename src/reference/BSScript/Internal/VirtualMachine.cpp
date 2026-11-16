@@ -89,12 +89,10 @@ namespace
 				// "rax_7 == 0" case, after the array/bit-trick normalization
 				Source::BSScript::FormatAndPostError(a_errorLogger, a_stack.get(), ErrorLogger::Severity::kError, "Type mismatch for argument %u. ", i + 1);
 				validArgs = false;
+			} else if (paramType.GetUnmangledRawType() == TypeInfo::RawType::kObject) {
+				a_args[i] = Variable(paramType);
 			} else {
-				if (paramType.GetUnmangledRawType() == TypeInfo::RawType::kObject) {
-					a_args[i] = Variable(paramType);
-				} else {
-					Source::BSScript::FormatAndPostError(a_errorLogger, a_stack.get(), ErrorLogger::Severity::kWarning, "Passing NONE to non-object argument %u. ", i + 1);
-				}
+				Source::BSScript::FormatAndPostError(a_errorLogger, a_stack.get(), ErrorLogger::Severity::kWarning, "Passing NONE to non-object argument %u. ", i + 1);
 			}
 		}
 
@@ -125,7 +123,7 @@ namespace
 			return false;
 		}
 
-		bool found = false;
+		bool       found = false;
 		const auto numVars = a_currentObject->type->GetTotalNumVariables();
 		for (auto& var : std::span(a_currentObject->variables, numVars)) {
 			switch (var.GetType().GetUnmangledRawType()) {
@@ -182,6 +180,30 @@ namespace
 			default:
 				break;
 			}
+		}
+	}
+
+	// Extracted helper method
+	// Moves a_stack's object lock from a_current to a_next. Either may be null (nothing to release / nothing to take).
+	// Returns false if a_next is locked by another stack. As in the original, a_current is already released by then.
+	bool ExchangeObjectLock(Stack* a_stack, Object* a_current, Object* a_next)
+	{
+		if (a_current == a_next) {
+			return true;
+		}
+
+		if (a_current != nullptr) {
+			a_current->UnlockFromStack(a_stack);
+		}
+
+		return a_next == nullptr || a_next->TryLockToStack(a_stack);
+	}
+
+	// Guarded like the original: a counter already at 0 stays at 0 instead of wrapping the 29-bit field
+	void DecrementPropsToInit(Object& a_object)
+	{
+		if (a_object.remainingPropsToInit != 0) {
+			a_object.remainingPropsToInit -= 1;
 		}
 	}
 }
@@ -372,6 +394,13 @@ namespace Source::BSScript::Internal
 		FormatAndPostError(errorLogger, foundStack.get(), a_severity, "%s", a_str);
 	}
 
+	void VirtualMachine::FormatAndPostMessage(const char* a_message, Severity a_severity)
+	{
+		char message[0x400];
+		FormatMessage(a_message, a_severity, message, sizeof(message));  // sub_141241020
+		errorLogger->PostErrorImpl(message, a_severity);
+	}
+
 	void VirtualMachine::Update(float a_budget)
 	{
 		constexpr float kMessageBudgetFrac = 0.45f;
@@ -495,7 +524,6 @@ namespace Source::BSScript::Internal
 
 	bool VirtualMachine::RegisterObjectType(VMTypeID a_typeID, const char* a_className)
 	{
-		auto             classNameAsFixedString = BSFixedString(a_className);
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
 
@@ -529,15 +557,16 @@ namespace Source::BSScript::Internal
 	// Weirdly, this one does not have the taskFlag, should investigate
 	bool VirtualMachine::GetScriptObjectType2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
 	{
-		BSSpinLockGuard typeInfoGuard(typeInfoLock);
 		a_outTypeInfoPtr = nullptr;
+		BSSpinLockGuard typeInfoGuard(typeInfoLock);
+
 		const auto it = typeIDToObjectType.find(a_typeID);
 		if (it != typeIDToObjectType.end()) {
 			const auto className = it->second;
-			return GetOrLoadObjectTypeInfoNoLock(className, a_outTypeInfoPtr);
+			GetOrLoadObjectTypeInfoNoLock(className, a_outTypeInfoPtr);
 		}
 
-		return false;
+		return a_outTypeInfoPtr != nullptr;
 	}
 
 	bool VirtualMachine::GetScriptObjectTypeNoLoad1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const
@@ -550,16 +579,17 @@ namespace Source::BSScript::Internal
 	// Weirdly, this one does not have the taskFlag, should investigate
 	bool VirtualMachine::GetScriptObjectTypeNoLoad2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const
 	{
+		a_outTypeInfoPtr = nullptr;
 		BSSpinLockGuard typeInfoGuard(typeInfoLock);
 		BREADCRUMB()
-		a_outTypeInfoPtr = nullptr;
+
 		const auto it = typeIDToObjectType.find(a_typeID);
 		if (it != typeIDToObjectType.end()) {
 			const auto className = it->second;
-			return GetObjectTypeInfoNoLock(className, a_outTypeInfoPtr);
+			GetObjectTypeInfoNoLock(className, a_outTypeInfoPtr);
 		}
 
-		return false;
+		return a_outTypeInfoPtr != nullptr;
 	}
 
 	bool VirtualMachine::GetTypeIDForScriptObject(const BSFixedString& a_className, VMTypeID& a_outTypeID) const
@@ -581,6 +611,7 @@ namespace Source::BSScript::Internal
 		BREADCRUMB()
 		BSSpinLockGuard guard(typeInfoLock);
 
+		a_classes.clear();
 		a_classes.reserve(objectTypeToTypeID.size());
 
 		for (const auto& [className, typeID] : objectTypeToTypeID) {
@@ -672,17 +703,17 @@ namespace Source::BSScript::Internal
 		}
 	}
 
-	bool VirtualMachine::CreateObjectWithProperties(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result)
+	bool VirtualMachine::CreateObject1(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result)
 	{
 		bool created = CreateObjectWithProperties(a_className, a_propertyMap.size(), a_result);
 		if (created) {
-			created &= InitObjectProperties(a_result, a_propertyMap, false);
+			created &= InitObjectProperties(a_result, a_propertyMap, 0);
 		}
 
 		return created;
 	}
 
-	bool VirtualMachine::CreateObjectWithoutProperties(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result)
+	bool VirtualMachine::CreateObject2(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result)
 	{
 		const bool created = CreateObjectWithProperties(a_className, 0, a_result);
 		if (created) {
@@ -695,7 +726,11 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr)
 	{
 		BSSpinLockGuard guard(arraysLock);
-		return CreateArrayNoLock(a_arrayTypeInfo.GetElementTypeOfArray(), a_size, a_arrayPtr);
+		TypeInfo elementType = a_arrayTypeInfo;
+		if (elementType.IsArray()) {
+			elementType = elementType.GetElementTypeOfArray();
+		}
+		return CreateArrayNoLock(elementType, a_size, a_arrayPtr);
 	}
 
 	bool VirtualMachine::CreateArray2(const TypeInfo::RawType a_elementTypeID, const BSFixedString& a_className, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr)
@@ -719,13 +754,13 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::BindNativeMethod(IFunction* a_nativeFunc)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk17);
-
-		auto className = a_nativeFunc->GetObjectTypeName();
+		const BSTSmartPointer nativeFunc(a_nativeFunc);
+		auto className = nativeFunc->GetObjectTypeName();
 
 		BSSpinLockGuard typeGuard(typeInfoLock);
 
 		BSTSmartPointer<ObjectTypeInfo> typeInfo = nullptr;
-		const auto it = objectTypeMap.find(className);
+		const auto                      it = objectTypeMap.find(className);
 		if (it != objectTypeMap.end() && it->second != nullptr) {
 			typeInfo = it->second;
 		} else {
@@ -734,7 +769,7 @@ namespace Source::BSScript::Internal
 			objectTypeMap.insert_or_assign(className, typeInfo);
 		}
 
-		return typeInfo->BindNativeMethod(a_nativeFunc, errorLogger);
+		return typeInfo->BindNativeMethod(nativeFunc.get(), errorLogger);
 	}
 
 	void VirtualMachine::SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable)
@@ -744,7 +779,7 @@ namespace Source::BSScript::Internal
 		const BSFixedString functionName = a_fnName ? a_fnName : "";
 
 		BSSpinLockGuard guard(typeInfoLock);
-		const auto it = objectTypeMap.find(className);
+		const auto      it = objectTypeMap.find(className);
 		if (it == objectTypeMap.end() || it->second == nullptr) {
 			if (stateName.empty()) {
 				FormatAndPostErrorNoStack(errorLogger, Severity::kError, "Type %s does not exist. Function %s in the empty state will not be flagged as callable from tasklets.", className.c_str(), functionName.c_str());
@@ -910,7 +945,7 @@ namespace Source::BSScript::Internal
 		// Third pass: Create a new object for the handle
 		VMTypeID typeId{ 0 };
 		if (GetTypeIDForScriptObject(a_toTypeInfoPtr->name, typeId) && handlePolicy->HandleIsType(typeId, handle)) {
-			bool created = CreateObjectWithoutProperties(a_toTypeInfoPtr->name, a_toObjPtr);
+			bool created = CreateObject2(a_toTypeInfoPtr->name, a_toObjPtr);
 			if (created && a_toObjPtr != nullptr) {
 				objectBindPolicy->BindObject(a_toObjPtr, handle);
 				return true;
@@ -1052,7 +1087,7 @@ namespace Source::BSScript::Internal
 		BSScrapArray<BSTSmartPointer<Object> > targetObjects;
 		{
 			BSSpinLockGuard attachedScriptGuard(attachedScriptsLock);
-			auto it = attachedScripts.find(a_handle);
+			auto            it = attachedScripts.find(a_handle);
 			if (it == attachedScripts.end()) {
 				return;
 			}
@@ -1121,7 +1156,7 @@ namespace Source::BSScript::Internal
 
 		if (!queued) {
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Unable to call static function %s on object %s due to stack creation failure or queue full, call ignored.",
-				a_fnName.c_str(), type->name.c_str());
+				a_fnName.c_str(), a_className.c_str());
 			CleanupStack(stack);
 			return false;
 		}
@@ -1343,8 +1378,10 @@ namespace Source::BSScript::Internal
 
 	bool VirtualMachine::TypeCanBeBound(const BSFixedString& a_className, const VMHandle a_handle)
 	{
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk18);
+
 		if (a_handle == handlePolicy->EmptyHandle()) {
-			return false;
+			return true;
 		}
 
 		BSTSmartPointer<ObjectTypeInfo> objectTypeInfo;
@@ -1354,7 +1391,7 @@ namespace Source::BSScript::Internal
 		}
 
 		VMTypeID typeId = 0;
-		auto typeToCheck = objectTypeInfo.get();
+		auto     typeToCheck = objectTypeInfo.get();
 		while (typeToCheck != nullptr) {
 			if (GetTypeIDForScriptObject(typeToCheck->name, typeId)) {
 				return handlePolicy->HandleIsType(typeId, a_handle);
@@ -1409,7 +1446,7 @@ namespace Source::BSScript::Internal
 
 		// First, erase object from existing VMHandle
 		const auto currentHandle = a_objPtr->GetHandle();
-		auto it = attachedScripts.find(currentHandle);
+		auto       it = attachedScripts.find(currentHandle);
 		if (it != attachedScripts.end()) {
 			auto& currentScripts = it->second;
 			for (auto& script : currentScripts) {
@@ -1595,7 +1632,7 @@ namespace Source::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, bool a_arg3)
+	bool VirtualMachine::InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, std::uint32_t a_numExtraDecrements)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk16);
 
@@ -1603,27 +1640,29 @@ namespace Source::BSScript::Internal
 			return false;
 		}
 
-		// We use source-level `ObjectTypeInfo` as temporary subclass as part of source engine recreation, so we have to do an odd re-cast to compensate
 		const auto type = BSTSmartPointer(a_objPtr->type.get());
 
 		auto self = Variable();
 		self.SetObject(a_objPtr);
 
+		// Every property is accounted for exactly once: skipped and directly-set properties decrement `remainingPropsToInit` here,
+		// while a queued setter leaves it alone and is decremented when its stack completes
 		for (const auto& [propertyName, initialValue] : a_propertyMap) {
-			a_objPtr->remainingPropsToInit -= 1;
 			BSTSmartPointer<ObjectTypeInfo> targetTypeinfo = nullptr;
 			PropertyTypeInfo                propertyTypeInfo{};
 
 			// Copy in case the initial value has to be cast/coerced into the property's type
 			Variable initialPropertyValue = initialValue;
 
-			if (type == nullptr || !type->GetPropertyInfo(propertyName.c_str(), targetTypeinfo, propertyTypeInfo)) {
-				FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "%s does not have a property named %s, property skipped", type->GetName(), propertyName.c_str());
+			if (!type->GetPropertyInfo(propertyName.c_str(), targetTypeinfo, propertyTypeInfo)) {
+				FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "%s does not have a property named %s, property skipped.", type->GetName(), propertyName.c_str());
+				DecrementPropsToInit(*a_objPtr);
 				continue;
 			}
 
 			if (propertyTypeInfo.permissions == PropertyTypeInfo::Permissions::kReadOnly) {
-				FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "Property %s on object %s is read-only, property skipped", propertyName.c_str(), type->GetName());
+				FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "Property %s on object %s is read-only, property skipped.", propertyName.c_str(), type->GetName());
+				DecrementPropsToInit(*a_objPtr);
 				continue;
 			}
 
@@ -1637,58 +1676,56 @@ namespace Source::BSScript::Internal
 			 * Arrays -> Always false, different arrays can't be cast/coerced (No variance)
 			 */
 			if (propertyTypeInfo.type != initialPropertyValue.GetType()) {
-				bool isPropertyTypeObject = propertyTypeInfo.type.IsObject();
-				bool isInitialValueObject = initialPropertyValue.IsObject();
-				if (!isPropertyTypeObject || !isInitialValueObject) {
+				if (!propertyTypeInfo.type.IsObject() || !initialPropertyValue.IsObject()) {
 					typesCompatible = false;
 				} else {
 					// Attempt cast
 					BSTSmartPointer<Object> castResult = nullptr;
 					auto                    propertyType = BSTSmartPointer(propertyTypeInfo.type.GetTypeInfo());
-					const bool              castable = CastObject(initialPropertyValue.GetObject(), propertyType, castResult);
-					if (castable) {
+					typesCompatible = CastObject(initialPropertyValue.GetObject(), propertyType, castResult);
+					if (typesCompatible) {
 						initialPropertyValue.SetObject(castResult, propertyType->GetRawType());
 					}
-					typesCompatible = castable;
 				}
 			}
 
 			if (!typesCompatible) {
 				FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "The type of property %s on object %s does not match the passed-in type at creation, property skipped.", propertyName.c_str(), type->GetName());
+				DecrementPropsToInit(*a_objPtr);
 				continue;
 			}
 
-			if (propertyTypeInfo.autoVarIndex == -1) {
-				BSScrapArray<Variable> setterArgs;
-				setterArgs.push_back(initialPropertyValue);
-				auto query = BSTSmartPointer(new RawFuncCallQuery(IFuncCallQuery::CallType::kSetter, type, propertyName, self, setterArgs));
-
-				BSTSmartPointer<IStackCallbackFunctor> noCallback = nullptr;
-				BSTSmartPointer<Stack>                 stack;
-				CreateStack(Stack::StackType::kPropertyInitialize, noCallback, stack);
-
-				bool queued = stack != nullptr && QueueFunctionCall(stack, query);
-
-				if (!queued) {
-					FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Unable to call the setter for property %s on object %s due to stack creation failure or queue full, property skipped.",
-						propertyName.c_str(), type->name.c_str());
-					CleanupStack(stack);
-				} else {
-					// Call succeeded, but prop still pending initialization
-					a_objPtr->remainingPropsToInit += 1;
-				}
-			} else {
+			if (propertyTypeInfo.autoVarIndex != -1) {
+				// Auto property: write straight into its backing variable
 				if (!a_objPtr->valid) {
-					FormatAndPostErrorNoStack(errorLogger, Severity::kError, "Cannot set property %s on object %s because the object is flagged as invalid, property skipped.",
+					FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Cannot set property %s on object %s because the object is flagged as invalid, property skipped.",
 						propertyName.c_str(), type->name.c_str());
 				} else {
 					a_objPtr->variables[propertyTypeInfo.autoVarIndex] = initialPropertyValue;
 				}
+				DecrementPropsToInit(*a_objPtr);
+				continue;
+			}
+
+			// Full property: run its setter on a new stack
+			BSScrapArray<Variable> setterArgs;
+			setterArgs.push_back(initialPropertyValue);
+			auto query = BSTSmartPointer(new RawFuncCallQuery(IFuncCallQuery::CallType::kSetter, type, propertyName, self, setterArgs));
+
+			BSTSmartPointer<IStackCallbackFunctor> noCallback = nullptr;
+			BSTSmartPointer<Stack>                 stack;
+			CreateStack(Stack::StackType::kPropertyInitialize, noCallback, stack);
+
+			if (stack == nullptr || !QueueFunctionCall(stack, query)) {
+				FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Unable to call the setter for property %s on object %s due to stack creation failure or queue full, property skipped.",
+					propertyName.c_str(), type->name.c_str());
+				DecrementPropsToInit(*a_objPtr);
+				CleanupStack(stack);
 			}
 		}
 
-		if (a_arg3) {
-			a_objPtr->remainingPropsToInit -= 1;
+		for (std::uint32_t i = 0; i < a_numExtraDecrements; ++i) {
+			DecrementPropsToInit(*a_objPtr);
 		}
 
 		if (a_objPtr->remainingPropsToInit == 0) {
@@ -2092,40 +2129,41 @@ namespace Source::BSScript::Internal
 		return true;
 	}
 
-	// TODO: Simplify this spaghetti code. It works as-is currently
+	// TODO: Finish simplifying this spaghetti code. It works as-is currently
 	VirtualMachine::FunctionCallStatus VirtualMachine::AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
-		FunctionCallStatus                            result = FunctionCallStatus::kStalled;
 		IFuncCallQuery::CallType                      callType{};
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectTypeInfo{};
 		BSFixedString                                 fnName;
 		Variable                                      functionSelf{};
 		BSScrapArray<Variable>                        args{};
 
+		// Ends the call: the caller gets None back and the stack returns
+		const auto failCall = [&] {
+			a_stack->returnValue = Variable();
+			return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
+		};
 		// ---------------- Guard checks before calling function ------------------------------
 
 		// Check 1: No call information
 		if (a_query == nullptr || !a_query->GetFunctionCallInfo(callType, objectTypeInfo, fnName, functionSelf, args)) {
 			FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to obtain function call information - returning None");
-			a_stack->returnValue = Variable();
-			return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
+			return failCall();
 		}
 
 		// Check 2: Null object on non-static method
-		auto selfIsNull = !functionSelf.IsObject() || functionSelf.GetObject() == nullptr;
+		const auto selfIsNull = !functionSelf.IsObject() || functionSelf.GetObject() == nullptr;
 		if (callType != IFuncCallQuery::CallType::kStatic && selfIsNull) {
 			FormatAndPostError(errorLogger, a_stack, Severity::kError, "Cannot call %s() on a None object, aborting function call", fnName.c_str());
-			a_stack->returnValue = Variable();
-			return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
+			return failCall();
 		}
 
 		// Check 3: Call on invalid object
 		if (!selfIsNull && !functionSelf.GetObject()->valid) {
 			FormatAndPostError(errorLogger, a_stack, Severity::kError, "%s.%s() being called on an invalid object, aborting function call", objectTypeInfo->GetName(), fnName.c_str());
-			a_stack->returnValue = Variable();
-			return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
+			return failCall();
 		}
 
 		// Check 4: Call on object initializing, but stack is not the initializer
@@ -2147,378 +2185,229 @@ namespace Source::BSScript::Internal
 			}
 		}
 
-		auto topFrame = a_stack->top;
+		const auto topFrame = a_stack->top;
 
-		Variable topSelf = topFrame != nullptr ? topFrame->self : Variable();
-
-		char functionLockAcquired = false;
-		char abortCall = false;
-		char functionLockNewlyAcquired = false;
-
-		const auto topSelfObject = topSelf.IsObject() ? topSelf.GetObject() : nullptr;
+		const auto topSelfObject = topFrame != nullptr && topFrame->self.IsObject() ? topFrame->self.GetObject() : nullptr;
 		const auto functionSelfObject = functionSelf.IsObject() ? functionSelf.GetObject() : nullptr;
 
-		if (functionSelfObject == topSelfObject) {
-			functionLockAcquired = true;
-		} else {
-			if (topSelfObject != nullptr) {
-				topSelfObject->UnlockFromStack(a_stack.get());
-			}
-
-			if (functionSelfObject == nullptr) {
-				functionLockAcquired = true; // Technically lock acquired even though it's not actually needed
-			} else if (!functionSelfObject->TryLockToStack(a_stack.get())) {
-				if (!a_callingFromTasklets) {
-					SuspendStack(a_stack, a_query);
-					a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
-				} else {
-					QueueFunctionCall(a_stack, a_query);
-				}
-				functionLockAcquired = false;
+		if (!ExchangeObjectLock(a_stack.get(), topSelfObject.get(), functionSelfObject.get())) {
+			if (!a_callingFromTasklets) {
+				SuspendStack(a_stack, a_query);
+				a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
 			} else {
-				functionLockNewlyAcquired = true;
-				functionLockAcquired = true;
+				QueueFunctionCall(a_stack, a_query);
 			}
+			return FunctionCallStatus::kStalled;
 		}
 
-		// topSelf copy goes out of scope, implied cleanup here
-
-		if (!functionLockAcquired) {} else {
-			bool                            functionAcquired = true;
-			BSTSmartPointer<ObjectTypeInfo> targetTypeInfo = nullptr;
-			BSTSmartPointer<IFunction>      function = nullptr;
-			switch (callType) {
-			case IFuncCallQuery::CallType::kMember:
-			{
-				auto fixedObjectTypeInfo = reinterpret_cast<ObjectTypeInfo*>(objectTypeInfo.get());
-				auto fixedSmartObject = BSTSmartPointer(fixedObjectTypeInfo);
-				if (!GetMemberMethod(fixedSmartObject, fnName, functionSelf.GetObject()->currentState, targetTypeInfo, function)) {
-					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Method %s not found on %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
-					functionAcquired = false;
-					abortCall = true;
-				} else {
-					functionSelf.SetObject(functionSelf.GetObject(), targetTypeInfo->GetRawType());
-				}
-				break;
+		// Gives back only the lock the exchange took. The caller's lock stays released: parked stacks hold none,
+		// and the abort path re-takes it via AttemptFunctionReturn
+		const auto releaseTakenLock = [&] {
+			if (functionSelfObject != nullptr && functionSelfObject != topSelfObject) {
+				functionSelfObject->UnlockFromStack(a_stack.get());
 			}
-			case IFuncCallQuery::CallType::kStatic:
-			{
-				objectTypeInfo->LookupStaticFunction(fnName, function, true);
+		};
 
-				if (function == nullptr) {
-					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Static function %s not found on object %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
-					abortCall = true;
-					functionAcquired = false;
-				}
-				break;
+		const auto abortCall = [&] {
+			releaseTakenLock();
+			return failCall();
+		};
+
+		BSTSmartPointer<ObjectTypeInfo> targetTypeInfo = nullptr;
+		BSTSmartPointer<IFunction>      function = nullptr;
+		switch (callType) {
+		case IFuncCallQuery::CallType::kMember:
+		{
+			if (!GetMemberMethod(objectTypeInfo, fnName, functionSelf.GetObject()->currentState, targetTypeInfo, function)) {
+				FormatAndPostError(errorLogger, a_stack, Severity::kError, "Method %s not found on %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
+				return abortCall();
 			}
-			case IFuncCallQuery::CallType::kGetter:
-			case IFuncCallQuery::CallType::kSetter:
+			functionSelf.SetObject(functionSelf.GetObject(), targetTypeInfo->GetRawType());
+			break;
+		}
+		case IFuncCallQuery::CallType::kStatic:
+		{
+			objectTypeInfo->LookupStaticFunction(fnName, function, true);
+
+			if (function == nullptr) {
+				FormatAndPostError(errorLogger, a_stack, Severity::kError, "Static function %s not found on object %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
+				return abortCall();
+			}
+			break;
+		}
+		case IFuncCallQuery::CallType::kGetter:
+		case IFuncCallQuery::CallType::kSetter:
+		{
+			PropertyTypeInfo propertyTypeInfo{};
+			if (objectTypeInfo == nullptr || !objectTypeInfo->GetPropertyInfo(fnName.c_str(), targetTypeInfo, propertyTypeInfo)) {
+				FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s not found on %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
+				return abortCall();
+			}
+			functionSelf.SetObject(functionSelf.GetObject(), targetTypeInfo->GetRawType());
+
+			if (callType == IFuncCallQuery::CallType::kGetter) {
+				propertyTypeInfo.GetGetFunction(function);
+			} else {
+				propertyTypeInfo.GetSetFunction(function);
+			}
+
+			if (function == nullptr) {
+				FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s for property %s not found on %s. Aborting call and returning None",
+					callType == IFuncCallQuery::CallType::kGetter ? "getter" : "setter", fnName.c_str(), objectTypeInfo->GetName());
+
+				return abortCall();
+			}
+			break;
+		}
+		default:
+		{
+			break;
+		}
+		}
+
+		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets();
+
+		if (!a_callingFromTasklets || functionCallableFromTasklets) {
+			if (!ValidateSignatureAndFixupNones(function, args, errorLogger, a_stack)) {
+				return abortCall();
+			}
+
+			switch (a_stack->PushFrame(function, objectTypeInfo, functionSelf, args)) {
+			case IMemoryPagePolicy::AllocationStatus::kSuccess:
 			{
-				PropertyTypeInfo propertyTypeInfo{};
-				if (objectTypeInfo == nullptr || !objectTypeInfo->GetPropertyInfo(fnName.c_str(), targetTypeInfo, propertyTypeInfo)) {
-					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s not found on %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
-					abortCall = true;
-					functionAcquired = false;
-				} else {
-					functionSelf.SetObject(functionSelf.GetObject(), targetTypeInfo->GetRawType());
-
-					if (callType == IFuncCallQuery::CallType::kGetter) {
-						propertyTypeInfo.GetGetFunction(function);
-					} else {
-						propertyTypeInfo.GetSetFunction(function);
+				switch (function->Call(a_stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), a_callingFromTasklets)) {
+				case IFunction::CallResult::kCompleted:
+				{
+					if (AttemptFunctionReturn(a_stack, true, a_callingFromTasklets)) {
+						return FunctionCallStatus::kComplete;
 					}
-
-					if (function == nullptr) {
-						FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s for property %s not found on %s. Aborting call and returning None",
-							callType == IFuncCallQuery::CallType::kGetter ? "getter" : "setter", fnName.c_str(), objectTypeInfo->GetName());
-
-						abortCall = true;
-						functionAcquired = false;
-					}
+					return FunctionCallStatus::kStalled;
 				}
-				break;
+
+				case IFunction::CallResult::kSetupForVM:
+				{
+					return FunctionCallStatus::kRunning;
+				}
+
+				case IFunction::CallResult::kInProgress:
+				{
+					return FunctionCallStatus::kStalled;
+				}
+				case IFunction::CallResult::kFailedRetry:
+				{
+					a_stack->PopFrame();
+					releaseTakenLock();
+					SuspendStack(a_stack, a_query);
+					a_stack->state = Stack::State::kRetryCall;
+					return FunctionCallStatus::kStalled;
+				}
+				case IFunction::CallResult::kFailedAbort:
+				{
+					a_stack->PopFrame();
+					return abortCall();
+				}
+				default:
+				{
+					stl::report_and_fail("Unexpected call result");
+				}
+				}
+			}
+			case IMemoryPagePolicy::AllocationStatus::kFailed:
+			{
+				FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to push new stack frame to call %s.%s()", objectTypeInfo->GetName(), fnName.c_str());
+				return abortCall();
+			}
+			case IMemoryPagePolicy::AllocationStatus::kOutOfMemory:
+			{
+				SuspendStack(a_stack, a_query);
+				a_stack->state = Stack::State::kWaitingOnMemory;
+				releaseTakenLock();
+				return FunctionCallStatus::kStalled;
 			}
 			default:
 			{
-				break;
+				stl::report_and_fail("Unexpected allocation status result");
 			}
-			}
-
-			if (functionAcquired == false) {} else {
-				bool functionCallableFromTasklets = function->CanBeCalledFromTasklets();
-
-				if (!a_callingFromTasklets || functionCallableFromTasklets) {
-					if (!ValidateSignatureAndFixupNones(function, args, errorLogger, a_stack)) {
-						abortCall = true;
-						if (abortCall) {
-							if (functionLockNewlyAcquired) {
-								if (functionSelf.IsObject() && functionSelf.GetObject() != nullptr) {
-									functionSelf.GetObject()->UnlockFromStack(a_stack.get());
-								}
-							}
-
-							a_stack->returnValue = Variable();
-							return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
-						}
-						return FunctionCallStatus::kStalled;
-					}
-
-					switch (a_stack->PushFrame(function, objectTypeInfo, functionSelf, args)) {
-					case IMemoryPagePolicy::AllocationStatus::kSuccess:
-					{
-						auto callResult = function->Call(a_stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), a_callingFromTasklets);
-
-						if (callResult == IFunction::CallResult::kFailedRetry) {
-							a_stack->PopFrame();
-
-							if (functionLockNewlyAcquired) {
-								functionSelf.GetObject()->UnlockFromStack(a_stack.get());
-							}
-
-							SuspendStack(a_stack, a_query);
-							a_stack->state = Stack::State::kRetryCall;
-						} else if (callResult == IFunction::CallResult::kFailedAbort) {
-							a_stack->PopFrame();
-							abortCall = true;
-						} else if (callResult != IFunction::CallResult::kCompleted) {
-							if (callResult == IFunction::CallResult::kSetupForVM) {
-								result = FunctionCallStatus::kRunning;
-							}
-						} else {
-							if (AttemptFunctionReturn(a_stack, true, a_callingFromTasklets)) {
-								result = FunctionCallStatus::kComplete;
-							}
-						}
-						break;
-					}
-					case IMemoryPagePolicy::AllocationStatus::kFailed:
-					{
-						FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to push new stack frame to call %s.%s()", objectTypeInfo->GetName(), fnName.c_str());
-						abortCall = true;
-						if (abortCall) {
-							if (functionLockNewlyAcquired) {
-								if (functionSelf.IsObject() && functionSelf.GetObject() != nullptr) {
-									functionSelf.GetObject()->UnlockFromStack(a_stack.get());
-								}
-							}
-
-							a_stack->returnValue = Variable();
-							return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
-						}
-						return FunctionCallStatus::kStalled;
-					}
-					case IMemoryPagePolicy::AllocationStatus::kOutOfMemory:
-					{
-						SuspendStack(a_stack, a_query);
-						a_stack->state = Stack::State::kWaitingOnMemory;
-						if (functionLockNewlyAcquired) {
-							functionSelf.GetObject()->UnlockFromStack(a_stack.get());
-						}
-						break;
-					}
-					}
-				} else {
-					QueueFunctionCall(a_stack, a_query);
-				}
 			}
 		}
 
-		if (abortCall) {
-			if (functionLockNewlyAcquired) {
-				if (functionSelf.IsObject() && functionSelf.GetObject() != nullptr) {
-					functionSelf.GetObject()->UnlockFromStack(a_stack.get());
-				}
-			}
-
-			a_stack->returnValue = Variable();
-			return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
-		}
-
-		return result;
+		QueueFunctionCall(a_stack, a_query);
+		return FunctionCallStatus::kStalled;
 	}
 
-	// TODO: a_frameCompleted is accurate, but not correct for describing what behavior `AttemptFunctionReturn` should do when true/false
-	// TODO: Simplify spaghetti code, work as-is so logic must be functionally intact
 	bool VirtualMachine::AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
-		auto top = a_frameCompleted ? a_stack->top : nullptr;
+		const auto top = a_frameCompleted ? a_stack->top : nullptr;
+		const auto topSelfObj = top != nullptr && top->self.IsObject() ? top->self.GetObject() : nullptr;
 
-		auto topSelf = top != nullptr ? top->self : Variable();
+		const auto stackFrame = a_frameCompleted ? top->previousFrame : a_stack->top;
+		const auto stackFrameSelfObj = stackFrame != nullptr && stackFrame->self.IsObject() ? stackFrame->self.GetObject() : nullptr;
 
-		auto topSelfObj = topSelf.IsObject() ? topSelf.GetObject() : nullptr;
+		// Pops the finished frame, then either resumes the caller or, with no frames left, completes the stack
+		const auto popAndResume = [&] {
+			if (a_frameCompleted) {
+				a_stack->PopFrame();
+			}
 
-		auto stackFrame = a_frameCompleted ? top->previousFrame : a_stack->top;
-
-		auto stackFrameSelfObj = stackFrame != nullptr && stackFrame->self.IsObject() ? stackFrame->self.GetObject() : nullptr;
-
-		const bool initializedObjOrInitializingStack = stackFrameSelfObj != nullptr && (stackFrameSelfObj->initialized || a_stack->stackType == Stack::StackType::kInitialize ||
-		                                                                                a_stack->stackType == Stack::StackType::kPropertyInitialize);
-		if (stackFrameSelfObj == nullptr || initializedObjOrInitializingStack) {
-			if (stackFrameSelfObj == topSelfObj) {
-				if (a_frameCompleted) {
-					a_stack->PopFrame();
-				}
-
-				if (a_stack->frames != 0) {
-					auto owningTasklet = BSTSmartPointer(reinterpret_cast<CodeTasklet*>(a_stack->owningTasklet.get()));
-					if (owningTasklet == nullptr) {
-						FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to resume function (missing tasklet information) - returning None");
-						a_stack->returnValue = Variable();
-						QueueReturn(a_stack);
-						return false;
-					} else if (!a_callingFromTasklets) {
-						owningTasklet->resumeReason = CodeTasklet::ResumeReason::kFunctionReturn;
-						PushTask(owningTasklet.get());
-						return false;
-					} else {
-						return true;
-					}
-				} else {
-					a_stack->state = Stack::State::kFinished;
-					auto callback = a_stack->callback;
-					if (callback != nullptr) {
-						callback->operator()(a_stack->returnValue);
-					}
-
-					CleanupStack(a_stack);
-
-					if (topSelfObj != nullptr) {
-						if (a_stack->stackType != Stack::StackType::kPropertyInitialize) {
-							if (a_stack->stackType == Stack::StackType::kInitialize) {
-								topSelfObj->initialized = true;
-							}
-						} else if (topSelfObj->remainingPropsToInit > 0) {
-							if (topSelfObj->remainingPropsToInit != 0) {
-								topSelfObj->remainingPropsToInit--;
-							}
-
-							if (topSelfObj->remainingPropsToInit == 0) {
-								DispatchObjectInit(topSelfObj);
-							}
-						}
-					}
-					return false;
-				}
-			} else {
-				if (topSelfObj != nullptr) {
-					topSelfObj->UnlockFromStack(a_stack.get());
-				}
-
-				if (stackFrameSelfObj == nullptr) {
-					// TODO: Goes up to a_frameCompleted branch, copied here but should be simplified
-					if (a_frameCompleted) {
-						a_stack->PopFrame();
-					}
-
-					if (a_stack->frames != 0) {
-						auto owningTasklet = BSTSmartPointer(reinterpret_cast<CodeTasklet*>(a_stack->owningTasklet.get()));
-						if (owningTasklet == nullptr) {
-							FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to resume function (missing tasklet information) - returning None");
-							a_stack->returnValue = Variable();
-							QueueReturn(a_stack);
-							return false;
-						} else if (!a_callingFromTasklets) {
-							owningTasklet->resumeReason = CodeTasklet::ResumeReason::kFunctionReturn;
-							PushTask(owningTasklet.get());
-							return false;
-						} else {
-							return true;
-						}
-					} else {
-						a_stack->state = Stack::State::kFinished;
-						auto callback = a_stack->callback;
-						if (callback != nullptr) {
-							callback->operator()(a_stack->returnValue);
-						}
-
-						CleanupStack(a_stack);
-
-						if (topSelfObj != nullptr) {
-							if (a_stack->stackType != Stack::StackType::kPropertyInitialize) {
-								if (a_stack->stackType == Stack::StackType::kInitialize) {
-									topSelfObj->initialized = true;
-								}
-							} else if (topSelfObj->remainingPropsToInit > 0) {
-								if (topSelfObj->remainingPropsToInit != 0) {
-									topSelfObj->remainingPropsToInit--;
-								}
-
-								if (topSelfObj->remainingPropsToInit == 0) {
-									DispatchObjectInit(topSelfObj);
-								}
-							}
-						}
-						return false;
-					}
-				}
-				if (stackFrameSelfObj->TryLockToStack(a_stack.get())) {
-					// TODO: Goes up to a_frameCompleted branch, skipping the branch check, copied here but should be simplified
-					if (a_frameCompleted) {
-						a_stack->PopFrame();
-					}
-
-					if (a_stack->frames != 0) {
-						auto owningTasklet = BSTSmartPointer(reinterpret_cast<CodeTasklet*>(a_stack->owningTasklet.get()));
-						if (owningTasklet == nullptr) {
-							FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to resume function (missing tasklet information) - returning None");
-							a_stack->returnValue = Variable();
-							QueueReturn(a_stack);
-							return false;
-						} else if (!a_callingFromTasklets) {
-							owningTasklet->resumeReason = CodeTasklet::ResumeReason::kFunctionReturn;
-							PushTask(owningTasklet.get());
-							return false;
-						} else {
-							return true;
-						}
-					} else {
-						a_stack->state = Stack::State::kFinished;
-						auto callback = a_stack->callback;
-						if (callback != nullptr) {
-							callback->operator()(a_stack->returnValue);
-						}
-
-						CleanupStack(a_stack);
-
-						if (topSelfObj != nullptr) {
-							if (a_stack->stackType != Stack::StackType::kPropertyInitialize) {
-								if (a_stack->stackType == Stack::StackType::kInitialize) {
-									topSelfObj->initialized = true;
-								}
-							} else if (topSelfObj->remainingPropsToInit > 0) {
-								if (topSelfObj->remainingPropsToInit != 0) {
-									topSelfObj->remainingPropsToInit--;
-								}
-
-								if (topSelfObj->remainingPropsToInit == 0) {
-									DispatchObjectInit(topSelfObj);
-								}
-							}
-						}
-						return false;
-					}
-				}
-
-				if (!a_callingFromTasklets) {
-					SuspendStack(a_stack, nullptr);
-					a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
-					return false;
-				} else {
+			if (a_stack->frames != 0) {
+				const auto owningTasklet = BSTSmartPointer(reinterpret_cast<CodeTasklet*>(a_stack->owningTasklet.get()));
+				if (owningTasklet == nullptr) {
+					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to resume function (missing tasklet information) - returning None");
+					a_stack->returnValue = Variable();
 					QueueReturn(a_stack);
 					return false;
 				}
+				if (a_callingFromTasklets) {
+					return true; // the calling tasklet keeps running
+				}
+				owningTasklet->resumeReason = CodeTasklet::ResumeReason::kFunctionReturn;
+				PushTask(owningTasklet.get());
+				return false;
 			}
-		} else if (a_callingFromTasklets) {
-			QueueReturn(a_stack);
+
+			a_stack->state = Stack::State::kFinished;
+			auto callback = a_stack->callback;
+			if (callback != nullptr) {
+				callback->operator()(a_stack->returnValue);
+			}
+
+			CleanupStack(a_stack);
+
+			if (topSelfObj != nullptr) {
+				if (a_stack->stackType != Stack::StackType::kPropertyInitialize) {
+					if (a_stack->stackType == Stack::StackType::kInitialize) {
+						topSelfObj->initialized = true;
+					}
+				} else if (topSelfObj->remainingPropsToInit > 0) {
+					topSelfObj->remainingPropsToInit--;
+					if (topSelfObj->remainingPropsToInit == 0) {
+						DispatchObjectInit(topSelfObj);
+					}
+				}
+			}
 			return false;
-		} else {
-			SuspendStack(a_stack, nullptr);
-			a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
+		};
+
+		// The return can't go ahead yet: queue it from a tasklet, otherwise park the stack for the VM to retry
+		const auto deferReturn = [&]() {
+			if (a_callingFromTasklets) {
+				QueueReturn(a_stack);
+			} else {
+				SuspendStack(a_stack, nullptr);
+				a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
+			}
 			return false;
+		};
+
+		const bool callerReady = stackFrameSelfObj == nullptr || stackFrameSelfObj->initialized ||
+		                         a_stack->stackType == Stack::StackType::kInitialize || a_stack->stackType == Stack::StackType::kPropertyInitialize;
+
+		if (callerReady && ExchangeObjectLock(a_stack.get(), topSelfObj.get(), stackFrameSelfObj.get())) {
+			return popAndResume();
 		}
+		return deferReturn();
 	}
 
 	void VirtualMachine::ProcessResetQueue(float a_budgetMS)
@@ -2554,20 +2443,24 @@ namespace Source::BSScript::Internal
 		const auto       totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000); // budget in microseconds
 		const auto       startTime = std::chrono::steady_clock::now();
 
-		runningStacksLock.Lock();
-		a_outRunningStacksCount = allRunningStacks.size();
-		runningStacksLock.Unlock();
+		{
+			BSSpinLockGuard guard(runningStacksLock);
+			a_outRunningStacksCount = allRunningStacks.size();
+		}
 
-		funcQueueLock.Lock();
-		a_outFunctionMsgCount = uiWaitingFunctionMessages;
-		funcQueueLock.Unlock();
+		{
+			BSSpinLockGuard guard(funcQueueLock);
+			a_outFunctionMsgCount = uiWaitingFunctionMessages;
+		}
 
 		long long       microSecondsElapsed = 0;
 		FunctionMessage message;
 		while (microSecondsElapsed < totalBudgetMicroseconds) {
-			funcQueueLock.Lock();
-			const bool popped = PopNextFunctionMessage(message);
-			funcQueueLock.Unlock();
+			bool popped;
+			{
+				BSSpinLockGuard guard(funcQueueLock);
+				popped = PopNextFunctionMessage(message);
+			}
 
 			if (!popped) {
 				// Nothing left to process
@@ -2799,7 +2692,7 @@ namespace Source::BSScript::Internal
 		a_object->Initialize();
 		a_object->remainingPropsToInit = propertyMap.size();
 
-		InitObjectProperties(a_object, propertyMap, false);
+		InitObjectProperties(a_object, propertyMap, 0);
 		a_object->UnlockPendingReset();
 		return true;
 	}
@@ -2846,8 +2739,7 @@ namespace Source::BSScript::Internal
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
-		bool popped = stacksToResume->TryPop(&a_suspendedStack);
-		if (popped) {
+		if (stacksToResume->TryPop(&a_suspendedStack)) {
 			return true;
 		}
 
@@ -2977,9 +2869,8 @@ namespace Source::BSScript::Internal
 	bool VirtualMachine::PopNextFunctionMessage(FunctionMessage& a_functionMessage)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		bool             popped = funcMsgQueue.TryPop(&a_functionMessage);
 
-		if (popped) {
+		if (funcMsgQueue.TryPop(&a_functionMessage)) {
 			uiWaitingFunctionMessages--;
 			return true;
 		}

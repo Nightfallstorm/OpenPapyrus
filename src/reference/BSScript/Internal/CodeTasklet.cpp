@@ -4,14 +4,18 @@
 #include "reference/TLSTaskFlagGuard.h"
 #include "reference/BSScript/Util.h"
 
+#include <optional>
+
 #undef GetObject
 
 namespace
 {
+	using namespace RE;
+
 	// Engine 0x127EFE0. Zero means equal. Ints return the wrapping difference (ordering overflows, vanilla), bools and objects return 0 or -1
 	// DO NOT SUBSTITUTE FOR VARIABLE COMPARISON OPERATORS! The Variable operators use strict pointer equality, while the engine version
 	// considers two different objects pointing to the same handle "equal", alongside some other equality quirks
-	std::int32_t CompareVariables(const RE::BSScript::Variable& left, const RE::BSScript::Variable& right)
+	std::int32_t CompareVariables(const BSScript::Variable& left, const BSScript::Variable& right)
 	{
 		assert(left.GetType() == right.GetType());
 		using namespace RE::BSScript;
@@ -31,7 +35,7 @@ namespace
 
 			// HaveSameNonemptyHandle: two objects with an empty handle (script-only) are NOT the same object
 			const auto handle = leftObject->GetHandle();
-			return handle == rightObject->GetHandle() && handle != RE::BSScript::Object::ObjectHandleRef::GetHandlePolicy()->EmptyHandle() ? 0 : -1;
+			return handle == rightObject->GetHandle() && handle != Object::ObjectHandleRef::GetHandlePolicy()->EmptyHandle() ? 0 : -1;
 		}
 		case TypeInfo::RawType::kString:
 			return _stricmp(left.GetString().data(), right.GetString().data());
@@ -67,8 +71,8 @@ namespace
 				return -1;
 			}
 
-			RE::BSSpinLockGuard leftGuard(leftArray->getLock());
-			RE::BSSpinLockGuard rightGuard(rightArray->getLock()); // released first, as in the engine
+			BSSpinLockGuard leftGuard(leftArray->getLock());
+			BSSpinLockGuard rightGuard(rightArray->getLock()); // released first, as in the engine
 
 			std::int32_t result = 0;
 			for (std::uint32_t i = 0; i < leftArray->size() && result == 0; ++i) {
@@ -81,7 +85,7 @@ namespace
 		}
 	}
 
-	bool VariableHasNoObjectPtr(const RE::BSScript::Variable& a_variable)
+	bool VariableHasNoObjectPtr(const BSScript::Variable& a_variable)
 	{
 		if (a_variable.IsNoneObject()) {
 			return true;
@@ -94,6 +98,11 @@ namespace
 		}
 		return false;
 	}
+
+	constexpr auto MEMBER_SELF_INDEX = 0;
+	constexpr auto MEMBER_STATE_INDEX = 1;
+	const BSFixedString MEMBER_SELF = "self";
+	const BSFixedString MEMBER_STATE = "::State";
 }
 
 namespace Source::BSScript::Internal
@@ -243,21 +252,7 @@ namespace Source::BSScript::Internal
 			}
 
 			if (instructionBitPosition >= this->instructionDataBitCount) {
-				keepProcessing = false;
-				auto noneVariable = Variable{};
-				noneVariable.SetNone();
-				stack->returnValue = noneVariable;
-
-				if (stack->frames > 1) {
-					if (vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true)) {
-						SetupFromStack(instructionReader);
-
-						CompleteFunctionCall(instructionReader);
-						keepProcessing = true;
-					}
-				} else {
-					vm->QueueReturn(BSTSmartPointer(stack));
-				}
+				keepProcessing = ReturnValueAndResumeCaller(Variable(), instructionReader);
 			} else {
 				// switch 36 cases
 				switch (const auto opCode = static_cast<OpCode>(instructionReader.readRawBits(6))) // switch jump
@@ -428,23 +423,7 @@ namespace Source::BSScript::Internal
 				default:
 				{
 					FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, R"(Unimplemented opcode %u - aborting function)", opCode);
-
-					// variableReference
-					auto noneVariable = Variable{};
-					noneVariable.SetNone();
-					keepProcessing = false;
-					stack->returnValue = noneVariable;
-
-					if (stack->frames > 1) {
-						if (vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true)) {
-							SetupFromStack(instructionReader);
-
-							CompleteFunctionCall(instructionReader);
-							keepProcessing = true;
-						}
-					} else {
-						vm->QueueReturn(BSTSmartPointer(stack));
-					}
+					keepProcessing = ReturnValueAndResumeCaller(Variable(), instructionReader);
 				}
 				}
 			}
@@ -1434,7 +1413,7 @@ namespace Source::BSScript::Internal
 				if (startIndex < 0 || startIndex >= (int32_t)array->size()) {
 					FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Array start index %d is out of range (%d-%u)", startIndex, reverseFind ? -1 : 0, array->size() - 1);
 				} else {
-					array->getLock().Lock();
+					BSSpinLockGuard guard(array->getLock());
 
 					// Find first element that matches `secondVar`, including none if secondVar is none
 					for (int i = startIndex; i < (int32_t)array->size() && i >= 0; reverseFind ? i-- : i++) {
@@ -1450,7 +1429,6 @@ namespace Source::BSScript::Internal
 							break;
 						}
 					}
-					array->getLock().Unlock();
 				}
 			}
 
@@ -1539,17 +1517,16 @@ namespace Source::BSScript::Internal
 					}
 					case ByteCode::Argument::Type::kMemberVarIdx:
 					{
-						uint32_t memberVarIdx = a_argIdentifier.GetMemberVarIdx();
-						if (memberVarIdx == 0)
-							destVarName = "self"; // TODO: May need to be a constant
-						else if (memberVarIdx == 1)
-							destVarName = "::State"; // TODO: May need to be a constant
+						const uint32_t memberVarIdx = a_argIdentifier.GetMemberVarIdx();
+						if (memberVarIdx == MEMBER_SELF_INDEX)
+							destVarName = MEMBER_SELF;
+						else if (memberVarIdx == MEMBER_STATE_INDEX)
+							destVarName = MEMBER_STATE;
 						else if (this->topFrame->self.IsObject() && this->topFrame->self.GetObject() != nullptr) {
 							ObjectTypeInfo::VariableInfo info;
 							this->topFrame->self.GetObject()->type->LookupMemberVariable(info, memberVarIdx - 2);
 							destVarName = info.name;
 						}
-						resetOnMismatch = false;
 						break;
 					}
 					default:
@@ -1575,22 +1552,18 @@ namespace Source::BSScript::Internal
 			}
 
 			if (resolved) {
+				std::optional<BSSpinLockGuard> arrayGuard;
 				if (heldArrayObject != nullptr) {
-					// TODO: Cleaner lock setup?
-					heldArrayObject->getLock().Lock();
+					arrayGuard.emplace(heldArrayObject->getLock());
 				}
 
-				const bool sourceHasNoObject = a_variable.IsNoneObject() || (a_variable.IsObject() && a_variable.GetObject() == nullptr);
+				const bool sourceHasNoObject = VariableHasNoObjectPtr(a_variable);
 
 				if (resetOnMismatch || sourceHasNoObject) {
 					// Reset value, keep type
 					*destVariable = Variable(destVariable->GetType());
 				} else {
 					*destVariable = a_variable;
-				}
-
-				if (heldArrayObject != nullptr) {
-					heldArrayObject->getLock().Unlock();
 				}
 			}
 		}
@@ -1786,11 +1759,10 @@ namespace Source::BSScript::Internal
 		}
 		case ByteCode::Argument::Type::kMemberVarIdx:
 		{
-			// TODO: 0 and 1 are special, enum type it or constant?
-			if (const auto memberVarIdx = argument.GetMemberVarIdx(); memberVarIdx == 0) {
+			if (const auto memberVarIdx = argument.GetMemberVarIdx(); memberVarIdx == MEMBER_SELF_INDEX) {
 				outVariable = topFrame->self;
 				return true;
-			} else if (memberVarIdx == 1) {
+			} else if (memberVarIdx == MEMBER_STATE_INDEX) {
 				if (!topFrame->self.IsObject() || topFrame->self.GetObject() == nullptr) {
 					FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Static functions cannot retrieve object state");
 					return false;
@@ -1845,16 +1817,14 @@ namespace Source::BSScript::Internal
 
 		case ByteCode::Argument::Type::kMemberVarIdx:
 		{
-			//
-			// TODO: Indicates memberVarIdx 0 and 1 are special (self and state). Check if this can be enum/class typed for clarity?
 			switch (const auto memberVarIdx = argument.GetMemberVarIdx()) {
-			case 0:
+			case MEMBER_SELF_INDEX:
 			{
 				outVariable = &topFrame->self;
 				isSelf = true;
 				return true;
 			}
-			case 1:
+			case MEMBER_STATE_INDEX:
 			{
 				// Appears to check if the stackframe represents a static or non-static function
 				const bool isStaticFunction = !topFrame->self.IsObject() || topFrame->self.GetObject() == nullptr;

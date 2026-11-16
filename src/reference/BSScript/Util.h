@@ -3,10 +3,13 @@
 
 // Helper logic for common Skyrim patterns
 
+#undef FormatMessage
 namespace Source::BSScript
 {
 	class IVirtualMachine;
 	constexpr auto FLOAT_MINIMUM = 0.0001f;
+
+	void FormatMessage(const char* a_message, RE::BSScript::ErrorLogger::Severity a_severity, char* a_out, std::uint32_t a_maxSize);
 
 	__attribute__((format(printf, 4, 5)))
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, const RE::BSTSmartPointer<RE::BSScript::Stack>& a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...);

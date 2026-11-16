@@ -23,8 +23,9 @@ namespace
 	void SortFuncByName(T* array, std::uint32_t count)
 	{
 		std::sort(array, array + count, [](const T& a, const T& b) {
-			return _stricmp(a.func->GetName().c_str(), b.func->GetName().c_str()) < 0;
-		});
+				return _stricmp(a.func->GetName().c_str(), b.func->GetName().c_str()) < 0;
+			}
+			);
 	}
 
 	// Writes the low `width` bits of `value` into `buffer`, starting at bit `bitPos`
@@ -164,62 +165,22 @@ namespace
 
 		bool allCountsFit = true;
 
-		if (a_this->userFlagCount != userFlagNamesByBitIndex.size()) {
-			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
-				"error: Class %s overflowed the user flag count field while linking. The class is "
-				"marked as invalid. A programmer must adjust the bit field sizes",
-				a_this->name.c_str());
-			allCountsFit = false;
-		}
+		const auto checkFits = [&](const bool a_fits, const char* a_countField) {
+			if (!a_fits) {
+				FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
+					"error: Class %s overflowed the %s while linking. The class is marked as invalid. A programmer must adjust the bit field sizes",
+					a_this->name.c_str(), a_countField);
+				allCountsFit = false;
+			}
+		};
 
-		if (a_this->variableCount != a_linkedType.variableTypeMap.size()) {
-			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
-				"error: Class %s overflowed the variable count field while linking. The class is "
-				"marked as invalid. A programmer must adjust the bit field sizes",
-				a_this->name.c_str());
-			allCountsFit = false;
-		}
-
-		if (a_this->propertyCount != a_linkedType.propertiesMap.size()) {
-			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
-				"error: Class %s overflowed the property count field while linking. The class is "
-				"marked as invalid. A programmer must adjust the bit field sizes",
-				a_this->name.c_str());
-			allCountsFit = false;
-		}
-
-		if (a_this->staticFunctionCount != a_linkedType.staticFunctionsMap.size()) {
-			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
-				"error: Class %s overflowed the static count field while linking. The class is "
-				"marked as invalid. A programmer must adjust the bit field sizes",
-				a_this->name.c_str());
-			allCountsFit = false;
-		}
-
-		if (a_this->emptyStateMemberFunctionCount != a_linkedType.memberFunctionsMap.size()) {
-			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
-				"error: Class %s overflowed the empty state function count field while linking. "
-				"The class is marked as invalid. A programmer must adjust the bit field sizes",
-				a_this->name.c_str());
-			allCountsFit = false;
-		}
-
-		if (a_this->namedStateCount != a_linkedType.stateMap.size() ||
-		    a_this->autoStateIndex /* still == namedStateCount here, pre-binary-search placeholder */ != a_this->namedStateCount) {
-			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
-				"error: Class %s overflowed the named state count field(s) while linking. The "
-				"class is marked as invalid. A programmer must adjust the bit field sizes",
-				a_this->name.c_str());
-			allCountsFit = false;
-		}
-
-		if (a_this->initialValueCount != a_linkedType.initialValuesMap.size()) {
-			FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
-				"error: Class %s overflowed the initial value count field while linking. The "
-				"class is marked as invalid. A programmer must adjust the bit field sizes",
-				a_this->name.c_str());
-			allCountsFit = false;
-		}
+		checkFits(a_this->userFlagCount == userFlagNamesByBitIndex.size(), "user flag count field");
+		checkFits(a_this->variableCount == a_linkedType.variableTypeMap.size(), "variable count field");
+		checkFits(a_this->propertyCount == a_linkedType.propertiesMap.size(), "property count field");
+		checkFits(a_this->staticFunctionCount == a_linkedType.staticFunctionsMap.size(), "static count field");
+		checkFits(a_this->emptyStateMemberFunctionCount == a_linkedType.memberFunctionsMap.size(), "empty state function count field");
+		checkFits(a_this->namedStateCount == a_linkedType.stateMap.size() && a_this->autoStateIndex == a_this->namedStateCount, "named state count field(s)");
+		checkFits(a_this->initialValueCount == a_linkedType.initialValuesMap.size(), "initial value count field");
 
 		std::uint32_t variableFlagsUnion = 0;
 		for (auto& [varName, flagsValue] : a_linkedType.variableFlagsMap) {
@@ -238,7 +199,8 @@ namespace
 		 + a_this->emptyStateMemberFunctionCount) << 3;
 
 		// Bit-packed variable-flags region, rounded up to a 4-byte boundary.
-		totalDataSize += ((a_this->variableCount * a_this->variableUserFlagCount) + 31) >> 3 & ~3;
+		const auto variableFlagsByteSize = ((a_this->variableCount * a_this->variableUserFlagCount) + 31) >> 3 & ~3;
+		totalDataSize += variableFlagsByteSize;
 
 		for (auto& [stateName, stateFunctions] : a_linkedType.stateMap) {
 			const auto stateFunctionCount = stateFunctions.size();
@@ -337,10 +299,9 @@ namespace
 			if (a_this->GetNumMemberFuncs() > 1) {
 				SortFuncByName(memberFuncInfo, a_this->GetNumMemberFuncs());
 			}
-
-			if (a_this->variableUserFlagCount != 0) {
-				const std::uint32_t W = a_this->variableUserFlagCount;
-				auto*               bitArray = variableFlagsBitArray;
+			const std::uint32_t W = a_this->variableUserFlagCount;
+			if (W != 0) {
+				auto* bitArray = variableFlagsBitArray;
 
 				std::uint64_t bitPos = 0;
 				for (std::uint32_t i = 0; i < a_this->GetNumVariables(); ++i) {
@@ -366,10 +327,8 @@ namespace
 				SortByName(namedStateInfo, a_this->GetNumNamedStates()); // sub_14123b4f0
 			}
 
-			const std::uint32_t W = a_this->variableUserFlagCount;
-			const std::uint32_t byteSize = ((a_this->GetNumVariables() * W + 31) >> 3) & ~3u;
-			auto*               functionCursor = reinterpret_cast<ObjectTypeInfo::NamedStateInfo::Func*>(
-				reinterpret_cast<std::byte*>(variableFlagsBitArray) + byteSize);
+			auto* functionCursor = reinterpret_cast<ObjectTypeInfo::NamedStateInfo::Func*>(
+				reinterpret_cast<std::byte*>(variableFlagsBitArray) + variableFlagsByteSize);
 
 			for (std::uint32_t i = 0; i < a_this->GetNumNamedStates(); ++i) {
 				auto& stateEntry = namedStateInfo[i];
@@ -446,6 +405,8 @@ namespace
 		}
 	}
 
+	const BSFixedString MEMBER_SELF = "self";
+	const BSFixedString MEMBER_STATE = "::State";
 }
 
 namespace Source::BSScript
@@ -935,20 +896,16 @@ namespace Source::BSScript
 		a_convertedFunction = nullptr;
 
 		TypeInfo returnType{};
-		bool     returnTypeConverted = a_functor->ConvertVariableType(&a_this->returnTypeName, returnType);
 
-		if (!returnTypeConverted) {
+		if (!a_functor->ConvertVariableType(&a_this->returnTypeName, returnType)) {
 			return false;
 		}
-
-		bool success = true;
 
 		auto newTable = RE::BSScript::Internal::VDescTable(a_this->paramNameArray.size(), a_this->localNameArray.size());
 		for (uint32_t i = 0; i < newTable.paramCount; i++) {
 			newTable.entries[i].first = a_this->paramNameArray[i];
 
-			success &= a_functor->ConvertVariableType(&a_this->paramTypeArray[i], newTable.entries[i].second);
-			if (!success) {
+			if (!a_functor->ConvertVariableType(&a_this->paramTypeArray[i], newTable.entries[i].second)) {
 				return false;
 			}
 		}
@@ -956,8 +913,7 @@ namespace Source::BSScript
 		for (uint32_t i = 0; i < newTable.totalEntries - newTable.paramCount; i++) {
 			newTable.entries[newTable.paramCount + i].first = a_this->localNameArray[i];
 
-			success &= a_functor->ConvertVariableType(&a_this->localTypeArray[i], newTable.entries[newTable.paramCount + i].second);
-			if (!success) {
+			if (!a_functor->ConvertVariableType(&a_this->localTypeArray[i], newTable.entries[newTable.paramCount + i].second)) {
 				return false;
 			}
 		}
@@ -1001,7 +957,7 @@ namespace Source::BSScript
 			a_convertedFunction = BSTSmartPointer(new Internal::NativeFunctionStub(data));
 		}
 
-		return success;
+		return true;
 	}
 
 
@@ -1021,9 +977,9 @@ namespace Source::BSScript
 				bool                resolved = true;
 				std::uint32_t       idx = 0;
 
-				if (name == "self") {
+				if (name == MEMBER_SELF) {
 					arg.SetMemberVarIdx(0);
-				} else if (name == "::State") {
+				} else if (name == MEMBER_STATE) {
 					arg.SetMemberVarIdx(1);
 				} else if (FindInNameIndexTable(a_indexTable, a_descTable, name, idx)) {
 					// sub_141286a60
@@ -1098,9 +1054,6 @@ namespace Source::BSScript
 			} else {
 				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Native function "%s" in state "%s" in object "%s" doesn't match already bound native function. Unbinding function.)", fnName.c_str(), stateName.c_str(), className.c_str());
 			}
-
-			targetMap->find(fnName)->second = a_function; // replace
-			return;
 		}
 
 		targetMap->insert_or_assign(fnName, a_function);

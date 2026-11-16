@@ -4,6 +4,7 @@
 #include "reference/TLSTaskFlagGuard.h"
 
 #undef GetObject
+#undef FormatMessage
 
 namespace
 {
@@ -116,11 +117,40 @@ namespace
 			strcat_s(a_out, a_maxSize, kTruncationMarker.data());
 		}
 	}
+
+	constexpr std::string_view kMessageFormat = "%s: %s"; // data_141e0db48 - its length (6) is the reserved overhead
+
 }
 
 namespace Source::BSScript
 {
 	class IVirtualMachine;
+
+
+	void FormatMessage(const char* a_message, RE::BSScript::ErrorLogger::Severity a_severity, char* a_out, std::uint32_t a_maxSize)
+	{
+		if (!a_out) {
+			return;
+		}
+
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
+
+		const std::string_view severityName = GetSeverityName(static_cast<std::int32_t>(a_severity));
+		const std::size_t      overhead = kMessageFormat.size() + severityName.size();
+		if (a_maxSize < overhead) {
+			if (a_maxSize > 0) {
+				a_out[0] = 0;
+			}
+			return;
+		}
+
+		const std::size_t maxRaw = a_maxSize - overhead;
+		std::string       message(a_message);
+		if (message.size() >= maxRaw) {
+			message.resize((std::min)(maxRaw, std::size_t{ 0x3FF }));
+		}
+		std::snprintf(a_out, a_maxSize, "%s: %s", severityName.data(), message.c_str());
+	}
 
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, const RE::BSTSmartPointer<RE::BSScript::Stack>& a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
 	{
