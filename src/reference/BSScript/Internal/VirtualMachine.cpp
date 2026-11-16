@@ -62,7 +62,7 @@ namespace
 	*/
 	bool ValidateSignatureAndFixupNones(const BSTSmartPointer<IFunction>& a_func, BSScrapArray<Variable>& a_args, ErrorLogger* a_errorLogger, const BSTSmartPointer<Stack>& a_stack)
 	{
-		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
+		Source::TLSTaskFlagGuard guard(Source::TLSTaskFlagGuard::unk14);
 
 		const auto expected = a_func->GetParamCount();
 		const auto actual = a_args.size();

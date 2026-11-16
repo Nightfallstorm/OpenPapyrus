@@ -1,5 +1,17 @@
 set(headers ${headers}
 	src/PCH.h
+	src/engine/BSScript/IObjectProcessor.h
+	src/engine/BSScript/IVirtualMachine.h
+	src/engine/BSScript/Internal/CodeTasklet.h
+	src/engine/BSScript/Internal/LinkedType.h
+	src/engine/BSScript/Internal/NativeFunctionStub.h
+	src/engine/BSScript/Internal/RawFuncCallQuery.h
+	src/engine/BSScript/Internal/ScriptFunction.h
+	src/engine/BSScript/Internal/VirtualMachine.h
+	src/engine/BSScript/LinkerProcessor.h
+	src/engine/BSScript/Util.h
+	src/engine/Stub.h
+	src/engine/TLSTaskFlagGuard.h
 	src/hook/hooks.h
 	src/reference/BSScript/IObjectProcessor.h
 	src/reference/BSScript/IVirtualMachine.h

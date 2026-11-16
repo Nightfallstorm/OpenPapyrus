@@ -135,7 +135,7 @@ namespace
 			return;
 		}
 
-		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk17);
+		Source::TLSTaskFlagGuard guard(Source::TLSTaskFlagGuard::unk17);
 		auto             originalData = a_this->GetUnlinkedFunctionIter();
 		a_this->data = nullptr;
 

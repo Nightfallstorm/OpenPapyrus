@@ -65,7 +65,7 @@ namespace
 			return;
 		}
 
-		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
+		Source::TLSTaskFlagGuard guard(Source::TLSTaskFlagGuard::unk14);
 
 		const std::string_view severityName = GetSeverityName(static_cast<std::int32_t>(a_severity));
 
