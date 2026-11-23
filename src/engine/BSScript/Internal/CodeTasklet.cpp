@@ -122,8 +122,7 @@ namespace Engine::BSScript::Internal
 			return false;
 		}
 
-		BSBitReader instructionReader{};
-		instructionReader.seek(instructionDataStart, topFrame->instructionPointer);
+		BSBitReader instructionReader(instructionDataStart, topFrame->instructionPointer);
 
 		const auto opCode = static_cast<OpCode>(instructionReader.readRawBits(6));
 
@@ -226,7 +225,7 @@ namespace Engine::BSScript::Internal
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk15);
 
-		BSBitReader instructionReader{};
+		BSBitReader instructionReader{nullptr, 0};
 
 		SetupFromStack(instructionReader);
 
