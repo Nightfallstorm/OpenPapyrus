@@ -1230,8 +1230,13 @@ namespace Engine::BSScript::Internal
 				return;
 			}
 
-			if (size > 0x80) {
-				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Array size of %d is too large, must be %u or smaller", size, 0x80);
+			// DIVERGENCE: Cap for dynamic arrays is raised to 65,536
+			// This cap is arbitrary, and can be easily raised or lower as-needed. A large array means more
+			// time to create, destroy and search, so it must stay somewhat reasonable
+			// With the tasklet decoupling divergence, long search time will not impact frametime
+			static constexpr auto MAX_ARRAY_SIZE = 0x10000; // 65536
+			if (size > MAX_ARRAY_SIZE) {
+				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Array size of %d is too large, must be %u or smaller", size, MAX_ARRAY_SIZE);
 				return;
 			}
 

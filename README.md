@@ -31,3 +31,6 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
   never take precedence over other game work, and execution is halted around the operations that need a quiet VM
   (`DropAllRunningData`, `SaveGame`, `LoadGame`, `ReloadType`, `DumpRunningStacksToLog`). See the
   [engine README](src/engine/README.md#tasklet-decoupling) for how it works and its limits.
+- **Larger dynamic arrays.** The size limit for arrays created in scripts (`new T[n]`, the `ARRAY_CREATE` opcode) is raised
+  from 128 to 65,536 elements. Vanilla already allows larger arrays from initialized properties and saves; only the
+  runtime check on the opcode was this small. See the [engine README](src/engine/README.md#dynamic-array-size-cap).

@@ -70,3 +70,22 @@ migrate to the engine worker path
 
 **Limits:** vanilla runs `Update` and the tasklets in separate phases; they now overlap, as do tasklets and other game
 threads. Code that relied on that separation needs its own locking, as evidenced by the execution barriers
+
+### Dynamic array size cap
+
+Code: `HandleARRAY_CREATE` in [`CodeTasklet.cpp`](BSScript/Internal/CodeTasklet.cpp).
+
+**Vanilla:** the `ARRAY_CREATE` opcode (`new T[n]`) rejects any size above 128 with a script error. Arrays that come from
+initialized properties or from a loaded save are not subject to this check (their size is just a `uint32_t`), so
+arrays larger than 128 already exist in practice.
+
+**Engine:** the limit is raised to 65,536 (`0x10000`) elements. The value is arbitrary and can be raised or lowered, but
+it should stay modest: every element is a 16-byte `Variable`, and larger arrays take longer to create and destroy (the
+creation happens while holding the VM's array lock). This only applies to a native array create like so:
+
+(`int[] myArray = new int[X] ; X can now be up to 65,536 without rejection`)
+
+All other places where arrays are created is unchanged. Taking advantage of this feature creates a soft-dependence on this
+mod.
+
+
