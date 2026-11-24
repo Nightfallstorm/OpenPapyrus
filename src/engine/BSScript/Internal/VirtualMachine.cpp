@@ -2197,8 +2197,8 @@ namespace Engine::BSScript::Internal
 
 			if (!selfObjConstructed || (!selfObj->initialized && !isInitializeStack)) {
 				if (!a_callingFromTasklets) {
-					SuspendStack(a_stack, a_query);
 					a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
+					SuspendStack(a_stack, a_query);
 					return FunctionCallStatus::kStalled;
 				}
 
@@ -2214,8 +2214,8 @@ namespace Engine::BSScript::Internal
 
 		if (!ExchangeObjectLock(a_stack.get(), topSelfObject.get(), functionSelfObject.get())) {
 			if (!a_callingFromTasklets) {
-				SuspendStack(a_stack, a_query);
 				a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
+				SuspendStack(a_stack, a_query);
 			} else {
 				QueueFunctionCall(a_stack, a_query);
 			}
@@ -2319,8 +2319,8 @@ namespace Engine::BSScript::Internal
 						{
 							a_stack->PopFrame();
 							releaseTakenLock();
-							SuspendStack(a_stack, a_query);
 							a_stack->state = Stack::State::kRetryCall;
+							SuspendStack(a_stack, a_query);
 							return FunctionCallStatus::kStalled;
 						}
 					case IFunction::CallResult::kFailedAbort:
@@ -2341,9 +2341,9 @@ namespace Engine::BSScript::Internal
 				}
 			case IMemoryPagePolicy::AllocationStatus::kOutOfMemory:
 				{
-					SuspendStack(a_stack, a_query);
 					a_stack->state = Stack::State::kWaitingOnMemory;
 					releaseTakenLock();
+					SuspendStack(a_stack, a_query);
 					return FunctionCallStatus::kStalled;
 				}
 			default:
@@ -2417,8 +2417,8 @@ namespace Engine::BSScript::Internal
 			if (a_callingFromTasklets) {
 				QueueReturn(a_stack);
 			} else {
-				SuspendStack(a_stack, nullptr);
 				a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
+				SuspendStack(a_stack, nullptr);
 			}
 			return false;
 		};
