@@ -34,3 +34,6 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
 - **Larger dynamic arrays.** The size limit for arrays created in scripts (`new T[n]`, the `ARRAY_CREATE` opcode) is raised
   from 128 to 65,536 elements. Vanilla already allows larger arrays from initialized properties and saves; only the
   runtime check on the opcode was this small. See the [engine README](src/engine/README.md#dynamic-array-size-cap).
+- **Stack depth cap.** A call made when a stack already has 2,000 frames is refused with a "Stack overflow" error and
+    returns `None` to the caller. Vanilla has no depth limit; runaway recursion is bounded only by the stack memory
+    budget. See the [engine README](src/engine/README.md#stack-depth-cap).

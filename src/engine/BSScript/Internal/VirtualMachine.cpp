@@ -2167,7 +2167,14 @@ namespace Engine::BSScript::Internal
 			a_stack->returnValue = Variable();
 			return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
 		};
-		// ---------------- Guard checks before calling function ------------------------------
+		// ---------------- Guard checks before calling function -----------------------------
+
+		// DIVERGENCE: Early-return when stack depth hits over 2000 frames
+		// This is a more lenient version of the Recursion monitor mod, but built-in
+		if (a_stack->frames >= 2000) {
+			FormatAndPostError(errorLogger, a_stack, Severity::kError, "Stack overflow - returning None");
+			return failCall();
+		}
 
 		// Check 1: No call information
 		if (a_query == nullptr || !a_query->GetFunctionCallInfo(callType, objectTypeInfo, fnName, functionSelf, args)) {

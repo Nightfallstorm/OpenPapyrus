@@ -88,4 +88,19 @@ creation happens while holding the VM's array lock). This only applies to a nati
 All other places where arrays are created is unchanged. Taking advantage of this feature creates a soft-dependence on this
 mod.
 
+### Stack depth cap
+
+Code: `AttemptFunctionCall` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** there is no limit on how deep a stack's frames can go. Runaway recursion is bounded only by the stack page
+memory budget (an allocation that is refused suspends the stack until memory is available).
+
+**Engine:** a call made when the stack already has 2,000 frames is refused. The error "Stack overflow - returning None" is
+posted, and the call returns `None` to the caller exactly like any other failed call, so the caller carries on. A runaway
+recursion therefore unwinds instead of growing memory without bound. The limit is a lenient, built-in version of what the
+"Recursion monitor" mod does.
+
+The check runs for every call that goes through `AttemptFunctionCall`, whether it comes from a tasklet worker or from the
+VM's update path. It does not apply to frames rebuilt from a save, which are not created through a call.
+
 
