@@ -37,3 +37,7 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
 - **Stack depth cap.** A call made when a stack already has 2,000 frames is refused with a "Stack overflow" error and
     returns `None` to the caller. Vanilla has no depth limit; runaway recursion is bounded only by the stack memory
     budget. See the [engine README](src/engine/README.md#stack-depth-cap).
+- **Slab stack memory.** Stack frames no longer each get their own heap page behind a global lock. The VM's page policy is
+    replaced by one that gives every stack a single 2 KB slab (frames are packed into it), recycles freed slabs and caps total
+    stack memory at 200 MB. Calls and returns stop allocating, and variable access searches one page instead of several.
+    See the [engine README](src/engine/README.md#stack-memory-policy).

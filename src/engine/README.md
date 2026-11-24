@@ -103,4 +103,30 @@ recursion therefore unwinds instead of growing memory without bound. The limit i
 The check runs for every call that goes through `AttemptFunctionCall`, whether it comes from a tasklet worker or from the
 VM's update path. It does not apply to frames rebuilt from a save, which are not created through a call.
 
+### Stack memory policy
 
+Code: [`StackMemory/SlabMemoryPagePolicy`](StackMemory), set in the `VirtualMachine` constructor.
+
+**Vanilla:** every stack frame asks the page policy for memory. The default policy allocates a small page from the heap
+(plus a zero-fill) per frame, behind one global lock, and frees it again on return. In practice almost every frame ends up
+in its own page, so a stack N frames deep owns N pages, and every variable access and frame pop searches that page list.
+Profiling the decoupled tasklets showed this frame handling cost about a tenth of all tasklet time.
+
+**Engine:** the VM's page policy is replaced by one global `SlabMemoryPagePolicy`, focused on CPU time rather than memory:
+
+- **One slab per stack.** A request of up to 2 KB is answered with a 2 KB page. The game's frame push places each following
+  frame in the unused tail of that page, so a stack is normally a single page: calls and returns need no allocation, the
+  frame page search is a single check, and a stack's frames sit next to each other in memory. A frame larger than 2 KB gets
+  an exact-size page, and a stack that outgrows its slab continues in a second one.
+- **Recycled slabs.** Freed slabs are zeroed and kept (up to 4096, 8 MB) for the next stack, so creating and ending a stack
+  rarely reaches the heap. The policy's lock only covers a pointer pop/push and two counters.
+- **Hard cap of 200 MB.** Sized for ~20,000 frames at 10 KB each. Beyond it allocations return `kOutOfMemory` and the stack
+  waits for memory like vanilla. Frames rebuilt from a save are exempt so a save always loads.
+- **Metrics.** `GetAllocatedBytes()` (bytes currently handed to stacks, including page headers) and
+  `GetPeakAllocatedBytes()`, for future profiling.
+
+The original `LoadGame` reads the same VM field, so stacks restored from a save use the slab policy as well.
+
+**Limits:** memory per stack is larger than vanilla (a 2 KB slab vs ~128 bytes), 20,000 live stacks is about 40 MB. The game's
+own policy object is no longer used: its memory statistic reads 0, and its overstress flag has no effect (the cap is far above
+anything normal).

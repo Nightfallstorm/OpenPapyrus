@@ -10,6 +10,7 @@ set(headers ${headers}
 	src/engine/BSScript/Internal/VirtualMachine.h
 	src/engine/BSScript/LinkerProcessor.h
 	src/engine/BSScript/Util.h
+	src/engine/StackMemory/SlabMemoryPagePolicy.h
 	src/engine/Stub.h
 	src/engine/TLSTaskFlagGuard.h
 	src/engine/Tasklet/TaskletManager.h

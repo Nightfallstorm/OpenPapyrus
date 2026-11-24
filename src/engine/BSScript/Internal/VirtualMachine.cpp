@@ -5,6 +5,7 @@
 #include "RawFuncCallQuery.h"
 #include "engine/BSScript/LinkerProcessor.h"
 #include "engine/BSScript/Util.h"
+#include "engine/StackMemory/SlabMemoryPagePolicy.h"
 #include "engine/TLSTaskFlagGuard.h"
 
 #undef GetObject  // For BSScript::Variable::GetObject
@@ -371,6 +372,13 @@ namespace Engine::BSScript::Internal
 		objectBindPolicy->bindInterface = static_cast<IVMObjectBindInterface*>(this);
 		initialized = true;
 		linker.vm = this;
+
+
+		// DIVERGENCE: The vanilla memory policy, with vanilla INI options, hands out small pages for each frame, causing N stackframes to be N pages in most cases. This
+		// causes longer search times for simple local variable access
+		// The new slab policy favors CPU time (minimal page creation/destruction/searching, minimal heap access) at the cost of memory (large pages upfront). Even in extreme, extreme cases, stackframe page allocation
+		// should only be a couple MBs which, while memory inefficient, is sufficiently small enough to be worth having for the performance benefits
+		memoryPagePolicy = &SlabMemoryPagePolicy::GetSingleton();
 	}
 
 	void VirtualMachine::SetLinkedCallback(ILoader* a_callback)
