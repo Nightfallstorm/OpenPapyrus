@@ -34,5 +34,39 @@ If a change is not marked `DIVERGENCE:`, the same change should exist in `refere
 
 ## Improvements/Changes
 
-<!--TODO: Fill in as improvements are made-->
-- *None yet.*
+### Tasklet decoupling
+
+Code: [`Tasklet/TaskletManager`](Tasklet), with the `DIVERGENCE:` sites in
+[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** the VM job runs `Update` as one set of jobs, then later runs every queued tasklet (one slice = up to 100 
+instructions) and waits for all of them before the frame continues. Script throughput is therefore bound to the frame rate by
+both the `Update` maintenance (cleanup, suspend stack popping, non-tasklet native function messages) and the later `Tasklet`
+jobs.
+
+**Engine:** `VirtualMachine::PushTask` hands the tasklet to `TaskletManager` instead of the `vmTasks` array. The manager
+is a pool of worker threads that run slices as soon as they are queued, independent of frames:
+
+- **Workers:** half the machine's hardware threads, between 1 and 6, at `THREAD_PRIORITY_LOWEST`, so other game work
+  always takes precedence. The pool is created with the VM and joined when it is destroyed, before the rest of the VM's
+  members.
+- **Fairness:** a slice that uses its whole instruction budget re-queues itself at the back of the queue.
+- **Execution barrier:** `TaskletManager::StopExecution` (usually through `TaskletExecutionGuard`) stops workers from
+  picking up new tasklets and blocks until the running slices finish. Holds nest, and tasklets pushed while halted stay
+  queued and run when the last hold is released. The barrier is held around:
+  - `DropAllRunningData`, for the whole function. It also discards every queued tasklet (`ClearAllTasks`).
+  - `SaveGame` and `LoadGame`, as a fail-safe. The VM is normally frozen at this point.
+  - `ReloadType`, as a precaution.
+  - `DumpRunningStacksToLog`, so the stacks are not changing while they are printed.
+  
+  `CleanupSave`, `CleanupObjects` and `MarkSaveInvalid` only touch temporary save data, and do not need it.
+- **Freezing** is unchanged: a stack freezes itself the next time it runs, and workers keep running during a freeze, so it
+  still converges.
+
+**What does not change:** calls to functions that cannot be called from tasklets are still queued and executed by the VM's
+update path, so those still follow the update cadence. `vmTasks`, `TasksToJobs` and `UpdateTasklets` are no longer fed and
+are empty no-ops (the game still calls them). These are kept as-is in case tasklets enter outside out control (SKSE mod interfering, although unlikely). In those cases, the foreign tasklets will run through the vanilla path once and naturally
+migrate to the engine worker path
+
+**Limits:** vanilla runs `Update` and the tasklets in separate phases; they now overlap, as do tasklets and other game
+threads. Code that relied on that separation needs its own locking, as evidenced by the execution barriers

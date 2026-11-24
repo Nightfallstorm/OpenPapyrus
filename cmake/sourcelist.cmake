@@ -7,6 +7,7 @@ set(sources ${sources}
 	src/engine/BSScript/Internal/VirtualMachine.cpp
 	src/engine/BSScript/LinkerProcessor.cpp
 	src/engine/BSScript/Util.cpp
+	src/engine/Tasklet/TaskletManager.cpp
 	src/main.cpp
 	src/reference/BSScript/Internal/CodeTasklet.cpp
 	src/reference/BSScript/Internal/NativeFunctionStub.cpp

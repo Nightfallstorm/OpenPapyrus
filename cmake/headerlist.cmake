@@ -12,6 +12,7 @@ set(headers ${headers}
 	src/engine/BSScript/Util.h
 	src/engine/Stub.h
 	src/engine/TLSTaskFlagGuard.h
+	src/engine/Tasklet/TaskletManager.h
 	src/hook/hooks.h
 	src/reference/BSScript/IObjectProcessor.h
 	src/reference/BSScript/IVirtualMachine.h

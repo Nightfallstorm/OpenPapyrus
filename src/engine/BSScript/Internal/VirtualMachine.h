@@ -8,6 +8,7 @@
 #include "RE/V/VirtualMachine.h"
 #include "engine/BSScript/IVirtualMachine.h"
 #include "engine/BSScript/LinkerProcessor.h"
+#include "engine/Tasklet/TaskletManager.h"
 
 namespace Engine::BSScript::Internal
 {
@@ -373,10 +374,12 @@ namespace Engine::BSScript::Internal
 		ReadableStringTable                                        readableStringTable{};                              // 94F0 - Created/Used only while loading a save
 		WritableTypeTable                                          writeableTypeTable{};                               // 9508 - Created/Used only while saving
 		ReadableTypeTable                                          readableTypeTable{};                                // 9510 - Created/Used only while loading a save
+		// ---------------------------------------------- New data here ------------------------------------------------ //
+		TaskletManager taskletManager{};
 	};
 
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");
-	static_assert(sizeof(VirtualMachine) == 0x9518);
+	//static_assert(sizeof(VirtualMachine) == 0x9518);
 }
 
 inline RE::BSScript::IVMDebugInterface::~IVMDebugInterface() = default;

@@ -656,6 +656,10 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::ReloadType(const char* a_className)
 	{
+		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
+		// ReloadType may not need this, it is a pre-caution more than anything
+		TaskletExecutionGuard taskletGuard(taskletManager);
+
 		BREADCRUMB()
 		BSSpinLockGuard guard(typeInfoLock);
 		linker.allowRelinking = true;
@@ -1736,6 +1740,11 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState)
 	{
+		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
+		// SaveGame normally runs after all stacks are frozen, which effectively halts tasklet execution in both engines.
+		// This guard is more of a fail-safe just in case
+		TaskletExecutionGuard guard(taskletManager);
+
 		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
 		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)>(
@@ -1746,6 +1755,11 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid)
 	{
+		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
+		// LoadGame normally loads the freeze state from the save, which in effect has all stacks paused anyway
+		// This guard is more of a fail-safe just in case
+		TaskletExecutionGuard guard(taskletManager);
+
 		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
 		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool*, bool*)>(
@@ -1786,6 +1800,10 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::DropAllRunningData()
 	{
+		// DIVERGENCE: Tasklet manager runs VM tasks independently of framerate or other barriers, so we must manually stop them here
+		TaskletExecutionGuard taskletGuard(taskletManager);
+		taskletManager.ClearAllTasks();
+
 		BREADCRUMB()
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		vmTasks.clear();
@@ -1957,6 +1975,9 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::DumpRunningStacksToLog()
 	{
+		// DIVERGENCE: Tasklet manager runs VM tasks independently of framerate or other barriers, so we must manually stop them here before printing state
+		TaskletExecutionGuard guard(taskletManager);
+
 		// Original: BSTScrapSet<VMStackID> on the thread scrap heap
 		std::unordered_set<VMStackID> dumpedStacks;
 
@@ -2014,9 +2035,8 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::PushTask(CodeTasklet* a_tasklet)
 	{
-		BSSpinLockGuard funcQueueGuard(funcQueueLock);
-
-		vmTasks.push_back(a_tasklet);
+		// DIVERGENCE: The tasklet manager handles all VM tasks now
+		taskletManager.PushTask(a_tasklet);
 	}
 
 	bool VirtualMachine::QueueFunctionCall(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query)

@@ -24,5 +24,10 @@ The [`src/hook`](src/hook) folder contains the hooks that install the engine int
 
 Everything below is a deliberate difference between `engine` and Skyrim's own behavior.
 
-<!--TODO: Fill in as improvements are made. Each entry should match a `DIVERGENCE:` comment in `src/engine`-->
-- *None documented yet.*
+- **Tasklet decoupling.** Script execution no longer runs inside the per-frame VM job. In vanilla, every queued tasklet
+  (a slice of up to 100 Papyrus instructions) is run and waited for as part of the frame, so how fast scripts run is tied
+  to the frame rate. The engine hands tasklets to a small pool of low-priority worker threads
+  ([`TaskletManager`](src/engine/Tasklet)) that run them as soon as they are queued, independent of frames. The workers
+  never take precedence over other game work, and execution is halted around the operations that need a quiet VM
+  (`DropAllRunningData`, `SaveGame`, `LoadGame`, `ReloadType`, `DumpRunningStacksToLog`). See the
+  [engine README](src/engine/README.md#tasklet-decoupling) for how it works and its limits.
