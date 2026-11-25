@@ -105,7 +105,7 @@ VM's update path. It does not apply to frames rebuilt from a save, which are not
 
 ### Stack memory policy
 
-Code: [`StackMemory/SlabMemoryPagePolicy`](StackMemory), set in the `VirtualMachine` constructor.
+Code: [`Stack/Memory/SlabMemoryPagePolicy`](Stack/Memory), set in the `VirtualMachine` constructor.
 
 **Vanilla:** every stack frame asks the page policy for memory. The default policy allocates a small page from the heap
 (plus a zero-fill) per frame, behind one global lock, and frees it again on return. In practice almost every frame ends up
@@ -130,3 +130,59 @@ The original `LoadGame` reads the same VM field, so stacks restored from a save 
 **Limits:** memory per stack is larger than vanilla (a 2 KB slab vs ~128 bytes), 20,000 live stacks is about 40 MB. The game's
 own policy object is no longer used: its memory statistic reads 0, and its overstress flag has no effect (the cap is far above
 anything normal).
+
+### Event-based stack suspension
+
+Code: [`Stack/Suspension/SuspendedStackManager`](Stack/Suspension), with the `DIVERGENCE:` sites in
+[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp) (`AttemptFunctionCall`, `AttemptFunctionReturn`,
+`AttemptStackResume`, `ProcessResumeQueue`, `SuspendStack`, `PrepareForSave`, `DropAllRunningData`, `AllStacksFrozen`
+and `DumpRunningStacksToLog`).
+
+**Vanilla:** a stack that cannot continue is pushed onto one suspend queue: its call or return is waiting for an object to be
+initialized, for another stack to release the object's lock, for memory, or for a native to be retried. Once per `Update`
+the VM swaps the two queues and retries every entry (a full `AttemptFunctionCall`/`AttemptFunctionReturn`) until its 40%
+share of the budget runs out. A stack that was waiting for a lock gets its next attempt a frame after the lock was freed at
+the earliest, and profiling of vanilla showed almost every retry fails again (under 1% succeeded). Many events on one object
+therefore resolve about one per frame, and the polling itself costs CPU.
+
+**Engine:** `SuspendedStackManager` parks stacks by what they are waiting on, and wakes them from events:
+
+- **Init waiters** are parked under the object they wait to be initialized, and all wake together once it is initialized
+  and its lock is free. Stacks that lose the lock race then re-park as lock waiters.
+- **Lock waiters** are parked under the object whose lock another stack holds, in arrival order. When the lock frees, the
+  next one in line wakes (one at a time, the woken stack takes the lock itself). This covers return waits too (the caller's
+  object is busy or not initialized).
+- **Everything else** (out of memory, a native asking to be retried, initializer stacks that wait on object construction) is
+  parked in a list that is retried every `Update`, like vanilla. The vanilla queues still exist and are still processed
+  first, but they only hold stacks restored from a save, or flushed there for one (see Saves).
+- **Events.** `AttemptFunctionCall` and `AttemptFunctionReturn` end by checking the objects whose lock they may have released
+  (the caller's and the callee's), on exit from the function whatever the outcome, and call `OnObjectFree` for the free ones.
+  A function call or return that finishes on a tasklet worker therefore wakes the next waiter right away, without waiting for a
+  frame. One atomic counter of parked stacks gates the whole thing, so a call or return does nothing extra while nothing is
+  parked.
+- **Resume mode.** A wake resumes the stack in the same mode as the call that found the free lock. On a worker that is tasklet mode:
+  a non-tasklet-callable native is queued for the VM's update path instead of running on the worker, and the resumed stack's
+  tasklet is pushed (`StartScriptExecution`, or `kFunctionReturn` when the call completed synchronously). The update path
+  keeps the vanilla behavior. The resume itself runs outside the manager's lock, so it may re-park.
+- **Sweep.** `ProcessResumeQueue` ends with `SuspendedStackManager::Update`, which checks every parked object and retries
+  the polling list. Releases that never raise an event are found here: latent natives (the game's and other plugins') that call
+  `SetWaitingForLatent`, a pending reset being unlocked, and an initialization that finished outside a function return. They
+  cost up to a frame, as in vanilla. The sweep has no budget, its cost scales with the number of parked objects.
+- **Waiters hold no locks.** A stack that cannot lock the next object has already given back the one it held, so waking in any
+  order cannot deadlock.
+
+**Saves:** the original `SaveGame` and `LoadGame` are still used, so saves stay compatible with and without the mod, and they read
+suspended stacks from the VM's original suspend queues. So `SaveGame` first moves every parked stack back into those queues
+(`PrepareForSave`) with its state and call query untouched. After the save, or after a load, the stacks are retried through the
+vanilla queue and re-park themselves in the manager when they still cannot run. `DropAllRunningData` clears the manager, and the
+freeze check, the statistics and `DumpRunningStacksToLog` count its stacks (the dump moves them to the polling list, `Update`
+sorts them back).
+
+**Limits:**
+- **Order.** Stacks on the same object resume in arrival order (vanilla popped its overflow array last-first). The order across
+  objects follows the hash map, so it is not deterministic between runs, where vanilla was.
+- **Handoff, not holder.** The change removes the polling and the idle gap after a release. A holder that itself needs frames
+  to make progress (non-tasklet natives, latent calls) still hands the lock over at that pace.
+- **First waiter.** A call or return that fails on a worker still goes through the VM's message queue, and registers on the next
+  `Update`. A lock released before that has nobody parked to wake, so the first waiter of a burst can still wait a frame.
+- **Lifetime.** Parked stacks and their objects are strongly referenced by the manager until they resume.

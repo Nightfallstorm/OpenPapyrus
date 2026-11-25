@@ -8,6 +8,7 @@
 #include "RE/V/VirtualMachine.h"
 #include "engine/BSScript/IVirtualMachine.h"
 #include "engine/BSScript/LinkerProcessor.h"
+#include "engine/Stack/Suspension/SuspendedStackManager.h"
 #include "engine/Tasklet/TaskletManager.h"
 
 namespace Engine::BSScript::Internal
@@ -264,6 +265,12 @@ namespace Engine::BSScript::Internal
 		FunctionCallStatus AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets);  // 0x1261CB0
 
 		bool AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets);  // 0x1262760
+
+		// ----------------------------------------- New methods ---------------------------------------------- //
+		void AttemptStackResume(SuspendedStack& a_suspendedStack, bool a_callingFromTasklets);
+		void PrepareForSave();
+		// ---------------------------------------------------------------------------------------------------- //
+
 	private:
 		void ProcessResetQueue(float a_budget);  // 0x1262BD0
 
@@ -283,8 +290,8 @@ namespace Engine::BSScript::Internal
 
 		bool AttemptStackThaw(const BSTSmartPointer<Stack>& a_frozenStack);  // 0x1263DD0
 
-		// DIVERGENCE: Original returns `bool` type, but is always true. Simplifying to `void` prevents needing additional branching for the unreachable `false` case
-		void SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) const;  // 0x1263EE0
+		// DIVERGENCE: New details parameter for the suspended stack manager
+		void SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, const SuspendedStackManager::SuspendDetails& a_details);  // 0x1263EE0
 
 		bool PopNextStackToResume(SuspendedStack& a_suspendedStack) const;  // 0x12640C0
 
@@ -375,7 +382,8 @@ namespace Engine::BSScript::Internal
 		WritableTypeTable                                          writeableTypeTable{};                               // 9508 - Created/Used only while saving
 		ReadableTypeTable                                          readableTypeTable{};                                // 9510 - Created/Used only while loading a save
 		// ---------------------------------------------- New data here ------------------------------------------------ //
-		TaskletManager taskletManager{};
+		TaskletManager        taskletManager;
+		SuspendedStackManager suspendedStackManager;
 	};
 
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");

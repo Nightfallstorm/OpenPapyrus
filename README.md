@@ -41,3 +41,9 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     replaced by one that gives every stack a single 2 KB slab (frames are packed into it), recycles freed slabs and caps total
     stack memory at 200 MB. Calls and returns stop allocating, and variable access searches one page instead of several.
     See the [engine README](src/engine/README.md#stack-memory-policy).
+- **Event-based stack suspension.** Vanilla parks every stack that cannot continue (object not initialized, object locked by
+    another stack, out of memory) in one queue and retries all of them once per frame, and nearly every retry fails. The
+    engine parks stacks per object ([`SuspendedStackManager`](src/engine/Stack/Suspension)) and wakes the next waiter as
+    soon as a function call or return frees the object's lock, with a per-frame sweep as the fallback for releases it cannot
+    see. Saves are unchanged: parked stacks are moved back to the vanilla queues before `SaveGame`. See the
+    [engine README](src/engine/README.md#event-based-stack-suspension).

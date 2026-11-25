@@ -5,7 +5,7 @@
 #include "RawFuncCallQuery.h"
 #include "engine/BSScript/LinkerProcessor.h"
 #include "engine/BSScript/Util.h"
-#include "engine/StackMemory/SlabMemoryPagePolicy.h"
+#include "engine/Stack/Memory/SlabMemoryPagePolicy.h"
 #include "engine/TLSTaskFlagGuard.h"
 
 #undef GetObject  // For BSScript::Variable::GetObject
@@ -329,7 +329,8 @@ namespace Engine::BSScript::Internal
 	VirtualMachine::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
 		IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface) :
 		errorLogger(a_errorLogger), memoryPagePolicy(a_memoryPagePolicy), handlePolicy(a_handlePolicy), objectBindPolicy(a_objectBindPolicy), freezeQuery(a_freezeQuery),
-		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface), linker(LinkerProcessor(errorLogger, &objectTypeMap)), funcMsgQueue(&funcMsgPool)
+		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface), linker(LinkerProcessor(errorLogger, &objectTypeMap)), funcMsgQueue(&funcMsgPool),
+		suspendedStackManager(this)
 	{
 		// Potential overkill, but clearing all lists/maps/etc. just in case
 		{
@@ -373,7 +374,6 @@ namespace Engine::BSScript::Internal
 		initialized = true;
 		linker.vm = this;
 
-
 		// DIVERGENCE: The vanilla memory policy, with vanilla INI options, hands out small pages for each frame, causing N stackframes to be N pages in most cases. This
 		// causes longer search times for simple local variable access
 		// The new slab policy favors CPU time (minimal page creation/destruction/searching, minimal heap access) at the cost of memory (large pages upfront). Even in extreme, extreme cases, stackframe page allocation
@@ -411,11 +411,14 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::Update(float a_budget)
 	{
-		constexpr float kMessageBudgetFrac = 0.45f;
+		// DIVERGENCE: Suspended stack manager greatly frees up CPU for the resume tasks with the vast majority
+		// of suspended stack retry polling gone. The budget is shifted to give more weight to the function messages
+		// to prioritize script throughput
+		constexpr float kMessageBudgetFrac = 0.70f; // Move 25% of the budget from resume to message
 		constexpr float kResetBudgetFrac = 0.05f;
 		constexpr float kArrayCleanupBudgetFrac = 0.05f;
 		constexpr float kObjectCleanupBudgetFrac = 0.05f;
-		constexpr float kResumeBudgetFrac = 0.40f;
+		constexpr float kResumeBudgetFrac = 0.15f;
 
 		const float messageBudget = kMessageBudgetFrac * a_budget;
 		const float resetBudget = kResetBudgetFrac * a_budget;
@@ -1752,6 +1755,7 @@ namespace Engine::BSScript::Internal
 		// SaveGame normally runs after all stacks are frozen, which effectively halts tasklet execution in both engines.
 		// This guard is more of a fail-safe just in case
 		TaskletExecutionGuard guard(taskletManager);
+		PrepareForSave();
 
 		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
 		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
@@ -1834,6 +1838,9 @@ namespace Engine::BSScript::Internal
 			while (stacksToSuspend->Pop(&emptySuspendStack)) {}
 			stacksToSuspendOverflow->clear();
 			stacksToSuspendOverflow->shrink_to_fit();
+
+			// DIVERGENCE: SuspendedStackManager will hold the vast majority of suspended stacks, they must be cleared here
+			suspendedStackManager.ExtractAllSuspendedStacks();  // Local vector will go out of scope and self-clean
 		}
 
 		{
@@ -2026,6 +2033,17 @@ namespace Engine::BSScript::Internal
 		}
 
 		{
+			// DIVERGENCE: SuspendedStackManager must also be accounted for here
+			auto suspendedStacks = suspendedStackManager.ExtractAllSuspendedStacks();
+			for (auto& suspendedStack : suspendedStacks) {
+				dumpIfPending(suspendedStack.stack.get(), suspendedStack.funcCallQuery);
+				// Re-insert back into the manager. We don't have the original suspension information, so we'll let `Update` naturally move the stacks back
+				// to their right place in the manager over the next few frames
+				suspendedStackManager.SuspendStack(suspendedStack, { .reason = SuspendReason::kOther });
+			}
+		}
+
+		{
 			BSSpinLockGuard suspendGuard(suspendQueueLock);
 			dumpSuspendQueue(*stacksToResume, *stacksToResumeOverflow);
 			dumpSuspendQueue(*stacksToSuspend, *stacksToSuspendOverflow);
@@ -2213,7 +2231,9 @@ namespace Engine::BSScript::Internal
 			if (!selfObjConstructed || (!selfObj->initialized && !isInitializeStack)) {
 				if (!a_callingFromTasklets) {
 					a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
-					SuspendStack(a_stack, a_query);
+					// Initializing stacks should not wait for themselves to initialize, they are miscellaneous
+					auto suspendReason = isInitializeStack ? SuspendReason::kOther : SuspendReason::kObjectInit;
+					SuspendStack(a_stack, a_query, { .reason = suspendReason, .object = selfObj });
 					return FunctionCallStatus::kStalled;
 				}
 
@@ -2227,10 +2247,23 @@ namespace Engine::BSScript::Internal
 		const auto topSelfObject = topFrame != nullptr && topFrame->self.IsObject() ? topFrame->self.GetObject() : nullptr;
 		const auto functionSelfObject = functionSelf.IsObject() ? functionSelf.GetObject() : nullptr;
 
+		// DIVERGENCE: TaskletManager holds the suspended stacks that are waiting for a specific object to become claimable
+		// This scope exit allows all object lock events to notify after a function call or return completes, regardless of the result
+		const stl::scope_exit notifyFreeObjects{ [&]() noexcept {
+			// Notify on any free locks after the function return completes for all cases
+			if (suspendedStackManager.GetCurrentSuspendedStackCount() != 0 && topSelfObject != nullptr && topSelfObject->GetOwningStack() == nullptr && !topSelfObject->IsPendingReset()) {
+				suspendedStackManager.OnObjectFree(topSelfObject, a_callingFromTasklets);
+			}
+
+			if (suspendedStackManager.GetCurrentSuspendedStackCount() != 0 && functionSelfObject != nullptr && functionSelfObject->GetOwningStack() == nullptr && !functionSelfObject->IsPendingReset()) {
+				suspendedStackManager.OnObjectFree(functionSelfObject, a_callingFromTasklets);
+			}
+		} };
+
 		if (!ExchangeObjectLock(a_stack.get(), topSelfObject.get(), functionSelfObject.get())) {
 			if (!a_callingFromTasklets) {
 				a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
-				SuspendStack(a_stack, a_query);
+				SuspendStack(a_stack, a_query, { .reason = SuspendReason::kObjectFree, .object = functionSelfObject });
 			} else {
 				QueueFunctionCall(a_stack, a_query);
 			}
@@ -2335,7 +2368,7 @@ namespace Engine::BSScript::Internal
 							a_stack->PopFrame();
 							releaseTakenLock();
 							a_stack->state = Stack::State::kRetryCall;
-							SuspendStack(a_stack, a_query);
+							SuspendStack(a_stack, a_query, { .reason = SuspendReason::kOther });
 							return FunctionCallStatus::kStalled;
 						}
 					case IFunction::CallResult::kFailedAbort:
@@ -2358,7 +2391,7 @@ namespace Engine::BSScript::Internal
 				{
 					a_stack->state = Stack::State::kWaitingOnMemory;
 					releaseTakenLock();
-					SuspendStack(a_stack, a_query);
+					SuspendStack(a_stack, a_query, { .reason = SuspendReason::kOther });
 					return FunctionCallStatus::kStalled;
 				}
 			default:
@@ -2427,24 +2460,33 @@ namespace Engine::BSScript::Internal
 			return false;
 		};
 
-		// The return can't go ahead yet: queue it from a tasklet, otherwise park the stack for the VM to retry
-		const auto deferReturn = [&]() {
-			if (a_callingFromTasklets) {
-				QueueReturn(a_stack);
-			} else {
-				a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
-				SuspendStack(a_stack, nullptr);
-			}
-			return false;
-		};
-
 		const bool callerReady = stackFrameSelfObj == nullptr || stackFrameSelfObj->initialized ||
 		                         a_stack->stackType == Stack::StackType::kInitialize || a_stack->stackType == Stack::StackType::kPropertyInitialize;
+
+		// DIVERGENCE: TaskletManager holds the suspended stacks that are waiting for a specific object to become claimable
+		// This scope exit allows all object lock events to notify after a function call or return completes, regardless of the result
+		const stl::scope_exit notifyFreeObjects{ [&]() noexcept {
+			// Notify on any free locks after the function return completes for all cases
+			if (suspendedStackManager.GetCurrentSuspendedStackCount() != 0 && topSelfObj != nullptr && topSelfObj->GetOwningStack() == nullptr && !topSelfObj->IsPendingReset()) {
+				suspendedStackManager.OnObjectFree(topSelfObj, a_callingFromTasklets);
+			}
+
+			if (suspendedStackManager.GetCurrentSuspendedStackCount() != 0 && stackFrameSelfObj != nullptr && stackFrameSelfObj->GetOwningStack() == nullptr && !stackFrameSelfObj->IsPendingReset()) {
+				suspendedStackManager.OnObjectFree(stackFrameSelfObj, a_callingFromTasklets);
+			}
+		} };
 
 		if (callerReady && ExchangeObjectLock(a_stack.get(), topSelfObj.get(), stackFrameSelfObj.get())) {
 			return popAndResume();
 		}
-		return deferReturn();
+
+		if (a_callingFromTasklets) {
+			QueueReturn(a_stack);
+		} else {
+			a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
+			SuspendStack(a_stack, nullptr, { .reason = callerReady ? SuspendReason::kObjectFree : SuspendReason::kObjectInit, .object = stackFrameSelfObj });
+		}
+		return false;
 	}
 
 	void VirtualMachine::ProcessResetQueue(float a_budgetMS)
@@ -2572,7 +2614,8 @@ namespace Engine::BSScript::Internal
 
 		{
 			BSSpinLockGuard guard(suspendQueueLock);
-			a_suspendedStacksCount = stacksToSuspendOverflow->size() + stacksToSuspend->size() + stacksToResume->size() + stacksToResumeOverflow->size();
+			// DIVERGENCE: Suspended stack manager should be included in this stack count
+			a_suspendedStacksCount = stacksToSuspendOverflow->size() + stacksToSuspend->size() + stacksToResume->size() + stacksToResumeOverflow->size() + suspendedStackManager.GetCurrentSuspendedStackCount();
 
 			const auto currentStacksToResume = stacksToSuspend;
 			const auto currentStacksToResumeOverFlow = stacksToSuspendOverflow;
@@ -2588,42 +2631,7 @@ namespace Engine::BSScript::Internal
 		}
 
 		while (continueProcessing) {
-			const auto heldStack = suspendedStack.stack;  // original keeps a reference across the dispatch and the next pop
-
-			// TODO: Unsure why the stack is looked up by its own ID, appears to validate its in the runningStacks? Unsure why that is needed
-			BSTSmartPointer<Stack> stack = nullptr;
-			if (GetStackByID(heldStack->stackID, stack)) {
-				switch (heldStack->state.get()) {
-				case Stack::State::kWaitingOnMemory:
-				case Stack::State::kWaitingOnOtherStackForCall:
-				case Stack::State::kRetryCall:
-					{
-						suspendedStack.stack->state = Stack::State::kRunning;
-						AttemptFunctionCall(suspendedStack.stack, suspendedStack.funcCallQuery, false);
-						break;
-					}
-				case Stack::State::kWaitingOnOtherStackForReturn:
-					{
-						suspendedStack.stack->state = Stack::State::kRunning;
-						AttemptFunctionReturn(suspendedStack.stack, true, false);
-						break;
-					}
-				case Stack::State::kWaitingOnOtherStackForReturnNoPop:
-				case Stack::State::kRetryReturnNoPop:
-					{
-						suspendedStack.stack->state = Stack::State::kRunning;
-						AttemptFunctionReturn(suspendedStack.stack, false, false);
-						break;
-					}
-				case Stack::State::kRunning:
-				case Stack::State::kFinished:
-				case Stack::State::kWaitingOnLatentFunction:
-					{
-						// Nothing to do for these cases
-						break;
-					}
-				}
-			}
+			AttemptStackResume(suspendedStack, false);
 
 			// Original re-takes the lock first, then evaluates the budget/overstress check and pops inside it
 			BSSpinLockGuard guard(suspendQueueLock);
@@ -2637,6 +2645,13 @@ namespace Engine::BSScript::Internal
 				continueProcessing = PopNextStackToResume(suspendedStack);
 			}
 		}
+
+		// DIVERGENCE: Suspended stacks is fractured to allow stacks suspending under an object to have more sophisticated logic to
+		// unsuspend when the object is available after a typical function call or return. The original suspend queue now only exists for rare suspension from
+		// foreign stack manipulation (ex: `SetWaitingOnLatent` from CLIB latent functions or original game logic), so it's expected to stay tiny
+		// This VM update loop runs through the suspended stack manager. The manager's more sophisticated unsuspend logic is expected to resolve much faster than vanilla,
+		// so it is not given any budget checks
+		suspendedStackManager.Update(false);
 	}
 
 	// NOTE: Called by `CleanupObjects` TODO: Should be CleanupLoad
@@ -2762,14 +2777,12 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	void VirtualMachine::SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) const
+	// DIVERGENCE: Stack suspension now goes through the suspended stack manager. All suspend stacks path are expected to provide details of suspension to allow
+	// for more sophisticated unsuspending, instead of the vanilla per-frame retrying of all stacks within a budget
+	void VirtualMachine::SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, const SuspendedStackManager::SuspendDetails& a_details)
 	{
-		BSSpinLockGuard suspendGuard(suspendQueueLock);
-		auto            suspendedStack = SuspendedStack{ .stack = a_stack, .funcCallQuery = a_query };
-		const bool      pushed = stacksToSuspend->Push(&suspendedStack);
-		if (!pushed) {
-			stacksToSuspendOverflow->push_back(suspendedStack);
-		}
+		auto suspendedStack = SuspendedStack{ .stack = a_stack, .funcCallQuery = a_query };
+		suspendedStackManager.SuspendStack(suspendedStack, a_details);
 	}
 
 	bool VirtualMachine::PopNextStackToResume(SuspendedStack& a_suspendedStack) const
@@ -2898,7 +2911,9 @@ namespace Engine::BSScript::Internal
 		BSSpinLockGuard funcQueueGuard(funcQueueLock);
 
 		const auto runningStacks = allRunningStacks.size();
-		const auto suspendedStacks = stacksToSuspend->size() + stacksToSuspendOverflow->size() + stacksToResume->size() + stacksToResumeOverflow->size();
+
+		// DIVERGENCE: Also account for suspended stack manager
+		const auto suspendedStacks = stacksToSuspend->size() + stacksToSuspendOverflow->size() + stacksToResume->size() + stacksToResumeOverflow->size() + suspendedStackManager.GetCurrentSuspendedStackCount();
 
 		return suspendedStacks + waitingLatentReturns.size() + frozenStacksCount + uiWaitingFunctionMessages >= runningStacks;
 	}
@@ -3019,5 +3034,103 @@ namespace Engine::BSScript::Internal
 		}
 
 		return false;
+	}
+
+	// DIVERGENCE: Helper method to consolidate stack resume logic across multiple callers
+	void VirtualMachine::AttemptStackResume(SuspendedStack& a_suspendedStack, bool a_callingFromTasklets)
+	{
+		const auto heldStack = a_suspendedStack.stack;  // original keeps a reference across the dispatch and the next pop
+
+		// In tasklet mode, a woken stack has no running tasklet to carry on once its call or return completes (the tasklet that
+		// parked it already exited). This hands the completed call back to the stack's own tasklet (kFunctionReturn + PushTask), the
+		// same push the non-tasklet branch of `AttemptFunctionReturn` does itself. Outside tasklet mode that push has already happened
+		const auto resumeTaskletAfterReturn = [&] {
+			const auto owningTasklet = BSTSmartPointer(reinterpret_cast<CodeTasklet*>(a_suspendedStack.stack->owningTasklet.get()));
+			if (owningTasklet == nullptr) {
+				FormatAndPostError(errorLogger, a_suspendedStack.stack, Severity::kError, "Unable to resume function (missing tasklet information) - returning None");
+				a_suspendedStack.stack->returnValue = Variable();
+				QueueReturn(a_suspendedStack.stack);
+				return;
+			}
+
+			owningTasklet->resumeReason = CodeTasklet::ResumeReason::kFunctionReturn;
+			PushTask(owningTasklet.get());
+		};
+
+		// TODO: Unsure why the stack is looked up by its own ID, appears to validate its in the runningStacks? Unsure why that is needed
+		BSTSmartPointer<Stack> stack = nullptr;
+		if (GetStackByID(heldStack->stackID, stack)) {
+			switch (heldStack->state.get()) {
+			case Stack::State::kWaitingOnMemory:
+			case Stack::State::kWaitingOnOtherStackForCall:
+			case Stack::State::kRetryCall:
+				{
+					a_suspendedStack.stack->state = Stack::State::kRunning;
+					switch (AttemptFunctionCall(a_suspendedStack.stack, a_suspendedStack.funcCallQuery, a_callingFromTasklets)) {
+					case FunctionCallStatus::kRunning:
+						// A script function was set up on a new frame. Only reported in tasklet mode, where the call leaves it to the caller
+						// to continue into the new frame. No tasklet is running for this stack, so start one (kFunctionCall + PushTask)
+						if (a_callingFromTasklets) {
+							StartScriptExecution(a_suspendedStack.stack);
+						}
+						break;
+					case FunctionCallStatus::kComplete:
+						// The call and its return finished synchronously. Only reported in tasklet mode, hand the result back to the stack's tasklet
+						if (a_callingFromTasklets) {
+							resumeTaskletAfterReturn();
+						}
+						break;
+					case FunctionCallStatus::kStalled:
+						// Re-suspended, queued, handed to a native in progress, or already pushed to its tasklet. Nothing left to do here
+						break;
+					}
+					break;
+				}
+			case Stack::State::kWaitingOnOtherStackForReturn:
+				{
+					a_suspendedStack.stack->state = Stack::State::kRunning;
+					// Outside tasklet mode a successful return pushes the stack's tasklet itself and reports false. In tasklet mode it reports
+					// true and leaves the continuation to the caller, so the stack has to be handed back to its tasklet here
+					if (AttemptFunctionReturn(stack, true, a_callingFromTasklets) && a_callingFromTasklets) {
+						resumeTaskletAfterReturn();
+					}
+					break;
+				}
+			case Stack::State::kWaitingOnOtherStackForReturnNoPop:
+			case Stack::State::kRetryReturnNoPop:
+				{
+					a_suspendedStack.stack->state = Stack::State::kRunning;
+					// Same as the return above, but for an aborted call: its frame was never pushed or was already popped, so the return pops nothing
+					if (AttemptFunctionReturn(stack, false, a_callingFromTasklets) && a_callingFromTasklets) {
+						resumeTaskletAfterReturn();
+					}
+					break;
+				}
+			case Stack::State::kRunning:
+			case Stack::State::kFinished:
+			case Stack::State::kWaitingOnLatentFunction:
+				{
+					// Nothing to do for these cases
+					break;
+				}
+			}
+		}
+	}
+
+	// DIVERGENCE: Helper method to migrate data as-needed for a vanilla save
+	void VirtualMachine::PrepareForSave()
+	{
+		{
+			BSSpinLockGuard guard(suspendQueueLock);
+			auto            allSuspendedStacks = suspendedStackManager.ExtractAllSuspendedStacks();
+			for (auto& suspendedStack : allSuspendedStacks) {
+				const bool pushed = stacksToSuspend->Push(&suspendedStack);
+				if (!pushed) {
+					stacksToSuspendOverflow->push_back(suspendedStack);
+				}
+			}
+			// After save, vanilla Update loop will poll and retry all suspended stacks, naturally migrating them back to the suspendedStackManager over
+			// the next few update loops
+		}
 	}
 }
