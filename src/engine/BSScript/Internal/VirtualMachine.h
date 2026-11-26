@@ -2,6 +2,8 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-private-field"
 
+#include <unordered_set>
+
 #include "../../Stub.h"
 #include "CodeTasklet.h"
 #include "RE/C/CodeTasklet.h"
@@ -269,6 +271,8 @@ namespace Engine::BSScript::Internal
 		// ----------------------------------------- New methods ---------------------------------------------- //
 		void AttemptStackResume(SuspendedStack& a_suspendedStack, bool a_callingFromTasklets);
 		void PrepareForSave();
+		void RestoreArraysAfterSave();
+		void RebuildArraysForSave();
 		// ---------------------------------------------------------------------------------------------------- //
 
 	private:
@@ -384,6 +388,10 @@ namespace Engine::BSScript::Internal
 		// ---------------------------------------------- New data here ------------------------------------------------ //
 		TaskletManager        taskletManager;
 		SuspendedStackManager suspendedStackManager;
+
+		// DIVERGENCE: `arrays` is not maintained at runtime, it is only rebuilt around a save (see RebuildArraysForSave / RestoreArraysAfterSave)
+		std::unordered_set<BSTSmartPointer<Array>> stashedArrays;  // Entries that were in `arrays` before the rebuild, restored after the save
+		std::unordered_set<BSTSmartPointer<Array>> rebuiltArrays;  // Everything the rebuild registered (reachable arrays plus the stashed ones)
 	};
 
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");

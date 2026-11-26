@@ -81,7 +81,7 @@ arrays larger than 128 already exist in practice.
 
 **Engine:** the limit is raised to 65,536 (`0x10000`) elements. The value is arbitrary and can be raised or lowered, but
 it should stay modest: every element is a 16-byte `Variable`, and larger arrays take longer to create and destroy (the
-creation happens while holding the VM's array lock). This only applies to a native array create like so:
+creation happens on the script's own thread, with no VM lock since arrays are no longer registered, see [Array registry](#array-registry)). This only applies to a native array create like so:
 
 (`int[] myArray = new int[X] ; X can now be up to 65,536 without rejection`)
 
@@ -186,3 +186,22 @@ sorts them back).
 - **First waiter.** A call or return that fails on a worker still goes through the VM's message queue, and registers on the next
   `Update`. A lock released before that has nobody parked to wake, so the first waiter of a burst can still wait a frame.
 - **Lifetime.** Parked stacks and their objects are strongly referenced by the manager until they resume.
+
+### Array registry
+
+Code: `DIVERGENCE:` sites in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp) (`CreateArrayNoLock`,
+`ProcessArrayCleanup`, `PrepareForSave`/`RebuildArraysForSave`, `SaveGame`, `LoadGame`).
+
+**Vanilla:** every created array is appended to the `arrays` list under a lock, and `Update` polls that list every frame to
+erase arrays nothing references. That poll was 33 us of a 50 us idle `Update`, and arrays lived until it found them. The list
+is otherwise only read by the original `SaveGame` and filled by the original `LoadGame`.
+
+**Engine:** arrays are not registered; they are destroyed with their last reference, on whichever thread drops it. The `Update`
+poll stays but exits at once while `arrays` is empty (it is polled normally if original code inserts into it).
+- **Saves.** `PrepareForSave` rebuilds `arrays` from the arrays the save references (object variables, stacks, queued and
+  suspended calls). Entries that were already in the list are kept for the save and restored after it, and the original
+  `SaveGame` is forced to rebuild its tables (it caches `arrayCount`). Unreferenced arrays are no longer written.
+- **Loads.** Arrays the original load registered in `arrays` are dropped when `LoadGame` returns.
+
+**Limits:** the rebuild must cover every place the save reads arrays from, or the affected variable loads as cleared.
+`DropAllRunningData` no longer breaks object/array reference cycles through the list.
