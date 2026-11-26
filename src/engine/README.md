@@ -168,6 +168,9 @@ therefore resolve about one per frame, and the polling itself costs CPU.
   the polling list. Releases that never raise an event are found here: latent natives (the game's and other plugins') that call
   `SetWaitingForLatent`, a pending reset being unlocked, and an initialization that finished outside a function return. They
   cost up to a frame, as in vanilla. The sweep has no budget, its cost scales with the number of parked objects.
+- **Wake depth limit.** A woken stack whose call completes at once frees the object again and wakes the next waiter from inside its resume, so a long queue
+  could nest as deep as it is long. Wakes nest at most 50 deep per thread; waiters past that stay parked and the `Update` sweep resumes them (one per free
+  object per frame, the same pace as before the events existed). That is up to 50 stacks resumed from one event in the extreme case, against one per frame in vanilla.
 - **Waiters hold no locks.** A stack that cannot lock the next object has already given back the one it held, so waking in any
   order cannot deadlock.
 
