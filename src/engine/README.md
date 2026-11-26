@@ -58,6 +58,8 @@ is a pool of worker threads that run slices as soon as they are queued, independ
   - `SaveGame` and `LoadGame`, as a fail-safe. The VM is normally frozen at this point.
   - `ReloadType`, as a precaution.
   - `DumpRunningStacksToLog`, so the stacks are not changing while they are printed.
+  The wait for running slices is bounded at 5 seconds. The VM is frozen before any of these run, so a slice still running after that is stuck (a native that never
+  returns, normally one waiting on a lock the caller holds). That is fatal: the failure is reported in an error dialog and the process is terminated.
   
   `CleanupSave`, `CleanupObjects` and `MarkSaveInvalid` only touch temporary save data, and do not need it.
 - **Freezing** is unchanged: a stack freezes itself the next time it runs, and workers keep running during a freeze, so it

@@ -1,5 +1,6 @@
 #include "TaskletManager.h"
 
+#include "Version.h"
 #include "engine/BSScript/Internal/CodeTasklet.h"
 
 #include <windows.h>
@@ -116,6 +117,9 @@ void TaskletManager::StartExecution()
 
 void TaskletManager::StopExecution()
 {
+	// Upper bound for the wait. The VM is frozen (no tasklet mid-batch) before anything stops execution, so a task still running after this is stuck
+	constexpr auto kTimeout = std::chrono::seconds(5);
+
 	// A task that stops execution from a worker can never wait for itself to finish
 	const std::size_t ownRunning = isWorkerThread ? 1 : 0;
 	if (isWorkerThread)
@@ -124,6 +128,16 @@ void TaskletManager::StopExecution()
 	std::unique_lock lk(lock);
 	++stopDepth_;  // Workers stop picking up new tasks
 	++stopWaiters_;
-	workersIdle.wait(lk, [&] { return running_ <= ownRunning; });
+	const bool idled = workersIdle.wait_for(lk, kTimeout, [&] { return running_ <= ownRunning; });
 	--stopWaiters_;
+
+	if (idled) {
+		return;
+	}
+
+	// Never expected. A tasklet that does not finish its batch is stuck, which means a native that does not return, most likely one waiting on a lock the caller holds.
+	const std::string report = std::format("[{}] A tasklet did not finish within {} ms while the VM was stopped ({} still running, stop depth {}). The VM is stuck inside a hung native function", Project::Version::NAME,
+		std::chrono::duration_cast<std::chrono::milliseconds>(kTimeout).count(), running_ - ownRunning, stopDepth_);
+
+	SKSE::stl::report_and_fail(report);
 }
