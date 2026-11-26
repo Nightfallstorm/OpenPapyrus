@@ -30,7 +30,7 @@ void SuspendedStackManager::SuspendStack(const Internal::SuspendedStack& a_stack
 				}
 				it->second.push(a_stack);
 			} else {
-				miscellaneousStacks.push_back(a_stack);
+				miscellaneousStacks.push(a_stack);
 			}
 			break;
 		}
@@ -43,14 +43,14 @@ void SuspendedStackManager::SuspendStack(const Internal::SuspendedStack& a_stack
 				}
 				it->second.push(a_stack);
 			} else {
-				miscellaneousStacks.push_back(a_stack);
+				miscellaneousStacks.push(a_stack);
 			}
 			break;
 		}
 	case SuspendReason::kOther:  // Fall through
 	default:
 		{
-			miscellaneousStacks.push_back(a_stack);
+			miscellaneousStacks.push(a_stack);
 			break;
 		}
 	}
@@ -145,7 +145,7 @@ void SuspendedStackManager::Update(bool a_callingFromTasklets)
 		auto stacksPopped = 0;
 		while (!miscellaneousStacks.empty() && stacksPopped < MAX_MISCELLANEOUS_STACKS_TO_TRY) {
 			stacksToResume.push_back(miscellaneousStacks.front());
-			miscellaneousStacks.pop_back();
+			miscellaneousStacks.pop();
 			--totalSuspendedStacks;
 			stacksPopped++;
 		}
@@ -179,9 +179,12 @@ std::vector<Internal::SuspendedStack> SuspendedStackManager::ExtractAllSuspended
 		}
 		objectWaitingStacks.clear();
 
-		allSuspendedStacks.append_range(miscellaneousStacks);
-		totalSuspendedStacks -= miscellaneousStacks.size();
-		miscellaneousStacks.clear();
+		while (!miscellaneousStacks.empty()) {
+			allSuspendedStacks.push_back(miscellaneousStacks.front());
+			miscellaneousStacks.pop();
+			--totalSuspendedStacks;
+		}
+		miscellaneousStacks = {};
 	}
 	return allSuspendedStacks;
 }

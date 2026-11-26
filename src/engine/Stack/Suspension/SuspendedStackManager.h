@@ -101,6 +101,6 @@ private:
 	std::mutex                                                                        objectStacksLock;     // Guards the lists below. Never held while a stack is resumed, so a resume can re-suspend
 	std::unordered_map<BSTSmartPointer<Object>, std::queue<Internal::SuspendedStack>> objectInitStacks;     // Stacks waiting for an object to finish initializing
 	std::unordered_map<BSTSmartPointer<Object>, std::queue<Internal::SuspendedStack>> objectWaitingStacks;  // Stacks waiting for another stack to release an object lock
-	std::vector<Internal::SuspendedStack>                                             miscellaneousStacks;  // Stacks waiting for non-object reasons (failed retry or out of memory)
+	std::queue<Internal::SuspendedStack>                                              miscellaneousStacks;  // Stacks waiting for non-object reasons (failed retry or out of memory)
 	std::atomic<uint32_t>                                                             totalSuspendedStacks{ 0 };
 };
