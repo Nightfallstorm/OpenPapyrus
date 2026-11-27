@@ -225,6 +225,11 @@ namespace Engine::BSScript::Internal
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk15);
 
+		// DIVERGENCE: A stack handed off in the middle of a slice (a queued return or call, a suspension, a re-queued tasklet) can be completed, resumed and freed by another tasklet
+		// Holding both to prevent UAF just in case
+		const auto heldStack = BSTSmartPointer(stack);
+		const auto heldTasklet = BSTSmartPointer(this);
+
 		BSBitReader instructionReader{nullptr, 0};
 
 		SetupFromStack(instructionReader);

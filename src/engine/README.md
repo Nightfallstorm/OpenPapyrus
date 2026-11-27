@@ -62,6 +62,8 @@ is a pool of worker threads that run slices as soon as they are queued, independ
   returns, normally one waiting on a lock the caller holds). That is fatal: the failure is reported in an error dialog and the process is terminated.
   
   `CleanupSave`, `CleanupObjects` and `MarkSaveInvalid` only touch temporary save data, and do not need it.
+- **Lifetime:** `Process` holds a reference to its stack and tasklet until the slice ends. A stack handed off mid-slice (queued return or call, suspension) can be
+  completed and freed by another thread before the slice unwinds, and a final queued return can free the tasklet itself.
 - **Freezing** is unchanged: a stack freezes itself the next time it runs, and workers keep running during a freeze, so it
   still converges.
 
