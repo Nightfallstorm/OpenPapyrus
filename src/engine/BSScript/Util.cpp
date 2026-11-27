@@ -282,7 +282,7 @@ namespace Engine::BSScript
 			}
 
 			RE::BSFixedString handleName;
-			RE::BSScript::Object::ObjectHandleRef::GetHandlePolicy()->ConvertHandleToString(object->GetHandle(), handleName);
+			RE::BSScript::IObjectHandlePolicy::GetHandlePolicy()->ConvertHandleToString(object->GetHandle(), handleName);
 			if (!a_omitObjectType) {
 				std::snprintf(a_buffer, size, "[%s <%s>]", object->type->name.c_str(), handleName.c_str());
 			} else {
@@ -348,7 +348,7 @@ namespace Engine::BSScript
 		}
 
 		RE::BSFixedString handleName;
-		RE::BSScript::Object::ObjectHandleRef::GetHandlePolicy()->ConvertHandleToString(object->GetHandle(), handleName);
+		RE::BSScript::IObjectHandlePolicy::GetHandlePolicy()->ConvertHandleToString(object->GetHandle(), handleName);
 		return std::format("[{}].", handleName.c_str());
 	}
 

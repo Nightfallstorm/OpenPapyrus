@@ -35,7 +35,7 @@ namespace
 
 			// HaveSameNonemptyHandle: two objects with an empty handle (script-only) are NOT the same object
 			const auto handle = leftObject->GetHandle();
-			return handle == rightObject->GetHandle() && handle != Object::ObjectHandleRef::GetHandlePolicy()->EmptyHandle() ? 0 : -1;
+			return handle == rightObject->GetHandle() && handle != IObjectHandlePolicy::GetHandlePolicy()->EmptyHandle() ? 0 : -1;
 		}
 		case TypeInfo::RawType::kString:
 			return _stricmp(left.GetString().data(), right.GetString().data());

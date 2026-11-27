@@ -1539,7 +1539,7 @@ namespace Source::BSScript::Internal
 				continue;
 			}
 			// Someone still holding claim to this object, await cleanup
-			if (script->handleRef.GetRef() > 1) {
+			if (script->handleRef.GetRefCount() > 1) {
 				script.get()->handleRef.ChangeHandle(emptyHandle);
 				objectsAwaitingCleanup.emplace_back(script.get());
 			}
@@ -1624,7 +1624,7 @@ namespace Source::BSScript::Internal
 			return false;
 		}
 
-		a_objPtr = BSTSmartPointer(new (type->GetTotalNumVariables()) Object(type, handlePolicy, a_numProperties));
+		a_objPtr = Object::Create(type, handlePolicy, a_numProperties);
 		objectBindPolicy->BindObject(a_objPtr, handlePolicy->EmptyHandle());
 		a_objPtr->Initialize();
 
@@ -2628,7 +2628,7 @@ namespace Source::BSScript::Internal
 			if (a_object->GetOwningStack() == nullptr) {
 				BreakObjectCircularReferences(a_object, handlePolicy->EmptyHandle());
 			}
-			return a_object->handleRef.GetRef() <= 1;
+			return a_object->handleRef.GetRefCount() <= 1;
 		});
 	}
 
