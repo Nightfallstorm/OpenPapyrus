@@ -1652,7 +1652,9 @@ namespace Engine::BSScript::Internal
 				a_result = Variable(targetType);
 				return a_result;
 			}
-			// All other types fall through to error
+			// Any other source (string, int, float, bool, array) is an invalid cast, but the original first assigns a null of the target type, so the destination
+			// keeps its type when the caller stores the result. The error is reported below
+			a_result = Variable(targetType);
 			break;
 		}
 		case TypeInfo::RawType::kString:
