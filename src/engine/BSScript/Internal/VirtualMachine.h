@@ -5,6 +5,7 @@
 #include <unordered_set>
 
 #include "../../Stub.h"
+#include "../../Tasklet/TaskletUpdateWindow.h"
 #include "CodeTasklet.h"
 #include "RE/C/CodeTasklet.h"
 #include "RE/V/VirtualMachine.h"
@@ -273,12 +274,22 @@ namespace Engine::BSScript::Internal
 		void PrepareForSave();
 		void RestoreArraysAfterSave();
 		void RebuildArraysForSave();
+
+		// Update window (see TaskletUpdateWindow.h)
+		static bool   IsUpdateWindowCandidate(const BSTSmartPointer<IFunction>& a_function);
+		bool          IsUpdateWindowOpen() const noexcept { return updateRequests.load(std::memory_order_relaxed) != UpdateWindow::Closed(); }
+		bool          RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, IFunction::CallResult& a_resultOut);  // Tasklet worker side
+		void          ProcessUpdateWindow(float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart);
+		std::uint32_t ServeUpdateRequests(UpdateWindow::Request* a_list);
+		void          OpenUpdateWindow();
+		void          CloseUpdateWindow();
 		// ---------------------------------------------------------------------------------------------------- //
 
 	private:
 		void ProcessResetQueue(float a_budget);  // 0x1262BD0
 
-		void ProcessMessageQueue(float a_budgetMS, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount);  // 0x1262EE0
+		// DIVERGENCE: Takes the start and the total budget of the owning Update, the update window serving phase at its end measures against them
+		void ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount);  // 0x1262EE0
 
 		void ProcessResumeQueue(float a_budgetMS, uint32_t& a_suspendedStacksCount);  // 0x1263160
 
@@ -392,6 +403,9 @@ namespace Engine::BSScript::Internal
 		// DIVERGENCE: `arrays` is not maintained at runtime, it is only rebuilt around a save (see RebuildArraysForSave / RestoreArraysAfterSave)
 		std::unordered_set<BSTSmartPointer<Array>> stashedArrays;  // Entries that were in `arrays` before the rebuild, restored after the save
 		std::unordered_set<BSTSmartPointer<Array>> rebuiltArrays;  // Everything the rebuild registered (reachable arrays plus the stashed ones)
+
+		// DIVERGENCE: Update window state, see TaskletUpdateWindow.h
+		std::atomic<UpdateWindow::Request*> updateRequests{ UpdateWindow::Closed() };  // Head of the pushed requests (LIFO), or Closed()
 	};
 
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");

@@ -1,7 +1,9 @@
 #include "VirtualMachine.h"
 
+#include <immintrin.h>
 #include <utility>
 
+#include "RE/N/NativeFunctionBase.h"
 #include "RawFuncCallQuery.h"
 #include "engine/BSScript/LinkerProcessor.h"
 #include "engine/BSScript/Util.h"
@@ -414,7 +416,7 @@ namespace Engine::BSScript::Internal
 		// DIVERGENCE: Suspended stack manager greatly frees up CPU for the resume tasks with the vast majority
 		// of suspended stack retry polling gone. The budget is shifted to give more weight to the function messages
 		// to prioritize script throughput
-		constexpr float kMessageBudgetFrac = 0.70f; // Move 25% of the budget from resume to message
+		constexpr float kMessageBudgetFrac = 0.70f;  // Move 25% of the budget from resume to message
 		constexpr float kResetBudgetFrac = 0.05f;
 		constexpr float kArrayCleanupBudgetFrac = 0.05f;
 		constexpr float kObjectCleanupBudgetFrac = 0.05f;
@@ -429,6 +431,8 @@ namespace Engine::BSScript::Internal
 		bool shouldSendStatsEvent = false;
 
 		StatsEvent event{};
+
+		const auto updateStart = std::chrono::steady_clock::now();
 
 		{
 			BSSpinLockGuard freezeGuard(frozenStacksLock);
@@ -448,15 +452,19 @@ namespace Engine::BSScript::Internal
 					freezeState = FreezeState::kNotFrozen;
 				}
 
-				ProcessResetQueue(resetBudget);
+				// DIVERGENCE: Update window. Opens before any process loop runs, tasklet workers can hand natives over from here on. The message queue runs last
+				// and its tail serves them (see ProcessUpdateWindow). Nothing else waits on the workers, so the loops in between simply leave hand-overs pending
+				OpenUpdateWindow();
 
-				ProcessMessageQueue(messageBudget, event.runningStacksCount, event.functionMsgCount);
+				ProcessResetQueue(resetBudget);
 
 				ProcessResumeQueue(resumeBudget, event.suspendedStacksCount);
 
 				ProcessArrayCleanup(arrayCleanupBudget);
 
 				ProcessObjectCleanup(objectCleanupBudget, event.detachedObjectCount);
+
+				ProcessMessageQueue(messageBudget, a_budget, updateStart, event.runningStacksCount, event.functionMsgCount);
 
 				BSSpinLockGuard typeInfoGuard(typeInfoLock);
 
@@ -2374,7 +2382,12 @@ namespace Engine::BSScript::Internal
 
 		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets();
 
-		if (!a_callingFromTasklets || functionCallableFromTasklets) {
+		// DIVERGENCE: Update window. While the window is open, a tasklet hands its non-tasklet native to the update thread instead of queueing it for the next Update.
+		// `a_callingFromTasklets` is only ever true on a tasklet worker thread (CodeTasklet::HandleCALL, and the resume paths forward the flag they were given, the update
+		// thread always passes false), so the update thread can never end up waiting for itself here
+		const bool handOverToUpdateThread = a_callingFromTasklets && !functionCallableFromTasklets && IsUpdateWindowOpen() && IsUpdateWindowCandidate(function);
+
+		if (!a_callingFromTasklets || functionCallableFromTasklets || handOverToUpdateThread) {
 			if (!ValidateSignatureAndFixupNones(function, args, errorLogger, a_stack)) {
 				return abortCall();
 			}
@@ -2382,7 +2395,19 @@ namespace Engine::BSScript::Internal
 			switch (a_stack->PushFrame(function, objectTypeInfo, functionSelf, args)) {
 			case IMemoryPagePolicy::AllocationStatus::kSuccess:
 				{
-					switch (function->Call(a_stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), a_callingFromTasklets)) {
+					IFunction::CallResult callResult;
+					if (handOverToUpdateThread) {
+						if (!RunNativeOnUpdateThread(a_stack, function, callResult)) {
+							// The window closed between the check and the hand-over. The object lock stays exchanged, exactly like the plain queue path below
+							a_stack->PopFrame();
+							QueueFunctionCall(a_stack, a_query);
+							return FunctionCallStatus::kStalled;
+						}
+					} else {
+						callResult = function->Call(a_stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), a_callingFromTasklets);
+					}
+
+					switch (callResult) {
 					case IFunction::CallResult::kCompleted:
 						{
 							if (AttemptFunctionReturn(a_stack, true, a_callingFromTasklets)) {
@@ -2553,7 +2578,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::ProcessMessageQueue(float a_budgetMS, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount)
+	void VirtualMachine::ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		const auto       totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000);  // budget in microseconds
@@ -2603,6 +2628,9 @@ namespace Engine::BSScript::Internal
 			auto currentTime = std::chrono::steady_clock::now();
 			microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
 		}
+
+		// DIVERGENCE: The regular queue logic is done, serve the natives the tasklets handed over for the rest of the Update budget
+		ProcessUpdateWindow(a_updateBudgetMS, a_updateStart);
 	}
 
 	void VirtualMachine::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
@@ -3314,5 +3342,146 @@ namespace Engine::BSScript::Internal
 			stashedArrays.clear();
 			released.swap(rebuiltArrays);
 		}
+	}
+
+	bool VirtualMachine::IsUpdateWindowCandidate(const BSTSmartPointer<IFunction>& a_function)
+	{
+		// Natives only (script functions run as tasklets). Latent natives stay on the message queue: a latent can complete inside its own frame (setup failure,
+		// `Utility.Wait(0)`) and would re-push the tasklet while this worker is still unwinding the call. The latent byte reads false on stubs, see NativeFunctionStub
+		return a_function->GetIsNative() && !static_cast<RE::BSScript::NF_util::NativeFunctionBase*>(a_function.get())->GetIsLatent();
+	}
+
+	// Only the update thread opens and closes the window, so the head is Closed() here
+	void VirtualMachine::OpenUpdateWindow()
+	{
+		updateRequests.store(nullptr, std::memory_order_release);
+	}
+
+	// Tasklet worker side. The callee frame is already pushed. Returns false (nothing pushed) when the window is closed
+	bool VirtualMachine::RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, IFunction::CallResult& a_resultOut)
+	{
+		UpdateWindow::Request request{ .stack = a_stack, .function = a_function.get() };
+
+		auto head = updateRequests.load(std::memory_order_relaxed);
+		do {
+			if (head == UpdateWindow::Closed()) {
+				return false;
+			}
+			request.next = head;
+		} while (!updateRequests.compare_exchange_weak(head, &request, std::memory_order_acq_rel, std::memory_order_relaxed));
+
+		// While the update thread is serving it picks a request up in well under a microsecond, so spin first
+		bool done = false;
+		for (std::uint32_t i = 0; i < UpdateWindow::kWorkerSpinPauses; ++i) {
+			if (request.state.load(std::memory_order_acquire) == UpdateWindow::Request::kDone) {
+				done = true;
+				break;
+			}
+			_mm_pause();
+		}
+
+		if (!done) {
+			std::uint32_t expected = UpdateWindow::Request::kPending;
+			if (request.state.compare_exchange_strong(expected, UpdateWindow::Request::kSleeping, std::memory_order_acq_rel)) {
+				while (request.state.load(std::memory_order_acquire) == UpdateWindow::Request::kSleeping) {
+					request.state.wait(UpdateWindow::Request::kSleeping, std::memory_order_acquire);
+				}
+			}
+		}
+
+		a_resultOut = request.result;
+		return true;
+	}
+
+	// Update thread side. Runs a list taken from the queue, returns how many calls it ran
+	std::uint32_t VirtualMachine::ServeUpdateRequests(UpdateWindow::Request* a_list)
+	{
+		// The queue is LIFO (pushes prepend), reverse to serve in arrival order
+		UpdateWindow::Request* ordered = nullptr;
+		while (a_list != nullptr) {
+			const auto next = a_list->next;
+			a_list->next = ordered;
+			ordered = a_list;
+			a_list = next;
+		}
+
+		std::uint32_t served = 0;
+		while (ordered != nullptr) {
+			const auto request = ordered;
+			ordered = request->next;  // Read before the worker is released, `request` is gone once it sees kDone
+
+			// Same as the message queue path: the call runs in update mode (`a_callingFromTasklets` false). The worker handles whatever comes back
+			request->result = request->function->Call(request->stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), false);
+
+			// The exchange is the last access to `request` except the wake-up
+			if (request->state.exchange(UpdateWindow::Request::kDone, std::memory_order_acq_rel) == UpdateWindow::Request::kSleeping) {
+				request->state.notify_one();
+			}
+			++served;
+		}
+		return served;
+	}
+
+	// Closes the window and fails every request that was pushed but not served with kFailedRetry, instead of serving them: the budget is already spent, and the worker
+	// handles the result like any native that asks to be retried (pops its frame and parks the stack, the next Update's resume phase runs the call on the update path).
+	// There is at most one request per worker, so this is bounded by the worker count. Every later push sees Closed() and is refused, so no worker is left parked
+	void VirtualMachine::CloseUpdateWindow()
+	{
+		auto request = updateRequests.exchange(UpdateWindow::Closed(), std::memory_order_acq_rel);
+
+		while (request != nullptr) {
+			const auto next = request->next;  // Read before the worker is released, `request` is gone once it sees kDone
+
+			request->result = IFunction::CallResult::kFailedRetry;
+
+			// The exchange is the last access to `request` except the wake-up
+			if (request->state.exchange(UpdateWindow::Request::kDone, std::memory_order_acq_rel) == UpdateWindow::Request::kSleeping) {
+				request->state.notify_one();
+			}
+			request = next;
+		}
+	}
+
+	void VirtualMachine::ProcessUpdateWindow(float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart)
+	{
+		using Clock = std::chrono::steady_clock;
+
+		const auto windowStart = Clock::now();
+
+		// The window may use `kRemainingBudgetFraction` of what is left of the Update budget (measured from the start of Update)
+		const double remainingMicroseconds = static_cast<double>(a_updateBudgetMS) * 1000.0 - std::chrono::duration<double, std::micro>(windowStart - a_updateStart).count();
+		const auto   deadline = windowStart + std::chrono::microseconds(static_cast<std::int64_t>((std::max)(0.0, remainingMicroseconds) * UpdateWindow::kRemainingBudgetFraction));
+
+		auto          lastServed = windowStart;
+		std::uint32_t pauses = UpdateWindow::kMinPauses;
+
+		while (Clock::now() < deadline) {
+			// The window is open, so anything but nullptr is a list of requests. Look before taking, an exchange on the shared line would slow the pushes
+			if (updateRequests.load(std::memory_order_acquire) != nullptr) {
+				ServeUpdateRequests(updateRequests.exchange(nullptr, std::memory_order_acq_rel));
+				lastServed = Clock::now();
+				pauses = UpdateWindow::kMinPauses;
+				continue;
+			}
+
+			if (std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - lastServed).count() >= UpdateWindow::kMaxIdleMicroseconds) {
+				break;
+			}
+
+			// Back off while waiting for the next call. A worker only needs microseconds to push it
+			for (std::uint32_t i = 0; i < pauses; ++i) {
+				if (updateRequests.load(std::memory_order_relaxed) != nullptr) {
+					break;
+				}
+				_mm_pause();
+			}
+			if (pauses < UpdateWindow::kMaxPauses) {
+				pauses *= 2;
+			} else {
+				std::this_thread::yield();
+			}
+		}
+
+		CloseUpdateWindow();
 	}
 }

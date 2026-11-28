@@ -68,7 +68,8 @@ is a pool of worker threads that run slices as soon as they are queued, independ
   still converges.
 
 **What does not change:** calls to functions that cannot be called from tasklets are still queued and executed by the VM's
-update path, so those still follow the update cadence. `vmTasks`, `TasksToJobs` and `UpdateTasklets` are no longer fed and
+update path, so those still follow the update cadence, except for the calls a worker hands to the update thread while
+`Update` runs (see [Update window](#update-window)); latent natives always take the queue. `vmTasks`, `TasksToJobs` and `UpdateTasklets` are no longer fed and
 are empty no-ops (the game still calls them). These are kept as-is in case tasklets enter outside out control (SKSE mod interfering, although unlikely). In those cases, the foreign tasklets will run through the vanilla path once and naturally
 migrate to the engine worker path
 
@@ -212,3 +213,35 @@ poll stays but exits at once while `arrays` is empty (it is polled normally if o
 
 **Limits:** the rebuild must cover every place the save reads arrays from, or the affected variable loads as cleared.
 `DropAllRunningData` no longer breaks object/array reference cycles through the list.
+
+### Update window
+
+Code: [`Tasklet/TaskletUpdateWindow.h`](Tasklet/TaskletUpdateWindow.h), with the `DIVERGENCE:` sites in
+[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp) (`Update`, `ProcessMessageQueue`, `ProcessUpdateWindow`,
+`AttemptFunctionCall`, `RunNativeOnUpdateThread`).
+
+**Vanilla:** a native that cannot be called from tasklets (most gameplay natives, they are only safe on the update thread)
+is queued as a function message. The stack waits, `ProcessMessageQueue` runs the call during `Update`, and the stack's tasklet
+is pushed again. A stack gets one such call per `Update`, about one per frame.
+
+**Engine:** while `Update` runs, a tasklet worker hands these calls to the update thread instead of queueing them, so one stack
+can make hundreds per frame (5-10 microseconds per call for the light natives).
+
+- **Window.** `Update` opens it before any process loop runs and runs `ProcessMessageQueue` last. After the unchanged message
+  loop, `ProcessUpdateWindow` serves the handed-over calls, then closes the window. It stops after 95% of the Update budget
+  left, or after `kMaxIdleMicroseconds` (50 us) without a call.
+- **Hand-over.** The worker validates the call and pushes its frame as usual, pushes a request onto a lock-free queue (one atomic
+  head, requests live on the worker's stack) and waits. The update thread runs the native in update mode and releases the
+  worker, which continues inline as for a tasklet-callable native.
+- **Close.** A request still unserved at close fails with `kFailedRetry`: the worker pops the frame and parks the stack, and
+  the next `Update`'s resume phase runs the call on the update path. A push after the close is refused and uses the queue path.
+- **Latent natives** (`Delete`, `AddItem`...) are not handed over. A latent can complete inside its own call and re-push the
+  stack's tasklet while the worker still waits on it. They keep the queue path, one call per `Update`.
+
+The update thread never hands over to itself: `a_callingFromTasklets` is only true on worker threads.
+
+**Limits:** calls handed over before the serving phase wait for it, and messages workers queue during the window (latent
+calls, returns) wait for the next `Update`. A loop of latent calls stays at one per frame. An `Update` with nothing handed over
+still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`TaskletExecutionGuard`) while the window is open: a
+worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
+`Update` is not running alongside them.

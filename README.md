@@ -50,3 +50,9 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
 - **No array registry.** Vanilla keeps every array in a locked list that `Update` polls every frame to find dead ones. The
     engine does not register arrays, so they die with their last reference. The list the original save and load code reads
     is rebuilt for `SaveGame` and dropped afterwards. See the [engine README](src/engine/README.md#array-registry).
+- **Update window.** In vanilla, a script that calls a native which cannot run on a tasklet worker (most gameplay natives, such
+    as `Game.GetPlayer` or `ObjectReference.GetItemCount`) is parked and gets one such call per `Update`, about one per frame.
+    The engine lets workers hand those calls to the update thread while `Update` runs: the update thread opens a window at
+    the start of `Update` and serves the handed-over calls at the end of it, for the rest of the update budget. Hundreds of
+    calls per frame are served instead of one per script. Latent natives are not handed over and keep the one-per-frame path.
+    See the [engine README](src/engine/README.md#update-window).
