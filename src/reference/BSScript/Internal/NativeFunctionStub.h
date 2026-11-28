@@ -59,6 +59,8 @@ namespace Source::BSScript::Internal
 		RE::BSScript::Internal::VDescTable descTable;
 		bool                               isGlobal;
 		bool                               isCallableFromTasklets;
+		bool                               isLatent{ false };  // 42 - same byte as NativeFunctionBase::_isLatent, so a cast to NativeFunctionBase reads false for stubs (was uninitialized padding)
+		std::uint8_t                       pad43{ 0 };         // 43
 		uint32_t                           userFlags;
 		BSFixedString                      docString;
 	};
