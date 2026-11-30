@@ -64,6 +64,12 @@ is a pool of worker threads that run slices as soon as they are queued, independ
   `CleanupSave`, `CleanupObjects` and `MarkSaveInvalid` only touch temporary save data, and do not need it.
 - **Lifetime:** `Process` holds a reference to its stack and tasklet until the slice ends. A stack handed off mid-slice (queued return or call, suspension) can be
   completed and freed by another thread before the slice unwinds, and a final queued return can free the tasklet itself.
+- **Final returns on the worker:** vanilla queues the return of a stack's last frame as a message that `Update` pops, so the stack's object lock is only
+  released on a later frame and stacks waiting on that object are woken one frame at a time. The final return of a `kNormal` stack with no callback now runs
+  on the worker itself (`VirtualMachine::FinishStackOnWorker`, a trimmed copy of `AttemptFunctionReturn` for this one case), because the lock exchange of a final return only releases the object lock and cannot fail. Waiters are woken
+  at once, which lifts the roughly one-event-per-frame limit on a single object. Left on the queue: initialize/property-initialize stacks (they update the
+  `initialized`/`remainingPropsToInit` bitfield, which must stay serialized), stacks with a callback (game code that may expect the update thread), and
+  stacks that are freezing or frozen. `kFinishStacksOnWorker` in `CodeTasklet.cpp` switches it off.
 - **Freezing** is unchanged: a stack freezes itself the next time it runs, and workers keep running during a freeze, so it
   still converges.
 

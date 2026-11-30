@@ -464,6 +464,12 @@ namespace Engine::BSScript::Internal
 				CompleteFunctionCall(reader);
 				return true; // KeepProcessing
 			}
+		} else if (stack->stackType == Stack::StackType::kNormal && stack->callback == nullptr && stack->freezeState == Stack::FreezeState::kUnfrozen) {
+			// DIVERGENCE: For normal stacks with no callback and no freezing, there is nothing that requires queuing the return for the next frame
+			// (no callback, no object init, and no stack at the end). Run the return here and return false, the stack is completely finished
+			// This improve back-to-back stack event queuing, allowing a test case of 10000 simple events back-to-back to finish in 3.3 seconds instead of
+			// 16 seconds for 1000 events
+			vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true);
 		} else {
 			vm->QueueReturn(BSTSmartPointer(stack));
 		}
