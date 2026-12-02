@@ -2,8 +2,6 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-private-field"
 
-#include <unordered_set>
-
 #include "../../Stub.h"
 #include "../../Tasklet/TaskletUpdateWindow.h"
 #include "CodeTasklet.h"
@@ -272,8 +270,6 @@ namespace Engine::BSScript::Internal
 		// ----------------------------------------- New methods ---------------------------------------------- //
 		void AttemptStackResume(SuspendedStack& a_suspendedStack, bool a_callingFromTasklets);
 		void PrepareForSave();
-		void RestoreArraysAfterSave();
-		void RebuildArraysForSave();
 
 		// Update window (see TaskletUpdateWindow.h)
 		static bool   IsUpdateWindowCandidate(const BSTSmartPointer<IFunction>& a_function);
@@ -399,11 +395,6 @@ namespace Engine::BSScript::Internal
 		// ---------------------------------------------- New data here ------------------------------------------------ //
 		TaskletManager        taskletManager;
 		SuspendedStackManager suspendedStackManager;
-
-		// DIVERGENCE: `arrays` is not maintained at runtime, it is only rebuilt around a save (see RebuildArraysForSave / RestoreArraysAfterSave)
-		std::unordered_set<BSTSmartPointer<Array>> stashedArrays;  // Entries that were in `arrays` before the rebuild, restored after the save
-		std::unordered_set<BSTSmartPointer<Array>> rebuiltArrays;  // Everything the rebuild registered (reachable arrays plus the stashed ones)
-
 		// DIVERGENCE: Update window state, see TaskletUpdateWindow.h
 		std::atomic<UpdateWindow::Request*> updateRequests{ UpdateWindow::Closed() };  // Head of the pushed requests (LIFO), or Closed()
 	};

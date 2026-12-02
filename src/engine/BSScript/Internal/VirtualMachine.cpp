@@ -748,8 +748,8 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr)
 	{
-		// DIVERGENCE: No `arraysLock`, arrays are no longer registered (see CreateArrayNoLock)
-		TypeInfo elementType = a_arrayTypeInfo;
+		BSSpinLockGuard guard(arraysLock);
+		TypeInfo        elementType = a_arrayTypeInfo;
 		if (elementType.IsArray()) {
 			elementType = elementType.GetElementTypeOfArray();
 		}
@@ -770,7 +770,7 @@ namespace Engine::BSScript::Internal
 			elementType = TypeInfo(objectTypeInfo->GetRawType());
 		}
 
-		// DIVERGENCE: No `arraysLock`, arrays are no longer registered (see CreateArrayNoLock)
+		BSSpinLockGuard guard(arraysLock);
 		return CreateArrayNoLock(elementType, a_size, a_arrayPtr);
 	}
 
@@ -1770,14 +1770,7 @@ namespace Engine::BSScript::Internal
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[1]);
 
-		// DIVERGENCE: Always force the original to rebuild its save tables. It caches `arrayCount`/`scriptCount` between calls (they are reset by `CleanupSave`) and skips
-		// `PrepareSaveTables` when they are non-zero, which would write a stale array count for the `arrays` list rebuilt by `PrepareForSave`
-		static_cast<void>(a_bForceResetState);
-		const bool saveResult = original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, true);
-
-		// DIVERGENCE: `PrepareForSave` rebuilt `arrays` for the save above, put it back to what it held before
-		RestoreArraysAfterSave();
-		return saveResult;
+		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_bForceResetState);
 	}
 
 	bool VirtualMachine::LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid)
@@ -1792,37 +1785,7 @@ namespace Engine::BSScript::Internal
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool*, bool*)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[2]);
 
-		// DIVERGENCE: The original ReadArrayTable registers every array it creates in `arrays` (it calls the original CreateArrayNoLock directly), but nothing needs
-		// that registry once the load is done: the arrays stay alive through `arrayTable` (until CleanupObjects) and the Variables referencing them.
-		// Drop everything the load added to `arrays` and keep whatever was registered before it
-		std::unordered_set<BSTSmartPointer<Array>> registeredBeforeLoad;
-		{
-			BSSpinLockGuard arraysGuard(arraysLock);
-			for (const auto& array : arrays) {
-				if (array != nullptr) {
-					registeredBeforeLoad.insert(array);
-				}
-			}
-		}
-
-		const bool loadResult = original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_loadOk, a_saveInvalid);
-
-		std::unordered_set<BSTSmartPointer<Array>> released;  // Gets the arrays the load registered, which are released after `arraysLock` is gone
-		{
-			BSSpinLockGuard arraysGuard(arraysLock);
-			for (const auto& array : arrays) {
-				if (array != nullptr && !registeredBeforeLoad.contains(array)) {
-					released.insert(array);
-				}
-			}
-
-			arrays.clear();
-			nextArrayToClean = 0;
-			for (const auto& array : registeredBeforeLoad) {
-				arrays.push_back(array);
-			}
-		}
-		return loadResult;
+		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_loadOk, a_saveInvalid);
 	}
 
 	void VirtualMachine::MarkSaveInvalid(BSStorage* a_storage)
@@ -2722,13 +2685,6 @@ namespace Engine::BSScript::Internal
 	// NOTE: Called by `CleanupObjects` TODO: Should be CleanupLoad
 	void VirtualMachine::ProcessArrayCleanup(float a_budgetMS)
 	{
-		// DIVERGENCE: `arrays` is empty in normal operation (arrays are not registered at creation). Exit before taking the lock; only entries inserted by original
-		// game code that bypasses our CreateArrayNoLock are polled, as in the original. The unlocked size read is a benign race: a concurrent insertion is picked up
-		// by the next Update at worst
-		if (arrays.empty()) {
-			return;
-		}
-
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
 		BSSpinLockGuard  guard(arraysLock);
 
@@ -2971,11 +2927,7 @@ namespace Engine::BSScript::Internal
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
 		a_outArray = BSTSmartPointer(new (a_size) Array(a_elementType, a_size));
-		// DIVERGENCE: The original appends every new array to the `arrays` registry (under `arraysLock`), which only exists so the original SaveGame/LoadGame can
-		// walk the arrays and so the Update cleanup can free them a lap later. Registering costs a lock and a list append per creation, an Update phase to poll the list
-		// (with an O(N) erase per freed array), and delays every array's destruction. Arrays now live exactly as long as the Variables referencing them.
-		// `arrays` is rebuilt from the reachable data right before the original SaveGame (RebuildArraysForSave) and emptied again once the save and load are done.
-		// Only original game code that calls the original CreateArrayNoLock directly (e.g. the original load path) can still add to `arrays`
+		arrays.push_back(a_outArray);
 		return true;
 	}
 
@@ -3207,140 +3159,6 @@ namespace Engine::BSScript::Internal
 			}
 			// After save, vanilla Update loop will poll and retry all suspended stacks, naturally migrating them back to the suspendedStackManager over
 			// the next few update loops
-		}
-
-		// Last, so the stacks migrated above are part of the traversal
-		RebuildArraysForSave();
-	}
-
-	// DIVERGENCE: The original SaveGame still reads `arrays` (see CreateArrayNoLock), so rebuild it from every array the save references: object variables
-	// (attached and awaiting cleanup), running stacks, and queued/suspended calls. The set deduplicates, the array table must list each array once.
-	// Entries already in `arrays` (original code bypassing CreateArrayNoLock) are stashed for RestoreArraysAfterSave and saved too
-	void VirtualMachine::RebuildArraysForSave()
-	{
-		std::unordered_set<BSTSmartPointer<Array>> reachable;
-
-		const auto visitVariable = [&](const Variable& a_variable) {
-			if (a_variable.IsArray()) {
-				if (const auto array = a_variable.GetArray(); array != nullptr) {
-					reachable.insert(array);
-				}
-			}
-		};
-
-		const auto visitObject = [&](const Object* a_object) {
-			if (a_object == nullptr || !a_object->IsConstructed() || a_object->type == nullptr) {
-				return;  // The save writes no variables for an unconstructed object
-			}
-			for (std::uint32_t i = 0; i < a_object->type->GetTotalNumVariables(); ++i) {
-				visitVariable(a_object->variables[i]);
-			}
-		};
-
-		const auto visitStack = [&](Stack* a_stack) {
-			visitVariable(a_stack->returnValue);
-			for (const StackFrame* frame = a_stack->top; frame != nullptr; frame = frame->previousFrame) {
-				visitVariable(frame->self);
-				const auto pageHint = a_stack->GetPageForFrame(frame);
-				for (std::uint32_t i = 0; i < frame->size; ++i) {
-					visitVariable(frame->GetStackFrameVariable(i, pageHint));
-				}
-			}
-		};
-
-		const auto visitQuery = [&](const BSTSmartPointer<IFuncCallQuery>& a_query) {
-			IFuncCallQuery::CallType        callType{};
-			BSTSmartPointer<ObjectTypeInfo> objectType = nullptr;
-			BSFixedString                   functionName;
-			Variable                        self;
-			BSScrapArray<Variable>          args;
-			if (a_query != nullptr && a_query->GetFunctionCallInfo(callType, objectType, functionName, self, args)) {
-				visitVariable(self);
-				for (const auto& arg : args) {
-					visitVariable(arg);
-				}
-			}
-		};
-
-		{
-			BSSpinLockGuard attachedGuard(attachedScriptsLock);
-			BSSpinLockGuard runningGuard(runningStacksLock);
-			for (auto& entry : attachedScripts) {
-				for (auto& script : entry.second) {
-					visitObject(script.get());
-				}
-			}
-			for (auto& object : objectsAwaitingCleanup) {
-				visitObject(object.get());
-			}
-			for (auto& entry : allRunningStacks) {
-				if (entry.second != nullptr) {
-					visitStack(entry.second.get());
-				}
-			}
-		}
-		{
-			BSSpinLockGuard queueGuard(funcQueueLock);
-			for (auto& message : funcMsgQueue.Locked()) {
-				visitQuery(message.funcQuery);
-			}
-			for (auto& message : overflowFuncMsgs) {
-				visitQuery(message.funcQuery);
-			}
-		}
-		{
-			BSSpinLockGuard suspendGuard(suspendQueueLock);
-			const auto      visitSuspended = [&](BSTCommonStaticMessageQueue<SuspendedStack, 128>& a_queue, BSTArray<SuspendedStack>& a_overflow) {
-				for (auto& suspended : a_queue.Locked()) {
-					visitQuery(suspended.funcCallQuery);
-				}
-				for (auto& suspended : a_overflow) {
-					visitQuery(suspended.funcCallQuery);
-				}
-			};
-			visitSuspended(*stacksToSuspend, *stacksToSuspendOverflow);
-			visitSuspended(*stacksToResume, *stacksToResumeOverflow);
-		}
-
-		BSSpinLockGuard arraysGuard(arraysLock);
-		stashedArrays.clear();
-		for (const auto& array : arrays) {
-			if (array != nullptr) {
-				stashedArrays.insert(array);
-			}
-		}
-
-		rebuiltArrays = reachable;
-		rebuiltArrays.insert(stashedArrays.begin(), stashedArrays.end());
-		arrays.clear();
-		nextArrayToClean = 0;
-		for (const auto& array : rebuiltArrays) {
-			arrays.push_back(array);
-		}
-	}
-
-	// DIVERGENCE: After the original SaveGame, drop the rebuilt `arrays` and put back the stashed entries plus anything original code inserted during the save
-	void VirtualMachine::RestoreArraysAfterSave()
-	{
-		std::unordered_set<BSTSmartPointer<Array>> released;  // Holds the rebuilt arrays so they are released after `arraysLock` is gone
-		{
-			BSSpinLockGuard arraysGuard(arraysLock);
-
-			std::unordered_set<BSTSmartPointer<Array>> kept = stashedArrays;
-			for (const auto& array : arrays) {
-				if (array != nullptr && !rebuiltArrays.contains(array)) {
-					kept.insert(array);
-				}
-			}
-
-			arrays.clear();
-			nextArrayToClean = 0;
-			for (const auto& array : kept) {
-				arrays.push_back(array);
-			}
-
-			stashedArrays.clear();
-			released.swap(rebuiltArrays);
 		}
 	}
 

@@ -47,9 +47,6 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     soon as a function call or return frees the object's lock, with a per-frame sweep as the fallback for releases it cannot
     see. Saves are unchanged: parked stacks are moved back to the vanilla queues before `SaveGame`. See the
     [engine README](src/engine/README.md#event-based-stack-suspension).
-- **No array registry.** Vanilla keeps every array in a locked list that `Update` polls every frame to find dead ones. The
-    engine does not register arrays, so they die with their last reference. The list the original save and load code reads
-    is rebuilt for `SaveGame` and dropped afterwards. See the [engine README](src/engine/README.md#array-registry).
 - **Update window.** In vanilla, a script that calls a native which cannot run on a tasklet worker (most gameplay natives, such
     as `Game.GetPlayer` or `ObjectReference.GetItemCount`) is parked and gets one such call per `Update`, about one per frame.
     The engine lets workers hand those calls to the update thread while `Update` runs: the update thread opens a window at
