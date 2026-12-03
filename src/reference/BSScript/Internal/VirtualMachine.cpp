@@ -124,7 +124,7 @@ namespace
 		}
 
 		bool       found = false;
-		const auto numVars = a_currentObject->type->GetTotalNumVariables();
+		const auto numVars = a_currentObject->type->GetVariableCount();
 		for (auto& var : std::span(a_currentObject->variables, numVars)) {
 			switch (var.GetType().GetUnmangledRawType()) {
 			case TypeInfo::RawType::kObjectArray:
@@ -140,7 +140,7 @@ namespace
 					auto obj = var.GetObject();
 					if (obj == target) {
 						found = true;
-					} else if (depthBudget > 0 && visited.insert(obj.get()).second) {
+					} else if (depthBudget != 0 && visited.insert(obj.get()).second) {
 						found |= ObjectHasPathTo(obj, target, visited, depthBudget - 1, emptyHandle);
 					}
 				}
@@ -154,7 +154,7 @@ namespace
 
 	void BreakObjectCircularReferences(BSTSmartPointer<Object>& a_object, const VMHandle emptyHandle)
 	{
-		const auto numVars = a_object->type->GetTotalNumVariables();
+		const auto numVars = a_object->type->GetVariableCount();
 		if (numVars == 0)
 			return;
 
@@ -1055,7 +1055,7 @@ namespace Source::BSScript::Internal
 		a_out = Variable();
 
 		if (a_obj != nullptr && a_obj->valid) {
-			if (a_obj->type != nullptr && a_index < a_obj->type->GetTotalNumVariables()) {
+			if (a_obj->type != nullptr && a_index < a_obj->type->GetVariableCount()) {
 				a_out = a_obj->variables[a_index];
 				return true;
 			}

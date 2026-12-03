@@ -686,7 +686,7 @@ namespace Engine::BSScript
 
 		BSTSmartPointer<ObjectTypeInfo> parentInfo = a_linkedType.parentTypeInfo;
 		const auto                      parentValid = parentInfo != nullptr && parentInfo->linkedValid == BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid;
-		const uint32_t                  parentVariableCount = parentValid ? parentInfo->GetTotalNumVariables() : 0;
+		const uint32_t                  parentVariableCount = parentValid ? parentInfo->GetVariableCount() : 0;
 
 		a_linkedType.variableSlotMap.reserve(variableCount + parentVariableCount);
 		if (parentInfo != nullptr) {
