@@ -792,7 +792,7 @@ namespace Engine::BSScript::Internal
 			objectTypeMap.insert_or_assign(className, typeInfo);
 		}
 
-		return typeInfo->BindNativeMethod(nativeFunc.get(), errorLogger);
+		return typeInfo->BindNativeFunction(nativeFunc.get(), errorLogger);
 	}
 
 	void VirtualMachine::SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable)

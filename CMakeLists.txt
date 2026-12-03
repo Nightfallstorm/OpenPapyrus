@@ -58,6 +58,12 @@ add_compile_definitions(
 
 set(CommonLibName "CommonLibSSE")
 
+# CLIB copies the commonlib-shared (REX) headers into its own build dir, which makes them a regular include dir. Treat it as a system include dir like
+# CLIB's own include dir above, so warnings in third-party headers stay quiet. Must be set before CLIB is added: it also has to reach CLIB's own targets
+add_compile_options(
+		/clang:-isystem${CMAKE_CURRENT_BINARY_DIR}/${CommonLibName}/_commonlib_shared_include
+)
+
 if (DEFINED CLIB_PATH AND NOT ${CLIB_PATH} STREQUAL "" AND IS_DIRECTORY ${CLIB_PATH})
 	add_subdirectory(${CLIB_PATH} ${CommonLibName} EXCLUDE_FROM_ALL)
 else ()
@@ -66,6 +72,17 @@ else ()
 			"Variable CLIB_PATH is not found. Value is ${CLIB_PATH}"
 	)
 endif()
+
+# The /W4 /WX in CMAKE_CXX_FLAGS (presets) reaches every target, including CLIB and commonlib-shared. Those are third-party code (and warn in their own
+# headers), so keep warnings-as-errors for this project's target only
+foreach(_third_party_target ${CommonLibName} commonlib-shared)
+	if (TARGET ${_third_party_target})
+		get_target_property(_is_imported ${_third_party_target} IMPORTED)
+		if (NOT _is_imported)
+			target_compile_options(${_third_party_target} PRIVATE /WX-)
+		endif()
+	endif()
+endforeach()
 
 # ---- Add source files ----
 
@@ -116,7 +133,6 @@ target_include_directories(
 	PRIVATE
 		${CMAKE_CURRENT_BINARY_DIR}/include
 		${CMAKE_CURRENT_SOURCE_DIR}/src
-		${SIMPLEINI_INCLUDE_DIRS}
 )
 
 target_link_libraries(

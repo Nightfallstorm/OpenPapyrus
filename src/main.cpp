@@ -29,9 +29,9 @@ extern "C" DLLEXPORT const char* APIENTRY GetPluginVersion()
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	auto logLevel = spdlog::level::info;
+	auto logLevel = REX::ELogLevel::Info;
 #ifdef _DEBUG
-	logLevel = spdlog::level::debug;
+	logLevel = REX::ELogLevel::Debug;
 #endif
 
 	const auto initInfo = SKSE::InitInfo{

@@ -396,7 +396,7 @@ namespace
 
 		for (auto* node = originalData; node != nullptr;) {
 			if (allCountsFit) {
-				a_this->BindNativeMethod(node->func.get(), a_errorLogger);
+				a_this->BindNativeFunction(node->func.get(), a_errorLogger);
 			}
 			auto* next = node->next;
 			node->func = nullptr;
@@ -495,8 +495,7 @@ namespace Source::BSScript
 		const auto shouldLink = linkStatus == BSScript::ObjectTypeInfo::LinkValidState::kNotLinked ||
 		                        (relink && linkStatus != ObjectTypeInfo::LinkValidState::kCurrentlyLinking);
 		if (shouldLink) {
-			// ObjectTypeInfo::Clear(bool)
-			objectTypeInfo->Clear(true);
+			objectTypeInfo->ReleaseData(true);
 			Internal::LinkedType linkedType{};
 			linkedType.valid = false;
 			linkedType.className = a_className;
