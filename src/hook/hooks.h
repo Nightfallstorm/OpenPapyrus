@@ -3,9 +3,9 @@
 #define USE_REFERENCE_VM false
 
 #if USE_REFERENCE_VM == true
-#include "../reference/BSScript/Internal/VirtualMachine.h"
+#	include "../reference/BSScript/Internal/VirtualMachine.h"
 #else
-#include "../engine/BSScript/Internal/VirtualMachine.h"
+#	include "../engine/BSScript/Internal/VirtualMachine.h"
 #endif
 
 namespace hook
@@ -15,20 +15,20 @@ namespace hook
 		// Replace the original `VirtualMachine` creation with our own
 		static bool thunk(
 #if USE_REFERENCE_VM == true
-		RE::BSTSmartPointer<Source::BSScript::IVirtualMachine>* instance,
+			RE::BSTSmartPointer<Source::BSScript::IVirtualMachine>* instance,
 #else
-		RE::BSTSmartPointer<Engine::BSScript::IVirtualMachine>* instance,
+			RE::BSTSmartPointer<Engine::BSScript::IVirtualMachine>* instance,
 #endif
-			RE::BSScript::IVMSaveLoadInterface** out_saveLoadInterface,
-			RE::BSScript::IVMDebugInterface** out_debugInterface,
-			RE::BSScript::ErrorLogger* a_errorLogger,
-			RE::BSScript::IMemoryPagePolicy* a_memoryPagePolicy,
-			RE::BSScript::IObjectHandlePolicy* a_objectHandlePolicy,
-			RE::BSScript::ObjectBindPolicy* a_objectBindPolicy,
-			RE::BSScript::IFreezeQuery* a_freezeQuery,
+			RE::BSScript::IVMSaveLoadInterface**       out_saveLoadInterface,
+			RE::BSScript::IVMDebugInterface**          out_debugInterface,
+			RE::BSScript::ErrorLogger*                 a_errorLogger,
+			RE::BSScript::IMemoryPagePolicy*           a_memoryPagePolicy,
+			RE::BSScript::IObjectHandlePolicy*         a_objectHandlePolicy,
+			RE::BSScript::ObjectBindPolicy*            a_objectBindPolicy,
+			RE::BSScript::IFreezeQuery*                a_freezeQuery,
 			RE::BSScript::IStackCallbackSaveInterface* a_stackCallbackSaveInterface,
-			RE::BSScript::IProfilePolicy* a_profilePolicy,
-			RE::BSScript::ISavePatcherInterface* a_savePatcherInterface)
+			RE::BSScript::IProfilePolicy*              a_profilePolicy,
+			RE::BSScript::ISavePatcherInterface*       a_savePatcherInterface)
 		{
 			logger::info("Constructing replacement VM");
 #if USE_REFERENCE_VM == true
@@ -40,8 +40,7 @@ namespace hook
 				a_freezeQuery,
 				a_stackCallbackSaveInterface,
 				a_profilePolicy,
-				a_savePatcherInterface
-			);
+				a_savePatcherInterface);
 #else
 			const auto vm = new Engine::BSScript::Internal::VirtualMachine(
 				a_errorLogger,
@@ -51,8 +50,7 @@ namespace hook
 				a_freezeQuery,
 				a_stackCallbackSaveInterface,
 				a_profilePolicy,
-				a_savePatcherInterface
-			);
+				a_savePatcherInterface);
 #endif
 			*instance = RE::BSTSmartPointer(vm);
 
@@ -64,11 +62,20 @@ namespace hook
 
 		static inline REL::Relocation<decltype(thunk)> func;
 
-
 		static void Install()
 		{
 			// TODO: VR validation
-			auto target = REL::Relocation(REL::RelocationID(53108, 53919), REL::VariantOffset(0xB6F, 0xBA5, 0xBA2));
+			REL::Relocation<> target;
+			if (REL::Module::IsVR() || REL::Module::IsSE() || REL::Module::IsAtLeast({ 1, 7, 0, 0 })) {
+				target = REL::Relocation(REL::RelocationID(53108, 53919), REL::VariantOffset(0xB6F, 0xBA5, 0xBA2));
+			} else {
+				// AE, but below AE 1.7. Different offset here
+				target = REL::Relocation(REL::RelocationID(0, 53919), REL::VariantOffset(0x0, 0xB6D, 0x0));
+			}
+
+			// The hook replaces a CALL, so a target that is anything else means the offset is wrong for this game version
+			util::verify_call_instruction(target.address());
+
 			// SkyrimVM::SkyrimVM <- constructor
 			util::write_thunk_call<VirtualMachineCtorHook>(target.address());
 
@@ -90,7 +97,7 @@ namespace hook
 		static inline REL::Relocation<decltype(thunk)> func;
 
 		static constexpr auto idx = 0x1;
-		static void Install()
+		static void           Install()
 		{
 			assert(REL::Module::IsSE());
 			util::write_vfunc<RE::SkyrimScript::Logger, ErrorLoggerHook>();
