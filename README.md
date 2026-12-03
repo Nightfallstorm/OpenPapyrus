@@ -51,5 +51,5 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     as `Game.GetPlayer` or `ObjectReference.GetItemCount`) is parked and gets one such call per `Update`, about one per frame.
     The engine lets workers hand those calls to the update thread while `Update` runs: the update thread opens a window at
     the start of `Update` and serves the handed-over calls at the end of it, for the rest of the update budget. Hundreds of
-    calls per frame are served instead of one per script. Latent natives are not handed over and keep the one-per-frame path.
+    calls per frame are served instead of one per script. Latent natives are handed over too.
     See the [engine README](src/engine/README.md#update-window).

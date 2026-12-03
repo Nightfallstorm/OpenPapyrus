@@ -2386,6 +2386,10 @@ namespace Engine::BSScript::Internal
 
 					case IFunction::CallResult::kInProgress:
 						{
+							// NOTE: Latents can return `kInProgress`, and also theoretically can invoke `ReturnFromLatent`
+						    // while this function call is completing on a separate thread (or even as part of `call` although that shouldn't be viable)
+						    // After returning here from a tasklet, the tasklet must *not* do anything other than cleanly back all the way out and stop the
+						    // current process slice. This is the case today, so it's not a real risk to allow Latents to run within tasklets in the Update window
 							return FunctionCallStatus::kStalled;
 						}
 					case IFunction::CallResult::kFailedRetry:
@@ -3164,9 +3168,8 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::IsUpdateWindowCandidate(const BSTSmartPointer<IFunction>& a_function)
 	{
-		// Natives only (script functions run as tasklets). Latent natives stay on the message queue: a latent can complete inside its own frame (setup failure,
-		// `Utility.Wait(0)`) and would re-push the tasklet while this worker is still unwinding the call. The latent byte reads false on stubs, see NativeFunctionStub
-		return a_function->GetIsNative() && !static_cast<RE::BSScript::NF_util::NativeFunctionBase*>(a_function.get())->GetIsLatent();
+		// Natives only
+		return a_function->GetIsNative();
 	}
 
 	// Only the update thread opens and closes the window, so the head is Closed() here

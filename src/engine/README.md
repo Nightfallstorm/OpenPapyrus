@@ -75,7 +75,7 @@ is a pool of worker threads that run slices as soon as they are queued, independ
 
 **What does not change:** calls to functions that cannot be called from tasklets are still queued and executed by the VM's
 update path, so those still follow the update cadence, except for the calls a worker hands to the update thread while
-`Update` runs (see [Update window](#update-window)); latent natives always take the queue. `vmTasks`, `TasksToJobs` and `UpdateTasklets` are no longer fed and
+`Update` runs (see [Update window](#update-window)). `vmTasks`, `TasksToJobs` and `UpdateTasklets` are no longer fed and
 are empty no-ops (the game still calls them). These are kept as-is in case tasklets enter outside out control (SKSE mod interfering, although unlikely). In those cases, the foreign tasklets will run through the vanilla path once and naturally
 migrate to the engine worker path
 
@@ -222,13 +222,13 @@ can make hundreds per frame (5-10 microseconds per call for the light natives).
   worker, which continues inline as for a tasklet-callable native.
 - **Close.** A request still unserved at close fails with `kFailedRetry`: the worker pops the frame and parks the stack, and
   the next `Update`'s resume phase runs the call on the update path. A push after the close is refused and uses the queue path.
-- **Latent natives** (`Delete`, `AddItem`...) are not handed over. A latent can complete inside its own call and re-push the
-  stack's tasklet while the worker still waits on it. They keep the queue path, one call per `Update`.
 
 The update thread never hands over to itself: `a_callingFromTasklets` is only true on worker threads.
 
-**Limits:** calls handed over before the serving phase wait for it, and messages workers queue during the window (latent
-calls, returns) wait for the next `Update`. A loop of latent calls stays at one per frame. An `Update` with nothing handed over
+**Limits:** calls handed over before the serving phase wait for it, and messages workers queue during the window (returns)
+wait for the next `Update`. Latent natives are handed over like any other: after `kInProgress` the worker backs out without
+touching the stack or tasklet, which is what makes a completion that arrives while the worker unwinds (a plugin callback returning its
+result synchronously, or another thread; the tasklet is re-pushed) safe, so nothing may be added there that touches shared state. An `Update` with nothing handed over
 still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`TaskletExecutionGuard`) while the window is open: a
 worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
 `Update` is not running alongside them.
