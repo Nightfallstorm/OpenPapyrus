@@ -1,7 +1,6 @@
 #pragma once
 #include "IObjectProcessor.h"
 #include "IVirtualMachine.h"
-#include "Internal/LinkedType.h"
 
 namespace Source::BSScript
 {
@@ -57,20 +56,20 @@ namespace Source::BSScript
 		// TODO: Sort by address to keep properly organized
 		void LoadAndLinkClass(BSFixedString& a_className, bool relink);
 
-		bool LinkParentClass(Internal::LinkedType& a_linkedType, BSFixedString& a_parentClassName);
+		bool LinkParentClass(LinkContext& a_linkedType, BSFixedString& a_parentClassName);
 
-		bool ConvertObjectVariables(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
+		bool ConvertObjectVariables(UnlinkedTypes::Object& a_unlinkedObject, LinkContext& a_linkedType);
 
-		bool ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
+		bool ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, LinkContext& a_linkedType);
 
-		bool ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, Internal::LinkedType& a_linkedType);
+		bool ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, LinkContext& a_linkedType);
 
 		// TODO: Should be part of InstructionStream
 		static void ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const NameIndexTable& a_indexTable, BSTScrapHashMap<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName);
 
-		void AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, Internal::LinkedType& a_linkedType) const;
+		void AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, LinkContext& a_linkedType) const;
 
-		bool ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType);
+		bool ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, LinkContext& a_linkedType);
 
 		void ProcessDeferredTypeChecks() const;
 	};

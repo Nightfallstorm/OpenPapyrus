@@ -3,7 +3,6 @@ set(headers ${headers}
 	src/engine/BSScript/IObjectProcessor.h
 	src/engine/BSScript/IVirtualMachine.h
 	src/engine/BSScript/Internal/CodeTasklet.h
-	src/engine/BSScript/Internal/LinkedType.h
 	src/engine/BSScript/Internal/NativeFunctionStub.h
 	src/engine/BSScript/Internal/RawFuncCallQuery.h
 	src/engine/BSScript/Internal/ScriptFunction.h
@@ -20,7 +19,6 @@ set(headers ${headers}
 	src/reference/BSScript/IObjectProcessor.h
 	src/reference/BSScript/IVirtualMachine.h
 	src/reference/BSScript/Internal/CodeTasklet.h
-	src/reference/BSScript/Internal/LinkedType.h
 	src/reference/BSScript/Internal/NativeFunctionStub.h
 	src/reference/BSScript/Internal/RawFuncCallQuery.h
 	src/reference/BSScript/Internal/ScriptFunction.h

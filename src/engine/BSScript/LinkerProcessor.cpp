@@ -1,7 +1,6 @@
 #include "LinkerProcessor.h"
 
 #include "Util.h"
-#include "Internal/LinkedType.h"
 #include "Internal/NativeFunctionStub.h"
 #include "Internal/ScriptFunction.h"
 #include "engine/Stub.h"
@@ -126,7 +125,7 @@ namespace
 		MemoryManager::GetSingleton()->GetThreadScrapHeap()->Deallocate(a_out.slots);
 	}
 
-	void CopyFromLinkedType(BSTSmartPointer<BSScript::ObjectTypeInfo>& a_this, Engine::BSScript::Internal::LinkedType& a_linkedType, BSScript::ErrorLogger* a_errorLogger)
+	void CopyFromLinkedType(BSTSmartPointer<BSScript::ObjectTypeInfo>& a_this, BSScript::LinkContext& a_linkedType, BSScript::ErrorLogger* a_errorLogger)
 	{
 		using namespace RE::BSScript;
 		using namespace Engine::BSScript::Internal;
@@ -155,12 +154,12 @@ namespace
 
 		a_this->docString = a_linkedType.docString;
 		a_this->userFlagCount = userFlagNamesByBitIndex.size();
-		a_this->variableCount = a_linkedType.variableTypeMap.size();
-		a_this->propertyCount = a_linkedType.propertiesMap.size();
-		a_this->staticFunctionCount = a_linkedType.staticFunctionsMap.size();
-		a_this->emptyStateMemberFunctionCount = a_linkedType.memberFunctionsMap.size();
+		a_this->variableCount = a_linkedType.variableMap.size();
+		a_this->propertyCount = a_linkedType.propertyMap.size();
+		a_this->staticFunctionCount = a_linkedType.staticFuncMap.size();
+		a_this->emptyStateMemberFunctionCount = a_linkedType.memberFuncMap.size();
 		a_this->namedStateCount = a_linkedType.stateMap.size();
-		a_this->initialValueCount = a_linkedType.initialValuesMap.size();
+		a_this->initialValueCount = a_linkedType.initialValueMap.size();
 		a_this->autoStateIndex = a_this->namedStateCount; // placeholder; overwritten later by the binary search for a_linkedType->autoStateName
 
 		bool allCountsFit = true;
@@ -175,15 +174,15 @@ namespace
 		};
 
 		checkFits(a_this->userFlagCount == userFlagNamesByBitIndex.size(), "user flag count field");
-		checkFits(a_this->variableCount == a_linkedType.variableTypeMap.size(), "variable count field");
-		checkFits(a_this->propertyCount == a_linkedType.propertiesMap.size(), "property count field");
-		checkFits(a_this->staticFunctionCount == a_linkedType.staticFunctionsMap.size(), "static count field");
-		checkFits(a_this->emptyStateMemberFunctionCount == a_linkedType.memberFunctionsMap.size(), "empty state function count field");
+		checkFits(a_this->variableCount == a_linkedType.variableMap.size(), "variable count field");
+		checkFits(a_this->propertyCount == a_linkedType.propertyMap.size(), "property count field");
+		checkFits(a_this->staticFunctionCount == a_linkedType.staticFuncMap.size(), "static count field");
+		checkFits(a_this->emptyStateMemberFunctionCount == a_linkedType.memberFuncMap.size(), "empty state function count field");
 		checkFits(a_this->namedStateCount == a_linkedType.stateMap.size() && a_this->autoStateIndex == a_this->namedStateCount, "named state count field(s)");
-		checkFits(a_this->initialValueCount == a_linkedType.initialValuesMap.size(), "initial value count field");
+		checkFits(a_this->initialValueCount == a_linkedType.initialValueMap.size(), "initial value count field");
 
 		std::uint32_t variableFlagsUnion = 0;
-		for (auto& [varName, flagsValue] : a_linkedType.variableFlagsMap) {
+		for (auto& [varName, flagsValue] : a_linkedType.variableUserFlagMap) {
 			variableFlagsUnion |= flagsValue;
 		}
 
@@ -203,7 +202,7 @@ namespace
 		totalDataSize += variableFlagsByteSize;
 
 		for (auto& [stateName, stateFunctions] : a_linkedType.stateMap) {
-			const auto stateFunctionCount = stateFunctions.size();
+			const auto stateFunctionCount = stateFunctions->size();
 
 			if (stateFunctionCount > 0x1ff) {
 				FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
@@ -239,7 +238,7 @@ namespace
 			auto* variableInfo = a_this->GetVariableIter(); // i_9
 
 			std::size_t index = 0;
-			for (auto& [varName, varType] : a_linkedType.variableTypeMap) {
+			for (auto& [varName, varType] : a_linkedType.variableMap) {
 				variableInfo[index].name = varName;
 				variableInfo[index].type = varType;
 				++index;
@@ -252,9 +251,9 @@ namespace
 			auto* initialValueInfo = a_this->GetInitialValueIter();
 
 			index = 0;
-			for (auto& [varName, initialArg] : a_linkedType.initialValuesMap) {
+			for (auto& [varName, initialArg] : a_linkedType.initialValueMap) {
 				std::uint32_t variableIndex = 0;
-				if (auto it = a_linkedType.variableSlotMap.find(varName); it != a_linkedType.variableSlotMap.end()) {
+				if (auto it = a_linkedType.variableIndexMap.find(varName); it != a_linkedType.variableIndexMap.end()) {
 					variableIndex = it->second;
 				}
 
@@ -266,7 +265,7 @@ namespace
 			auto* propertyInfo = a_this->GetPropertyIter();
 
 			index = 0;
-			for (auto& [propName, propTypeInfo] : a_linkedType.propertiesMap) {
+			for (auto& [propName, propTypeInfo] : a_linkedType.propertyMap) {
 				propertyInfo[index].name = propName;
 				propertyInfo[index].info = propTypeInfo;
 				++index;
@@ -279,7 +278,7 @@ namespace
 			auto* globalFuncInfo = a_this->GetGlobalFuncIter();
 
 			index = 0;
-			for (auto& [funcName, func] : a_linkedType.staticFunctionsMap) {
+			for (auto& [funcName, func] : a_linkedType.staticFuncMap) {
 				globalFuncInfo[index].func = func;
 				++index;
 			}
@@ -291,7 +290,7 @@ namespace
 			auto* memberFuncInfo = a_this->GetMemberFuncIter();
 
 			index = 0;
-			for (auto& [funcName, func] : a_linkedType.memberFunctionsMap) {
+			for (auto& [funcName, func] : a_linkedType.memberFuncMap) {
 				memberFuncInfo[index].func = func;
 				++index;
 			}
@@ -306,7 +305,7 @@ namespace
 				std::uint64_t bitPos = 0;
 				for (std::uint32_t i = 0; i < a_this->GetNumVariables(); ++i) {
 					std::uint32_t flags = 0;
-					if (auto it = a_linkedType.variableFlagsMap.find(variableInfo[i].name); it != a_linkedType.variableFlagsMap.end()) {
+					if (auto it = a_linkedType.variableUserFlagMap.find(variableInfo[i].name); it != a_linkedType.variableUserFlagMap.end()) {
 						flags = it->second;
 					}
 
@@ -335,7 +334,7 @@ namespace
 
 				BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction> >* stateFunctions = nullptr;
 				if (auto it = a_linkedType.stateMap.find(stateEntry.name); it != a_linkedType.stateMap.end()) {
-					stateFunctions = &it->second;
+					stateFunctions = it->second;
 				}
 
 				const auto funcCount = stateFunctions->size();
@@ -496,7 +495,7 @@ namespace Engine::BSScript
 		                        (relink && linkStatus != ObjectTypeInfo::LinkValidState::kCurrentlyLinking);
 		if (shouldLink) {
 			objectTypeInfo->ReleaseData(true);
-			Internal::LinkedType linkedType{};
+			LinkContext linkedType{};
 			linkedType.valid = false;
 			linkedType.className = a_className;
 			linkedType.userFlags = 0;
@@ -514,7 +513,7 @@ namespace Engine::BSScript
 				linkedType.autoStateName = unlinkedObject->autoStateName;
 				linkedType.userFlagMap.clear();
 				for (const auto& [flag, data] : unlinkedObject->userFlagMap) {
-					linkedType.userFlagMap.emplace(flag, data);
+					linkedType.userFlagMap.emplace(flag, static_cast<std::uint8_t>(data));
 				}
 				// BSScript::LinkerProcessor::ConvertObjectVariables
 				linkedType.valid &= ConvertObjectVariables(*unlinkedObject, linkedType);
@@ -522,7 +521,7 @@ namespace Engine::BSScript
 				// Logic looks to be pre-emptive hashmap reservation, but requires private member access
 				// Probably safe to keep commented out, at cost of some performance during link time
 				// ReverseImpl_14128E90(linkedType.unk16, (unlinkedObject.properties.size() * 2 - unlinkedObject.memberFunctions.free))
-				linkedType.memberFunctionsMap.reserve(unlinkedObject->properties.size());
+				linkedType.memberFuncMap.reserve(unlinkedObject->properties.size());
 
 				linkedType.valid &= ConvertProperties(*unlinkedObject, linkedType);
 
@@ -547,7 +546,7 @@ namespace Engine::BSScript
 	}
 
 	bool LinkerProcessor::LinkParentClass(
-		Internal::LinkedType& a_linkedType,
+		LinkContext& a_linkedType,
 		BSFixedString&        a_parentClassName)
 	{
 		if (a_parentClassName.empty()) {
@@ -603,16 +602,16 @@ namespace Engine::BSScript
 
 	bool LinkerProcessor::ConvertObjectVariables(
 		RE::BSScript::UnlinkedTypes::Object& a_unlinkedObject,
-		Internal::LinkedType&                a_linkedType)
+		LinkContext&                a_linkedType)
 	{
 		bool result = true;
 
 		const uint32_t variableCount = a_unlinkedObject.variables.size();
 		const uint32_t initialValueCount = a_unlinkedObject.initialVariableValues.size();
 
-		a_linkedType.variableTypeMap.reserve(variableCount);
-		a_linkedType.variableFlagsMap.reserve(variableCount);
-		a_linkedType.initialValuesMap.reserve(initialValueCount);
+		a_linkedType.variableMap.reserve(variableCount);
+		a_linkedType.variableUserFlagMap.reserve(variableCount);
+		a_linkedType.initialValueMap.reserve(initialValueCount);
 
 		BSTArray<BSFixedString> declaredNames;
 		declaredNames.reserve(variableCount);
@@ -673,13 +672,13 @@ namespace Engine::BSScript
 				initialValue = RE::BSScript::Variable();
 			}
 
-			a_linkedType.variableTypeMap.emplace(variableName, declaredType);
+			a_linkedType.variableMap.emplace(variableName, declaredType);
 
 			if (variableFlags != 0)
-				a_linkedType.variableFlagsMap.emplace(variableName, variableFlags);
+				a_linkedType.variableUserFlagMap.emplace(variableName, variableFlags);
 
 			if (initialValue.IsType(declaredType) && !initialValue.IsNoneObject())
-				a_linkedType.initialValuesMap.emplace(variableName, initialValue);
+				a_linkedType.initialValueMap.emplace(variableName, initialValue);
 
 			declaredNames.push_back(variableName);
 		}
@@ -688,9 +687,9 @@ namespace Engine::BSScript
 		const auto                      parentValid = parentInfo != nullptr && parentInfo->linkedValid == BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid;
 		const uint32_t                  parentVariableCount = parentValid ? parentInfo->GetVariableCount() : 0;
 
-		a_linkedType.variableSlotMap.reserve(variableCount + parentVariableCount);
+		a_linkedType.variableIndexMap.reserve(variableCount + parentVariableCount);
 		if (parentInfo != nullptr) {
-			PopulateVariableSlotMap(parentInfo, a_linkedType.variableSlotMap, true);
+			PopulateVariableSlotMap(parentInfo, a_linkedType.variableIndexMap, true);
 		}
 
 		auto case_insensitive_less = [](const BSFixedString& a, const BSFixedString& b) {
@@ -704,7 +703,7 @@ namespace Engine::BSScript
 
 		const auto nextSlot = parentVariableCount;
 		for (uint32_t i = 0; i < declaredNames.size(); i++) {
-			a_linkedType.variableSlotMap.insert_or_assign(declaredNames[i], nextSlot + i);
+			a_linkedType.variableIndexMap.insert_or_assign(declaredNames[i], nextSlot + i);
 		}
 
 		return result;
@@ -793,9 +792,9 @@ namespace Engine::BSScript
 		return true;
 	}
 
-	bool LinkerProcessor::ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType)
+	bool LinkerProcessor::ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, LinkContext& a_linkedType)
 	{
-		a_linkedType.staticFunctionsMap.reserve(a_unlinkedObject.staticFunctions.size());
+		a_linkedType.staticFuncMap.reserve(a_unlinkedObject.staticFunctions.size());
 
 		bool result = true;
 
@@ -823,14 +822,14 @@ namespace Engine::BSScript
 				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Unable to link types associated with static function "%s" on object "%s".)", fnName.c_str(), a_unlinkedObject.className.c_str());
 				result = false;
 			} else if (result) {
-				a_linkedType.staticFunctionsMap.emplace(fnName, convertedFunction);
+				a_linkedType.staticFuncMap.emplace(fnName, convertedFunction);
 			}
 		}
 
 		return result;
 	}
 
-	bool LinkerProcessor::ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, Internal::LinkedType& a_linkedType)
+	bool LinkerProcessor::ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, LinkContext& a_linkedType)
 	{
 		bool                                                     result = true;
 		BSTScrapHashMap<BSFixedString, UnlinkedTypes::Function*> stateFunctions;
@@ -853,9 +852,12 @@ namespace Engine::BSScript
 
 				auto linked = a_linkedType.stateMap.find(a_stateName);
 				if (linked == a_linkedType.stateMap.end()) {
-					linked = a_linkedType.stateMap.emplace(a_stateName, StateFunctionMap{}).first;
+					static_assert(sizeof(StateFunctionMap) == 0x30);
+					auto mapData = MemoryManager::GetSingleton()->GetThreadScrapHeap()->Allocate(sizeof(StateFunctionMap), 0x8);
+					auto stateMapFunction = new (mapData) StateFunctionMap();
+					linked = a_linkedType.stateMap.emplace(a_stateName, stateMapFunction).first;
 				}
-				linked->second.reserve(stateFunctions.size());
+				linked->second->reserve(stateFunctions.size());
 			}
 		}
 
@@ -871,7 +873,7 @@ namespace Engine::BSScript
 				auto                       typeFunctor = LinkerConvertTypeFunctor(this);
 
 				const bool converted = ConvertFunction(function, a_unlinkedObject.fileName, a_unlinkedObject.className, a_stateName, fnName,
-					&a_linkedType.variableSlotMap, &typeFunctor,
+					&a_linkedType.variableIndexMap, &typeFunctor,
 					FindFunctionDebugLines(a_unlinkedObject, a_stateName, fnName, function),
 					errorHandler, convertedFunction);
 
@@ -1010,7 +1012,7 @@ namespace Engine::BSScript
 		a_this.memberVarBitCount = a_variableSlotMap ? bitsFor(maxMemberIdx) : 0;
 	}
 
-	void LinkerProcessor::AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, Internal::LinkedType& a_linkedType) const
+	void LinkerProcessor::AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, LinkContext& a_linkedType) const
 	{
 		using FunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction> >;
 
@@ -1024,14 +1026,14 @@ namespace Engine::BSScript
 
 		FunctionMap* targetMap = nullptr;
 		if (stateName.empty()) {
-			targetMap = &a_linkedType.memberFunctionsMap;
+			targetMap = &a_linkedType.memberFuncMap;
 		} else {
 			const auto stateIt = a_linkedType.stateMap.find(stateName);
 			if (stateIt == a_linkedType.stateMap.end()) {
 				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kWarning, R"(Warning: Function "%s" has no state "%s" in object "%s".)", fnName.c_str(), stateName.c_str(), className.c_str());
 				return;
 			}
-			targetMap = &stateIt->second;
+			targetMap = stateIt->second;
 		}
 
 		// Strong ref so the replacing insert below can't free it while we still use it (original bumps the refcount by hand)
@@ -1058,9 +1060,9 @@ namespace Engine::BSScript
 		targetMap->insert_or_assign(fnName, a_function);
 	}
 
-	bool LinkerProcessor::ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, Internal::LinkedType& a_linkedType) // sub_1412896E0
+	bool LinkerProcessor::ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, LinkContext& a_linkedType) // sub_1412896E0
 	{
-		a_linkedType.propertiesMap.reserve(a_unlinkedObject.properties.size());
+		a_linkedType.propertyMap.reserve(a_unlinkedObject.properties.size());
 
 		bool                 result = true;
 		const BSFixedString& className = a_unlinkedObject.className;
@@ -1083,15 +1085,15 @@ namespace Engine::BSScript
 			if (!property->autoVarName.empty()) {
 				const BSFixedString& varName = property->autoVarName;
 
-				const auto slotIt = a_linkedType.variableSlotMap.find(varName);
-				if (slotIt == a_linkedType.variableSlotMap.end()) {
+				const auto slotIt = a_linkedType.variableIndexMap.find(varName);
+				if (slotIt == a_linkedType.variableIndexMap.end()) {
 					FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Auto Property "%s" on object "%s" uses variable "%s" which does not exist.)", propName.c_str(), className.c_str(), varName.c_str());
 					result = false;
 				} else {
 					autoVarIndex = static_cast<std::int32_t>(slotIt->second); // set even if the type lookup below fails
 
-					const auto typeIt = a_linkedType.variableTypeMap.find(varName);
-					if (typeIt == a_linkedType.variableTypeMap.end()) {
+					const auto typeIt = a_linkedType.variableMap.find(varName);
+					if (typeIt == a_linkedType.variableMap.end()) {
 						FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kError, R"(Error: Auto Property "%s" on object "%s" uses variable "%s" which does not exist.)", propName.c_str(), className.c_str(), varName.c_str());
 						result = false;
 					} else if (propType != typeIt->second) {
@@ -1111,7 +1113,7 @@ namespace Engine::BSScript
 				auto typeFunctor = LinkerConvertTypeFunctor(this);
 				result = ConvertFunction(
 					property->readHandler, a_unlinkedObject.fileName, className, "", propName,
-					&a_linkedType.variableSlotMap, &typeFunctor,
+					&a_linkedType.variableIndexMap, &typeFunctor,
 					FindFunctionDebugLines(a_unlinkedObject, "", propName, property->readHandler),
 					errorHandler, getter);
 			}
@@ -1120,7 +1122,7 @@ namespace Engine::BSScript
 				auto typeFunctor = LinkerConvertTypeFunctor(this);
 				result = ConvertFunction(
 					property->writeHandler, a_unlinkedObject.fileName, className, "", propName,
-					&a_linkedType.variableSlotMap, &typeFunctor,
+					&a_linkedType.variableIndexMap, &typeFunctor,
 					FindFunctionDebugLines(a_unlinkedObject, "", propName, property->writeHandler),
 					errorHandler, setter);
 			}
@@ -1142,7 +1144,7 @@ namespace Engine::BSScript
 				info.setFunction = setter;
 			}
 
-			a_linkedType.propertiesMap.emplace(propName, info);
+			a_linkedType.propertyMap.emplace(propName, info);
 		}
 
 		return result;
