@@ -780,8 +780,24 @@ namespace Engine::BSScript
 		}
 
 		if (resolvedType && resolvedType->linkedValid == ObjectTypeInfo::LinkValidState::kLinkedInvalid) {
-			a_outType = TypeInfo{};
-			return false;
+			// DIVERGENCE: An invalid type here is *not* consistent and is caught under specific circumstances for mods:
+			/*
+			 * - Two+ different scripts references a type as a variable
+			 * - That type is missing
+			 * - Script A loads first. With the type missing, it passes through normally
+			 * - That missing type is loaded later, fails and marked invalid. Script A retains the now empty & invalid type
+			 * - Script B loads sometime after, sees the type is invalid here, and marks the entirety of B invalid
+			 * - Whether script A completely breaks, or B, comes down entirely to which one loads first. In the case of a heavily modded playthrough
+			 * it could be whichever script becomes relevant first
+			 *
+			 * This time, instead of failing script B and marking it completely invalid/empty, we let it fallthrough and keep the invalid type.
+			 * This means script A and script B *will* behave the same, being marked valid, hold full function and variable logic. Both scripts will gracefully error
+			 * as they reference the invalid type, while the rest of the logic will function normally
+			*/
+
+			// Let the invalid type fall through to be created as normal
+			//a_outType = TypeInfo{};
+			//return false;
 		}
 
 		auto typePtr = static_cast<std::uintptr_t>(resolvedType->GetRawType());

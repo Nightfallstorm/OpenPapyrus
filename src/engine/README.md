@@ -232,3 +232,27 @@ result synchronously, or another thread; the tasklet is re-pushed) safe, so noth
 still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`TaskletExecutionGuard`) while the window is open: a
 worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
 `Update` is not running alongside them.
+
+### Missing type references
+
+Code: `ConvertVariableType` in [`LinkerProcessor.cpp`](BSScript/LinkerProcessor.cpp).
+
+**Vanilla:** the first script that references a class which cannot be loaded (a framework mod that is not installed,
+say) creates an empty type entry for it and queues it for linking. A script that links before that entry is processed keeps
+a pointer to it. When the entry is processed the load fails and the entry is marked invalid in place, so the script stays
+valid and keeps running: variables of that type hold `None`, a cast to it quietly gives `None`, and the rest of its logic
+is unaffected. A script that links *after* the entry is invalid hits a check in `ConvertVariableType` that fails the
+conversion, and any failed conversion (a function's return, parameter or local type, a variable, a property) marks the
+whole script invalid: all its functions, variables and properties are lost, not only the ones that mention the type. Which of
+the two scripts survives comes down to which one loads first.
+
+**Engine:** the check is removed. A script that references an already invalid type gets the same type the earlier script
+holds, links as valid and keeps all its functions, variables and properties. Both scripts behave identically: variables of
+the type hold `None`, casts to it give `None` without an error, a method call on such a variable gives the usual "Cannot call
+on a None object" error, and a static call to the type logs "Static function ... not found" and returns `None`. Only the
+logic that uses the missing type fails, and it fails gracefully.
+
+**Limits:** a script that extends a missing type is still marked invalid, because it cannot exist without its parent. The
+"Unable to link type of ..." errors for variables, properties and function types no longer appear for this case. Scripts that
+vanilla would have silently disabled now load and run, so their errors show up where they use the missing type instead of at
+link time. The missing class itself is still logged once when it is processed.

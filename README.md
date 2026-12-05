@@ -53,3 +53,9 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     the start of `Update` and serves the handed-over calls at the end of it, for the rest of the update budget. Hundreds of
     calls per frame are served instead of one per script. Latent natives are handed over too.
     See the [engine README](src/engine/README.md#update-window).
+- **Missing type references.** In vanilla, a script that uses a type from a mod that is not installed (an optional framework,
+    for example) survives or dies depending on load order: a script linked before the missing type is processed keeps working
+    and simply holds `None`, but a script linked after it is marked invalid completely, losing all its functions, variables and
+    properties. The engine lets the later script link too, with the same invalid type the earlier one holds, so both behave the
+    same and only the logic that touches the missing type errors. See the
+    [engine README](src/engine/README.md#missing-type-references).
