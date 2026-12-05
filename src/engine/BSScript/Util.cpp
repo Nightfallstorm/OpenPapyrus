@@ -508,4 +508,44 @@ namespace Engine::BSScript
 			}
 		}
 	}
+
+	std::string ConvertFunctionToString(const RE::BSScript::IFunction* function)
+	{
+		std::string params;
+		for (std::uint32_t i = 0; i < function->GetParamCount(); i++) {
+			RE::BSFixedString name;
+			RE::BSScript::TypeInfo type;
+			function->GetParam(i, name, type);
+			params += type.TypeAsString() + " " + name.c_str();
+			if ((i + 1) < function->GetParamCount()) {
+				params += ',';
+			}
+		}
+		std::string result = std::format(
+			"{}.{}({})",
+			function->GetObjectTypeName().c_str(),
+			function->GetName().c_str(), params);
+
+		return result;
+	}
+
+	std::string ConvertArgsToTypesAsString(RE::BSScrapArray<RE::BSScript::Variable>& a_varArray)
+	{
+		std::string types = "(";
+		for (std::uint32_t i = 0; i < a_varArray.size(); i++) {
+			if (auto& variable = a_varArray.data()[i]; variable.IsObject() && variable.GetObject() && variable.GetObject().get()) {
+				types += variable.GetObject()->type->GetName();
+			} else if (variable.IsObjectArray() && variable.GetArray() && variable.GetArray().get()) {
+				types += variable.GetArray()->type_info().TypeAsString();
+			} else {
+				types += variable.GetType().TypeAsString();
+			}
+			if ((i + 1) < a_varArray.size()) {
+				types += ',';
+			}
+		}
+		types += ')';
+
+		return types;
+	}
 }

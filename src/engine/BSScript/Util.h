@@ -38,4 +38,8 @@ namespace Engine::BSScript
 
 	// Stack::PrintStackTrace (ID 97753)
 	void PrintStackTrace(RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger* a_logger);
+
+	std::string ConvertFunctionToString(const RE::BSScript::IFunction* function);
+
+	std::string ConvertArgsToTypesAsString(RE::BSScrapArray<RE::BSScript::Variable>& a_varArray);
 }

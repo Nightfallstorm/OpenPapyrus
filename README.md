@@ -59,3 +59,8 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     properties. The engine lets the later script link too, with the same invalid type the earlier one holds, so both behave the
     same and only the logic that touches the missing type errors. See the
     [engine README](src/engine/README.md#missing-type-references).
+- **Argument validation message.** In vanilla, a call whose arguments do not match the function's signature logs a bare
+    "Incorrect number of arguments passed. Expected N, got M." or one "Type mismatch for argument N." line with nothing 
+    saying which function was called or what was passed. The engine logs one error per failed call that names the
+    function with its full signature and lists the argument types it received. See the
+    [engine README](src/engine/README.md#argument-validation-message).

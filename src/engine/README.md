@@ -256,3 +256,25 @@ logic that uses the missing type fails, and it fails gracefully.
 "Unable to link type of ..." errors for variables, properties and function types no longer appear for this case. Scripts that
 vanilla would have silently disabled now load and run, so their errors show up where they use the missing type instead of at
 link time. The missing class itself is still logged once when it is processed.
+
+### Argument validation message
+
+Code: `ValidateSignatureAndFixupNones` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp), helpers
+`ConvertFunctionToString` and `ConvertArgsToTypesAsString` in [`Util.cpp`](BSScript/Util.cpp).
+
+**Vanilla:** a call whose arguments are rejected logs a stack error that does not name the function: "Incorrect number of
+arguments passed. Expected N, got M." for a count mismatch, or "Type mismatch for argument N.".
+
+**Engine:** the validation itself is unchanged (same checks, same result). The error is reported with proper function name
+and expected/differ types, to make the error more clear
+
+```
+Function <Class>.<Name>(<type> <param>,<type> <param>) received incompatible args. Received arg types (<type>,<type>)
+```
+
+For object arguments the type is the script type of the object actually passed (a null object shows the type it was
+converted to), for arrays the array type, otherwise the variable type.
+
+**Limits:** the "Passing NONE to non-object argument N." warning is unchanged and is still logged per argument as it is
+found. The received types are read when validation exits, so a `None` argument that was already converted to a typed `None`
+for an object parameter is listed as that parameter's type.

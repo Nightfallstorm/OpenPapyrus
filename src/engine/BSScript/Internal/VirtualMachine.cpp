@@ -65,17 +65,31 @@ namespace
 	*/
 	bool ValidateSignatureAndFixupNones(const BSTSmartPointer<IFunction>& a_func, BSScrapArray<Variable>& a_args, ErrorLogger* a_errorLogger, const BSTSmartPointer<Stack>& a_stack)
 	{
+		bool validArgs = true;
+		// DIVERGENCE: Use a scope exit block to report invalid args
+		const stl::scope_exit logError{ [&] {
+			if (validArgs) {
+				return;
+			}
+
+			Engine::BSScript::FormatAndPostError(
+				a_errorLogger,
+				a_stack.get(),
+				ErrorLogger::Severity::kError,
+				"Function %s received incompatible args. Received arg types %s",
+				Engine::BSScript::ConvertFunctionToString(a_func.get()).c_str(),
+				Engine::BSScript::ConvertArgsToTypesAsString(a_args).c_str());
+		} };
+
 		Engine::TLSTaskFlagGuard guard(Engine::TLSTaskFlagGuard::unk14);
 
 		const auto expected = a_func->GetParamCount();
 		const auto actual = a_args.size();
 
 		if (expected != actual) {
-			Engine::BSScript::FormatAndPostError(a_errorLogger, a_stack.get(), ErrorLogger::Severity::kError, "Incorrect number of arguments passed. Expected %u, got %u. ", expected, actual);
+			validArgs = false;
 			return false;
 		}
-
-		bool validArgs = true;
 
 		for (std::uint32_t i = 0; i < expected; ++i) {
 			BSFixedString paramName;
@@ -89,8 +103,6 @@ namespace
 			}
 
 			if (!arg.IsNoneObject()) {
-				// "rax_7 == 0" case, after the array/bit-trick normalization
-				Engine::BSScript::FormatAndPostError(a_errorLogger, a_stack.get(), ErrorLogger::Severity::kError, "Type mismatch for argument %u. ", i + 1);
 				validArgs = false;
 			} else if (paramType.GetUnmangledRawType() == TypeInfo::RawType::kObject) {
 				a_args[i] = Variable(paramType);
@@ -2387,9 +2399,9 @@ namespace Engine::BSScript::Internal
 					case IFunction::CallResult::kInProgress:
 						{
 							// NOTE: Latents can return `kInProgress`, and also theoretically can invoke `ReturnFromLatent`
-						    // while this function call is completing on a separate thread (or even as part of `call` although that shouldn't be viable)
-						    // After returning here from a tasklet, the tasklet must *not* do anything other than cleanly back all the way out and stop the
-						    // current process slice. This is the case today, so it's not a real risk to allow Latents to run within tasklets in the Update window
+							// while this function call is completing on a separate thread (or even as part of `call` although that shouldn't be viable)
+							// After returning here from a tasklet, the tasklet must *not* do anything other than cleanly back all the way out and stop the
+							// current process slice. This is the case today, so it's not a real risk to allow Latents to run within tasklets in the Update window
 							return FunctionCallStatus::kStalled;
 						}
 					case IFunction::CallResult::kFailedRetry:
