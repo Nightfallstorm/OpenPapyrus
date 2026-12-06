@@ -296,3 +296,46 @@ would make the original believe it is the clone and run the clone's branch.
 **Limits:** a stack restored from a save with ID 0 can still exist, but it is never a clone (clones are created through
 `CreateStack`). The IDs of stacks created after a reset are shifted by one compared with vanilla; nothing stores or relies on
 specific IDs other than the save, which records whatever IDs exist.
+
+### VR playroom parking
+
+**VR builds only** (`ENABLE_SKYRIM_VR`). Code: `VR::IsPlayroomActive` / `ResetPlayroomEntered` in [`VRPlayroom.cpp`](VRPlayroom.cpp),
+the gate at the top of `AttemptFunctionCall` and the stack count in `ProcessResumeQueue` in
+[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp), and `kWaitingPlayroomVR` / `waitingPlayroomVRStacks` in
+[`SuspendedStackManager`](Stack/Suspension/SuspendedStackManager.cpp). The hook that resets the state is in
+[`hooks.h`](../hook/hooks.h) (`ReturnToMainMenuHook`).
+
+**Vanilla:** with `bLoadVRPlayroom` enabled, the player is loaded into the VR Playroom, a real world/session that can be
+navigated before the real game session loads. Mod scripts cannot tell it apart from the real session and run as if it was,
+which subtly breaks them.
+
+**Engine:** while the playroom is active, every script that is not part of the playroom is parked.
+- **Active state** (`IsPlayroomActive`): not active when `bLoadVRPlayroom` is off. Otherwise active from the moment the game
+  starts (and again after returning to the main menu) until the playroom has been entered *and* the player has left it. The
+  entered state is tracked because quests, including the playroom quest, start before the game flags that the player is in the
+  playroom. `ReturnToMainMenuHook` resets the entered state when the game returns to the main menu.
+- **The gate:** `AttemptFunctionCall` checks it right after the call depth cap. A stack is a playroom stack when any frame's
+  owning function belongs to a type whose name contains `vrplayroom` (case-insensitive). A stack with no frame yet is judged by
+  the script type in its call query. Everything else gets `state = kRetryCall` and is parked with `SuspendReason::kWaitingPlayroomVR`
+  (`FunctionCallStatus::kStalled`).
+- **Parking:** the parked stacks sit in their own queue in `SuspendedStackManager` (counted in the suspended stack total).
+- **Unparking:** once the playroom is no longer active, each `SuspendedStackManager::Update` resumes up to 100 of them
+  (`AttemptStackResume` retries the call, which now passes the gate). If the playroom becomes active again, they park again.
+- **Counts and saves:** while the playroom is active, `ProcessResumeQueue` reports 0 suspended stacks, so the large-suspended-stacks
+  warning and its stack dump are not triggered by the intentional parking. `ExtractAllSuspendedStacks` includes the playroom queue,
+  so `DropAllRunningData` and `PrepareForSave` handle these stacks like any other parked stack.
+
+**Limits:**
+- Only function calls are gated. A stack that is already running continues until its next call, and completions of latent
+  natives still return normally.
+- The match is by script type name only. A playroom script that does not contain `vrplayroom` in its type name is parked too, and a
+  mod script that does contain it is let through.
+- Parked stacks stay alive for as long as the playroom is active (events keep creating new ones, each holding its frames) and
+  while any are parked, calls and returns take the slower `OnObjectFree` path because the suspended count is not 0.
+- If `bLoadVRPlayroom` is on but the playroom is never entered, non-playroom scripts stay parked until it is.
+- Stacks that resume after the playroom ends are expected to be dropped by the reload of the real world, which has not been
+  verified yet. The unpark rate is 100 stacks per `Update`.
+- `hasEnteredPlayroom` is a plain `bool` shared between threads, and the two game addresses (`isInPlayroom`, `bLoadVRPlayroom`)
+  and the hook target are fixed VR offsets.
+- Not exercised in a run yet.
+

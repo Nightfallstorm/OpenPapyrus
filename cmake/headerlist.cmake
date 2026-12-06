@@ -15,6 +15,7 @@ set(headers ${headers}
 	src/engine/TLSTaskFlagGuard.h
 	src/engine/Tasklet/TaskletManager.h
 	src/engine/Tasklet/TaskletUpdateWindow.h
+	src/engine/VRPlayroom.h
 	src/hook/hooks.h
 	src/reference/BSScript/IObjectProcessor.h
 	src/reference/BSScript/IVirtualMachine.h

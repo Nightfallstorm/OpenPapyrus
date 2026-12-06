@@ -37,7 +37,10 @@ enum class SuspendReason
 {
 	kObjectInit,  // The object in the details is not initialized yet. Wakes when it is initialized and its lock is free
 	kObjectFree,  // Another stack holds the lock of the object in the details. Wakes when that lock is free
-	kOther        // Nothing to key on. Retried every `Update` like vanilla
+#ifdef ENABLE_SKYRIM_VR
+	kWaitingPlayroomVR,  // VR-only. Player is in the playroom, and this stack is not a vrplayroom script
+#endif
+	kOther  // Nothing to key on. Retried every `Update` like vanilla
 };
 
 class SuspendedStackManager
@@ -102,5 +105,8 @@ private:
 	std::unordered_map<BSTSmartPointer<Object>, std::queue<Internal::SuspendedStack>> objectInitStacks;     // Stacks waiting for an object to finish initializing
 	std::unordered_map<BSTSmartPointer<Object>, std::queue<Internal::SuspendedStack>> objectWaitingStacks;  // Stacks waiting for another stack to release an object lock
 	std::queue<Internal::SuspendedStack>                                              miscellaneousStacks;  // Stacks waiting for non-object reasons (failed retry or out of memory)
-	std::atomic<uint32_t>                                                             totalSuspendedStacks{ 0 };
+#ifdef ENABLE_SKYRIM_VR
+	std::queue<Internal::SuspendedStack> waitingPlayroomVRStacks;  // Stacks paused during the VR Playroom
+#endif
+	std::atomic<uint32_t> totalSuspendedStacks{ 0 };
 };

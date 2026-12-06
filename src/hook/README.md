@@ -47,6 +47,12 @@ the queue destructor returns every node to the pool before it dies (not exercise
   the queue instead of failing. Functors that ask to be requeued still allocate from the write queue's pool each frame.
 - The old 512-entry pools stay in `SkyrimVM` unused.
 
+## VR hooks
+
+`ReturnToMainMenuHook` (VR builds only, `ENABLE_SKYRIM_VR`) wraps the call the game makes when it returns to the main menu and
+resets the VR Playroom's "has been entered" state first, so the playroom parking starts again for the next session. See
+[VR playroom parking](../engine/README.md#vr-playroom-parking).
+
 ## Future hooks
 
 Not all of Papyrus lives inside the virtual machine. Other parts of the Papyrus logic that sit outside it may need their own

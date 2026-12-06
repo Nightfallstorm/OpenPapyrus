@@ -1,6 +1,7 @@
 #pragma once
 
 #define USE_REFERENCE_VM false
+#include "engine/VRPlayroom.h"
 
 #if USE_REFERENCE_VM == true
 #	include "../reference/BSScript/Internal/VirtualMachine.h"
@@ -111,6 +112,29 @@ namespace hook
 
 		}
 	};
+
+#ifdef ENABLE_SKYRIM_VR
+	struct ReturnToMainMenuHook
+	{
+		static std::uint64_t thunk(std::uint64_t unk0, std::uint64_t unk1, std::uint64_t unk2, std::uint64_t unk3)
+		{
+			VR::ResetPlayroomEntered(); // reset hasEnteredPlayroom since we are returning to main menu
+			return func(unk0, unk1, unk2, unk3);
+		}
+
+		static inline REL::Relocation<decltype(thunk)> func;
+
+		static void Install()
+		{
+			const REL::Relocation target{ RELOCATION_ID(52368, 0x0), REL::Offset(0x38) };
+
+			util::write_thunk_call<ReturnToMainMenuHook>(target.address());
+
+			logger::info("VRPlayroomScriptDisableMainMenuCallback hooked at address {:x}", target.address());
+			logger::info("VRPlayroomScriptDisableMainMenuCallback hooked at offset {:X}", target.offset());
+		}
+	};
+#endif
 
 	// Intercept internal error logger to keep in our own logs
 	// TODO: Temporary hook for debugging

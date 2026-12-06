@@ -48,6 +48,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	hook::VirtualMachineCtorHook::Install();
 	hook::SkyrimVMCtorHook::Install();
 	hook::ErrorLoggerHook::Install();
+#ifdef ENABLE_SKYRIM_VR
+	hook::ReturnToMainMenuHook::Install();
+#endif
+
 
 	auto messaging = SKSE::GetMessagingInterface();
 	messaging->RegisterListener(MessageHandler);

@@ -9,6 +9,9 @@
 #include "engine/BSScript/Util.h"
 #include "engine/Stack/Memory/SlabMemoryPagePolicy.h"
 #include "engine/TLSTaskFlagGuard.h"
+#include "engine/VRPlayroom.h"
+
+#include "SKSE/Impl/Util.h"
 
 #undef GetObject  // For BSScript::Variable::GetObject
 namespace
@@ -221,6 +224,32 @@ namespace
 		if (a_object.remainingPropsToInit != 0) {
 			a_object.remainingPropsToInit -= 1;
 		}
+	}
+
+	[[maybe_unused]] bool IsVRPlayroomQuestInStack(const BSTSmartPointer<Stack>& a_stack, const RE::BSTSmartPointer<Internal::IFuncCallQuery>& a_funcCallQuery)
+	{
+		StackFrame* stackFrame = a_stack->top;
+		if (stackFrame == nullptr && a_funcCallQuery != nullptr) {
+			Internal::IFuncCallQuery::CallType  ignore;
+			RE::BSTSmartPointer<ObjectTypeInfo> scriptInfo;
+			Variable                            ignore2;
+			RE::BSScrapArray<Variable>          ignore3;
+			RE::BSFixedString                   ignore1;
+			a_funcCallQuery->GetFunctionCallInfo(ignore, scriptInfo, ignore1, ignore2, ignore3);
+			if (scriptInfo && scriptInfo.get() && stl::string::icontains(scriptInfo->GetName(), "vrplayroom")) {
+				return true;  // function query is for VRPlayroom stuff, but a stackframe may not have been created yet, let it through
+			}
+			return false;
+		}
+		while (stackFrame != nullptr) {  // Loop through all frames in the stack
+			if (stackFrame->owningFunction && stackFrame->owningFunction.get()) {
+				if (stl::string::icontains(std::string(stackFrame->owningFunction->GetObjectTypeName().c_str()), "vrplayroom")) {
+					return true;
+				}
+			}
+			stackFrame = stackFrame->previousFrame;
+		}
+		return false;
 	}
 }
 
@@ -2222,6 +2251,20 @@ namespace Engine::BSScript::Internal
 			return failCall();
 		}
 
+#ifdef ENABLE_SKYRIM_VR
+		// DIVERGENCE: Non-playroom scripts do not get to run while the VRPlayroom is loaded
+		// Many mods run as-if the playroom is the actual game world/session, which causes subtle breakages
+		// Those scripts stay paused while the player is in the playroom
+		if (VR::IsPlayroomActive()) {
+			if (!IsVRPlayroomQuestInStack(a_stack, a_query)) {
+				// Non-playroom script. Keep it parked
+				a_stack->state = Stack::State::kRetryCall;
+				SuspendStack(a_stack, a_query, { .reason = SuspendReason::kWaitingPlayroomVR });
+				return FunctionCallStatus::kStalled;
+			}
+		}
+#endif
+
 		// Check 1: No call information
 		if (a_query == nullptr || !a_query->GetFunctionCallInfo(callType, objectTypeInfo, fnName, functionSelf, args)) {
 			FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to obtain function call information - returning None");
@@ -2660,6 +2703,14 @@ namespace Engine::BSScript::Internal
 			BSSpinLockGuard guard(suspendQueueLock);
 			// DIVERGENCE: Suspended stack manager should be included in this stack count
 			a_suspendedStacksCount = stacksToSuspendOverflow->size() + stacksToSuspend->size() + stacksToResume->size() + stacksToResumeOverflow->size() + suspendedStackManager.GetCurrentSuspendedStackCount();
+
+#ifdef ENABLE_SKYRIM_VR
+			// DIVERGENCE: While in the playroom, non-playroom stacks intentionally park and pause. SuspendedStackCount is `0` to prevent stack dumping or other "large suspended stacks" logic,
+			// as the parking is intentional
+			if (VR::IsPlayroomActive()) {
+				a_suspendedStacksCount = 0;
+			}
+#endif
 
 			const auto currentStacksToResume = stacksToSuspend;
 			const auto currentStacksToResumeOverFlow = stacksToSuspendOverflow;

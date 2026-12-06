@@ -4,6 +4,7 @@
 #include "RE/O/Object.h"
 #include "RE/S/Stack.h"
 #include "engine/BSScript/Internal/VirtualMachine.h"
+#include "engine/VRPlayroom.h"
 
 namespace
 {
@@ -61,6 +62,13 @@ void SuspendedStackManager::SuspendStack(const Internal::SuspendedStack& a_stack
 			}
 			break;
 		}
+#ifdef ENABLE_SKYRIM_VR
+	case SuspendReason::kWaitingPlayroomVR:
+		{
+			waitingPlayroomVRStacks.push(a_stack);
+			break;
+		}
+#endif
 	case SuspendReason::kOther:  // Fall through
 	default:
 		{
@@ -165,13 +173,27 @@ void SuspendedStackManager::Update(bool a_callingFromTasklets)
 
 		// Without budget checks, this gets a hard cap to prevent `Update` spikes
 		static constexpr auto MAX_MISCELLANEOUS_STACKS_TO_TRY = 100;
-		auto stacksPopped = 0;
+		auto                  stacksPopped = 0;
 		while (!miscellaneousStacks.empty() && stacksPopped < MAX_MISCELLANEOUS_STACKS_TO_TRY) {
 			stacksToResume.push_back(miscellaneousStacks.front());
 			miscellaneousStacks.pop();
 			--totalSuspendedStacks;
 			stacksPopped++;
 		}
+
+#ifdef ENABLE_SKYRIM_VR
+		{
+			if (!VR::IsPlayroomActive()) {
+				auto stacksPopped = 0;
+				while (!waitingPlayroomVRStacks.empty() && stacksPopped < MAX_MISCELLANEOUS_STACKS_TO_TRY) {
+					stacksToResume.push_back(waitingPlayroomVRStacks.front());
+					waitingPlayroomVRStacks.pop();
+					--totalSuspendedStacks;
+					stacksPopped++;
+				}
+			}
+		}
+#endif
 	}
 
 	for (auto& suspendedStack : stacksToResume) {
@@ -208,6 +230,14 @@ std::vector<Internal::SuspendedStack> SuspendedStackManager::ExtractAllSuspended
 			--totalSuspendedStacks;
 		}
 		miscellaneousStacks = {};
+
+#ifdef ENABLE_SKYRIM_VR
+		while (!waitingPlayroomVRStacks.empty()) {
+			allSuspendedStacks.push_back(waitingPlayroomVRStacks.front());
+			waitingPlayroomVRStacks.pop();
+			--totalSuspendedStacks;
+		}
+#endif
 	}
 	return allSuspendedStacks;
 }

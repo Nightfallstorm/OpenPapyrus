@@ -72,3 +72,7 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     only 512 entries, with no overflow. When more than 512 are pending in a frame, the push fails, so a latent call such as
     `RemoveItem` logs "did not successfully start" and aborts. The hook gives each of the four queues its own pool of 16,384
     entries (256 KiB each, 1 MiB in total). See the [hook README](src/hook/README.md#delayed-call-pools).
+- **VR Playroom parking (VR only).** In vanilla VR, with `bLoadVRPlayroom` enabled, the player starts in the VR Playroom, a real
+    session that can be navigated before the real game loads, and mod scripts treat it as the real game, which subtly breaks
+    them. The engine parks every script that is not part of the playroom for as long as the playroom is active, and resumes them
+    when it is not. See the [engine README](src/engine/README.md#vr-playroom-parking).
