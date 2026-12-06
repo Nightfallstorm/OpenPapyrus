@@ -46,6 +46,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	logger::info("DLL initialized");
 	// TODO: Proper hooks setup
 	hook::VirtualMachineCtorHook::Install();
+	hook::SkyrimVMCtorHook::Install();
 	hook::ErrorLoggerHook::Install();
 
 	auto messaging = SKSE::GetMessagingInterface();

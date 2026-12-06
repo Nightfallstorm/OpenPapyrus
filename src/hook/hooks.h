@@ -84,6 +84,34 @@ namespace hook
 		}
 	};
 
+	struct SkyrimVMCtorHook
+	{
+		static SkyrimVM* thunk(SkyrimVM* a_skyrimVM);
+		static inline REL::Relocation<decltype(thunk)> func;
+
+		static void Install()
+		{
+			{
+				const auto target = REL::Relocation(REL::RelocationID(35593, 36601), REL::VariantOffset(0x4D3, 0x5E9, 0x4F5));
+				util::verify_call_instruction(target.address());
+				util::write_thunk_call<SkyrimVMCtorHook>(target.address());
+
+				logger::info("SkyrimVMCtorHook hooked at address {:x}", target.address());
+				logger::info("SkyrimVMCtorHook hooked at offset {:x}", target.offset());
+			}
+
+			{
+				const auto target = REL::Relocation(REL::VariantID(35827, 36798, 0x5C7060), REL::VariantOffset(0x60, 0x5E, 0x60));
+				util::verify_call_instruction(target.address());
+				util::write_thunk_call<SkyrimVMCtorHook>(target.address());
+
+				logger::info("SkyrimVMCtorHook hooked at address {:x}", target.address());
+				logger::info("SkyrimVMCtorHook hooked at offset {:x}", target.offset());
+			}
+
+		}
+	};
+
 	// Intercept internal error logger to keep in our own logs
 	// TODO: Temporary hook for debugging
 	struct ErrorLoggerHook
