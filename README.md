@@ -64,3 +64,6 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     saying which function was called or what was passed. The engine logs one error per failed call that names the
     function with its full signature and lists the argument types it received. See the
     [engine README](src/engine/README.md#argument-validation-message).
+- **Stack ID 0 is never used.** In vanilla, the first stack created after a VM reset or new game gets ID 0. The engine
+    skips that ID so that `PapyrusVM.ShallowClone`, which returns 0 to the clone and the clone's stack ID to the original
+    stack, can always tell the two apart. See the [engine README](src/engine/README.md#stack-id-0-reserved).

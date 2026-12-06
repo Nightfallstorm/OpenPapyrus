@@ -278,3 +278,21 @@ converted to), for arrays the array type, otherwise the variable type.
 **Limits:** the "Passing NONE to non-object argument N." warning is unchanged and is still logged per argument as it is
 found. The received types are read when validation exits, so a `None` argument that was already converted to a typed `None`
 for an object parameter is listed as that parameter's type.
+
+### Stack ID 0 reserved
+
+Code: `CreateStack` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** `nextStackID` starts at 0 and is reset to 0 when the running data is dropped (load, new game), so the first stack
+created afterwards gets ID 0. A loaded save also restores whatever `nextStackID` it was written with.
+
+**Engine:** `CreateStack` never hands out ID 0. If the counter is 0 it moves to 1 before creating the stack, and the search
+for the next free ID also skips 0 if the counter ever wraps around. Stacks that are loaded from a save keep their saved IDs
+(including a saved ID 0), because loading recreates them with `CreateStackImpl` directly.
+
+**Why:** `PapyrusVM.ShallowClone` returns 0 to the clone and the clone's stack ID to the original stack. A clone with ID 0
+would make the original believe it is the clone and run the clone's branch.
+
+**Limits:** a stack restored from a save with ID 0 can still exist, but it is never a clone (clones are created through
+`CreateStack`). The IDs of stacks created after a reset are shifted by one compared with vanilla; nothing stores or relies on
+specific IDs other than the save, which records whatever IDs exist.

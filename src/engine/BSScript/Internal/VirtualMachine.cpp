@@ -2866,11 +2866,25 @@ namespace Engine::BSScript::Internal
 	{
 		BSSpinLockGuard runningStacksGuard(runningStacksLock);
 
+		// DIVERGENCE: stack ID 0 is never handed out. Vanilla gives ID 0 to the first stack created after a VM reset or a new game (and a
+		// loaded save can also leave `nextStackID` at 0). `PapyrusVM.ShallowClone` returns 0 to the child and the child's stack ID to the
+		// parent, so a child that owned ID 0 would make the parent believe it is the child.
+		if (nextStackID == 0) {
+			nextStackID = 1;
+			while (allRunningStacks.contains(nextStackID)) {
+				FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "warning: stack id %d already used - checking next one", nextStackID);
+				nextStackID++;
+			}
+		}
+
 		// Assumption: `nextStackID` passed to the actual creator is valid, as this function loops to find the next free stack ID
 		CreateStackImpl(nextStackID, a_type, a_callbackFunctor, a_outStack);
 		nextStackID++;
-		while (allRunningStacks.contains(nextStackID)) {
-			FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "warning: stack id %d already used - checking next one", nextStackID);
+		// DIVERGENCE: also skips 0 when the counter wraps around
+		while (nextStackID == 0 || allRunningStacks.contains(nextStackID)) {
+			if (nextStackID != 0) {
+				FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "warning: stack id %d already used - checking next one", nextStackID);
+			}
 			nextStackID++;
 		}
 	}

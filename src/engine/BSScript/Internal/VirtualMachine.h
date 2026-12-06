@@ -281,6 +281,10 @@ namespace Engine::BSScript::Internal
 		void          CloseUpdateWindow();
 		// ---------------------------------------------------------------------------------------------------- //
 
+		// DIVERGENCE: Stack creation is publicly accessible for Papyrus API
+		void CreateStack(Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack);  // 0x12641F0
+		void CleanupStack(const BSTSmartPointer<Stack>& a_stack);  // 0x12646F0
+
 	private:
 		void ProcessResetQueue(float a_budget);  // 0x1262BD0
 
@@ -306,11 +310,9 @@ namespace Engine::BSScript::Internal
 
 		bool PopNextStackToResume(SuspendedStack& a_suspendedStack) const;  // 0x12640C0
 
-		void CreateStack(Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack);  // 0x12641F0
-
 		void CreateStackImpl(VMStackID a_stackID, Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack);  // 0x12643D0
 
-		void CleanupStack(const BSTSmartPointer<Stack>& a_stack);  // 0x12646F0
+
 
 		void DispatchObjectInit(const BSTSmartPointer<Object>& a_object);  // 0x12648F0
 

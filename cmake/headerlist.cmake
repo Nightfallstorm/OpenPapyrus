@@ -27,4 +27,5 @@ set(headers ${headers}
 	src/reference/BSScript/Util.h
 	src/reference/Stub.h
 	src/reference/TLSTaskFlagGuard.h
+	src/script/native/Papyrus.h
 )
