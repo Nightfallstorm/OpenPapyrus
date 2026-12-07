@@ -93,7 +93,7 @@ namespace hook
 		static void Install()
 		{
 			{
-				const auto target = REL::Relocation(REL::RelocationID(35593, 36601), REL::VariantOffset(0x4D3, 0x5E9, 0x4F5));
+				const auto target = REL::Relocation(REL::RelocationID(35593, 36601), REL::VariantOffset(0x4D3, 0x5E4, 0x4F5));
 				util::verify_call_instruction(target.address());
 				util::write_thunk_call<SkyrimVMCtorHook>(target.address());
 
