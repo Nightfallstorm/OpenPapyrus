@@ -2398,7 +2398,11 @@ namespace Engine::BSScript::Internal
 			}
 		}
 
-		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets();
+		// DIVERGENCE: The vast majority of tasklet native functions are safe to call anytime during a game session (ex: `Math.tangent`, `Game.GetFormFromFile`), as
+		// tasklet natives are expected to enforce thread-safety, not the VM.
+		// However, testing showed a rare case where a mod's tasklet native broke when unbounded from tasklet workers, so they are manually shunted
+		// to be non-tasklet (only runs in `Update` single-threaded) as a workaround
+		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets() && !IsTaskletUnsafeNative(function);
 
 		// DIVERGENCE: Update window. While the window is open, a tasklet hands its non-tasklet native to the update thread instead of queueing it for the next Update.
 		// `a_callingFromTasklets` is only ever true on a tasklet worker thread (CodeTasklet::HandleCALL, and the resume paths forward the flag they were given, the update
@@ -3241,6 +3245,18 @@ namespace Engine::BSScript::Internal
 			// After save, vanilla Update loop will poll and retry all suspended stacks, naturally migrating them back to the suspendedStackManager over
 			// the next few update loops
 		}
+	}
+
+	// Natives that are registered as callable from tasklets, but are unsafe to run fully unbounded from framerate
+	// These natives get shunted as non-tasklet to keep them fully safe
+	bool VirtualMachine::IsTaskletUnsafeNative(const BSTSmartPointer<IFunction>& a_function)
+	{
+		if (!a_function->GetIsNative()) {
+			return false;
+		}
+		const auto& typeName = a_function->GetObjectTypeName();
+		// RaceMenuVR is the only confirmed case of tasklet native that crashes under the tasklet worker feature
+		return typeName.c_str() != nullptr && _stricmp(typeName.c_str(), "NiOverride") == 0;
 	}
 
 	bool VirtualMachine::IsUpdateWindowCandidate(const BSTSmartPointer<IFunction>& a_function)

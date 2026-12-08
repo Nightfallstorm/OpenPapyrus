@@ -233,6 +233,38 @@ still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`Taskle
 worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
 `Update` is not running alongside them.
 
+### Tasklet-unsafe plugin natives
+
+Code: `VirtualMachine::IsTaskletUnsafeNative` and its use in `AttemptFunctionCall` in
+[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp), the `DIVERGENCE (temporary workaround)` comment there.
+
+**Vanilla:** a native registered as callable from tasklets (`CanBeCalledFromTasklets`, the "no wait" flag SKSE plugins set)
+runs on a job thread. Script tasklets are one of several jobs the game runs in parallel during a specific portion of each
+frame, and the main thread joins all of them before it continues. So the native can overlap with the other jobs of that phase,
+but never with the main-thread work of the rest of the frame.
+
+**Engine:** tasklet workers run continuously, not in that one portion of the frame, so such a native can overlap with the main
+thread and with everything else the game does outside the job phase. Natives that are only safe in the vanilla arrangement are
+listed in `IsTaskletUnsafeNative` (a native whose script type is `NiOverride`, case-insensitive), and `AttemptFunctionCall`
+treats them as not callable from tasklets:
+
+- Called from a worker while the [update window](#update-window) is open: handed to the update thread and run there.
+- Called from a worker while it is closed: queued as a function message and run during the next `Update`.
+- Called from the update thread: unchanged, it runs inline.
+
+**Why:** in a Skyrim VR run, `NiOverride.UpdateNodeTransform` ran on a worker, 39 seconds after the process started and while the
+update thread was running a burst of `Is3DLoaded` and `Actor.IsEquipped` calls, and crashed in game code (a null pointer read in
+the node/skeleton update, reached through `skeevr.dll`). With NiOverride on the update thread a later run did not crash (one run,
+not proof).
+
+**Limits:**
+- The list is a workaround, not a detection. Other plugin natives that touch actors, 3D or menus (`UI.Invoke*`, the `Game`
+  tint mask setters, `ColorForm.SetColor`, VRIK slot setters) are still run on workers, and a native is only added once it
+  is seen crashing.
+- Every NiOverride native is affected, including the cheap getters (`GetBodyMorph`, `GetScriptVersion`), which now cost an update
+  thread hop and are limited by the update window's throughput. Scripts that call them in long loops run slower.
+- The match is by script type name only.
+
 ### Missing type references
 
 Code: `ConvertVariableType` in [`LinkerProcessor.cpp`](BSScript/LinkerProcessor.cpp).

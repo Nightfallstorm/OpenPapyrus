@@ -76,3 +76,10 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     session that can be navigated before the real game loads, and mod scripts treat it as the real game, which subtly breaks
     them. The engine parks every script that is not part of the playroom for as long as the playroom is active, and resumes them
     when it is not. See the [engine README](src/engine/README.md#vr-playroom-parking).
+- **Tasklet-unsafe plugin natives.** In vanilla, a native registered as callable from tasklets runs on a job thread during the
+    frame's job phase, alongside the other jobs of that phase; the main thread joins them all before the frame moves on, so it
+    never overlaps with the rest of the frame's work. With tasklet decoupling it runs on a worker at any time, including while the
+    main thread is busy with the rest of the frame. NiOverride (RaceMenu/skee) registers its natives as tasklet-safe, and
+    `NiOverride.UpdateNodeTransform` crashed in game code (a null skeleton node) in a Skyrim VR run. The engine keeps a short list
+    of such natives (currently every NiOverride function) and treats them as not callable from tasklets, so they run on the update
+    thread. See the [engine README](src/engine/README.md#tasklet-unsafe-plugin-natives).
