@@ -109,7 +109,8 @@
       "hidden": true,
       "cacheVariables": {
         "ENABLE_SKYRIM_AE": "OFF",
-        "ENABLE_SKYRIM_SE": "OFF"
+        "ENABLE_SKYRIM_SE": "OFF",
+        "ENABLE_SKYRIM_VR": "ON"
       }
     },
     {

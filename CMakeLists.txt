@@ -12,7 +12,11 @@ endif ()
 
 # -------------- Project Setup -----------------------
 
-set(NAME "PapyrusNative")
+if (ENABLE_SKYRIM_VR)
+	set(NAME "PapyrusNativeVR")
+else()
+	set(NAME "PapyrusNative")
+endif ()
 set(AUTHOR "nightfallstorm")
 set(VERSION 0.0.1)
 
