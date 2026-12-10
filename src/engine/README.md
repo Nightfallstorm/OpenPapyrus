@@ -99,6 +99,29 @@ creation happens while holding the VM's array lock). This only applies to a nati
 All other places where arrays are created is unchanged. Taking advantage of this feature creates a soft-dependence on this
 mod.
 
+### Array element stores
+
+Code: `CodeTasklet::StoreVariable` (the `isArrayIndexed` branch, called by `HandleARRAY_SETELEMENT`) in
+[`CodeTasklet.cpp`](BSScript/Internal/CodeTasklet.cpp).
+
+**Vanilla:** before an indexed store, the code resolves the element, then holds the element's array to lock it for the write, but
+it looks at the *element* (`destVariable->IsArray()`) instead of the array being indexed. An element never has an array type (arrays
+hold ints, floats, bools, strings or objects, there are no arrays of arrays), so nothing is held and the element is written without
+any lock. `ARRAY_GETELEMENT` and `ARRAY_FINDELEMENT` do lock the array they read, so a store racing a read on another thread can be
+seen half-written (a `Variable` is a type tag plus a value), and nothing keeps the array alive while it is written.
+
+**Engine:** the array that contains the element (the variable being indexed, which `GetVarFromArray` has just verified is a
+non-None array) is held, and its lock is taken around the assignment, so a store takes the same lock as the readers and holds a
+reference to the array for the duration.
+
+**Limits:**
+- Every `arr[i] = x` now takes the array's spin lock. The lock is recursive, and it is held while the old element value is
+  released (which can drop an object reference).
+- The array is read from the variable a second time after `GetVarFromArray` resolved the element. A different thread assigning
+  that variable in between (a shared member or property array) could make the held array differ from the one the element
+  pointer points into. This window is the same size as in vanilla and is not closed.
+- Other element writers, such as the array natives, are unchanged.
+
 ### Stack depth cap
 
 Code: `AttemptFunctionCall` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).

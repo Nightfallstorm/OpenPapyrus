@@ -1472,13 +1472,10 @@ namespace Engine::BSScript::Internal
 				if (!indexed || destVariable == nullptr) {
 					resolved = false;
 				} else {
-					// TODO: This seems like a bug, but it's what Skyrim actually does. The held array (used for locking later) is the variable
-					// INSIDE the first array. If scalar array, no locking occurs. If array of arrays, the inner array is locked (not the outer interestingly)
-					// Worth checking if this really is a vanilla Skyrim bug when more RE is done, and we know all array locking locations/usages
-					auto arrayObject = destVariable->IsArray() ? destVariable->GetArray() : nullptr;
-					if (arrayObject != nullptr) {
-						heldArrayObject = arrayObject;
-					}
+					// DIVERGENCE: Vanilla holds (and later locks) the indexed element if that element is itself an array. Papyrus generally doesn't accept
+					// an array of arrays, so nothing is every actually locked. The array containing the destination write is now correctly held, fixing
+					// this bug. It is unknown how this bug would've manifest, most likely as a very rare torn-write/read of a variable in an array
+					heldArrayObject = tempVariable->GetArray();
 				}
 			} else {
 				FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Variable isn't an array and cannot be indexed");

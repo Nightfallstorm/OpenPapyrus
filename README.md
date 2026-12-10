@@ -83,3 +83,8 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     `NiOverride.UpdateNodeTransform` crashed in game code (a null skeleton node) in a Skyrim VR run. The engine keeps a short list
     of such natives (currently every NiOverride function) and treats them as not callable from tasklets, so they run on the update
     thread. See the [engine README](src/engine/README.md#tasklet-unsafe-plugin-natives).
+- **Array element stores are locked.** In vanilla, `ARRAY_SETELEMENT` (`arr[i] = x`) writes the element without taking the array's
+    lock, because the code meant to hold the array locks the element instead, and elements are never arrays. Reads
+    (`ARRAY_GETELEMENT`, `ARRAY_FINDELEMENT`) do take the lock, so a store on one thread could be read half-written on another.
+    The engine locks the array that contains the element, so stores and reads use the same lock. See the
+    [engine README](src/engine/README.md#array-element-stores).
