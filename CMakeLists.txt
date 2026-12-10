@@ -13,9 +13,9 @@ endif ()
 # -------------- Project Setup -----------------------
 
 if (ENABLE_SKYRIM_VR)
-	set(NAME "PapyrusNativeVR")
+	set(NAME "OpenPapyrusVR")
 else()
-	set(NAME "PapyrusNative")
+	set(NAME "OpenPapyrus")
 endif ()
 set(AUTHOR "nightfallstorm")
 set(VERSION 0.0.1)

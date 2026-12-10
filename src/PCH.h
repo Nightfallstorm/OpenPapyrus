@@ -37,7 +37,7 @@ namespace util
 
 		const auto opcode = *reinterpret_cast<const std::uint8_t*>(a_address);
 		if (opcode != kCallRel32) {
-			report_and_fail(std::format("[PapyrusNative] Invalid offset found Skyrim version ({}). Please report this to the mod author!",
+			report_and_fail(std::format("[OpenPapyrus] Invalid offset found Skyrim version ({}). Please report this to the mod author!",
 				REL::Module::get().version().string(".")));
 		}
 	}
