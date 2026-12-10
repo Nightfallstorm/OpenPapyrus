@@ -1,9 +1,11 @@
 # OpenPapyrus
 
-A re-creation of Skyrim's Papyrus script engine (`BSScript`), with new improvements and tweaks on top.
+A re-creation of Skyrim's Papyrus script engine (`VirtualMachine`), with new improvements and tweaks on top.
 
 The engine is reverse engineered from Skyrim SE 1.5.97 and rebuilt as readable C++, so the original behavior can be
-understood, verified and then improved. The long-term direction is a complete Papyrus engine, reimagined as JIT compiled.
+understood, verified and then improved. The long-term direction is a complete Papyrus engine with significant improvements
+to script processing, bug fixes, and papyrus native APIs for great parallelization and functionality to improve the capabilities
+of papyrus scripts to do work efficiently.
 
 ## Layout
 
