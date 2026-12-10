@@ -272,8 +272,6 @@ namespace Engine::BSScript::Internal
 		void PrepareForSave();
 
 		// Update window (see TaskletUpdateWindow.h)
-		static bool   IsUpdateWindowCandidate(const BSTSmartPointer<IFunction>& a_function);
-		static bool   IsTaskletUnsafeNative(const BSTSmartPointer<IFunction>& a_function);
 		bool          IsUpdateWindowOpen() const noexcept { return updateRequests.load(std::memory_order_relaxed) != UpdateWindow::Closed(); }
 		bool          RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, IFunction::CallResult& a_resultOut);  // Tasklet worker side
 		void          ProcessUpdateWindow(float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart);

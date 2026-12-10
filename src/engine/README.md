@@ -256,37 +256,61 @@ still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`Taskle
 worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
 `Update` is not running alongside them.
 
-### Tasklet-unsafe plugin natives
+### Natives never run on tasklet workers
 
-Code: `VirtualMachine::IsTaskletUnsafeNative` and its use in `AttemptFunctionCall` in
-[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp), the `DIVERGENCE (temporary workaround)` comment there.
+Code: the `functionCallableFromTasklets` check in `AttemptFunctionCall` in
+[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp), the `DIVERGENCE` comment there.
 
 **Vanilla:** a native registered as callable from tasklets (`CanBeCalledFromTasklets`, the "no wait" flag SKSE plugins set)
 runs on a job thread. Script tasklets are one of several jobs the game runs in parallel during a specific portion of each
 frame, and the main thread joins all of them before it continues. So the native can overlap with the other jobs of that phase,
 but never with the main-thread work of the rest of the frame.
 
-**Engine:** tasklet workers run continuously, not in that one portion of the frame, so such a native can overlap with the main
-thread and with everything else the game does outside the job phase. Natives that are only safe in the vanilla arrangement are
-listed in `IsTaskletUnsafeNative` (a native whose script type is `NiOverride`, case-insensitive), and `AttemptFunctionCall`
-treats them as not callable from tasklets:
+**Engine:** tasklet workers run continuously, not in that one portion of the frame, so such a native could overlap with the main
+thread and with everything else the game does outside the job phase. Every native is therefore treated as not callable from
+tasklets (`CanBeCalledFromTasklets() && !GetIsNative()`), and `AttemptFunctionCall` sends it down the non-tasklet path:
 
 - Called from a worker while the [update window](#update-window) is open: handed to the update thread and run there.
 - Called from a worker while it is closed: queued as a function message and run during the next `Update`.
 - Called from the update thread: unchanged, it runs inline.
 
-**Why:** in a Skyrim VR run, `NiOverride.UpdateNodeTransform` ran on a worker, 39 seconds after the process started and while the
-update thread was running a burst of `Is3DLoaded` and `Actor.IsEquipped` calls, and crashed in game code (a null pointer read in
-the node/skeleton update, reached through `skeevr.dll`). With NiOverride on the update thread a later run did not crash (one run,
-not proof).
+Script functions are not natives and keep running on workers. A native now only ever runs in a context vanilla already
+used for natives that are not tasklet-callable (the update thread, in update mode), so a plugin native that is safe in
+vanilla is not exposed to anything new. The tasklet-callable flag is no longer used for natives.
+
+**Why:** NiOverride (RaceMenu/skee) was the canary. In a Skyrim VR run, `NiOverride.UpdateNodeTransform` ran on a worker, 39
+seconds after the process started and while the update thread was running a burst of `Is3DLoaded` and `Actor.IsEquipped`
+calls, and crashed in game code (a null pointer read in the node/skeleton update, reached through `skeevr.dll`). Moving only
+NiOverride to the update thread stopped the crash in the next run (one run, not proof). Other plugin natives that touch
+actors, 3D or menus (`UI.Invoke*`, the `Game` tint mask setters, `ColorForm.SetColor`, VRIK slot setters) could break the same
+way, and a list only covers what has already been seen crashing, so the rule was widened to all natives as a catch-all.
+
+**Performance (benchmark, one script, 60 FPS, vanilla measured; full table in
+[`docs/baselines/2026-12-09-vanilla-vs-native-non-tasklet`](../../docs/baselines/2026-12-09-vanilla-vs-native-non-tasklet/RESULTS.md)):**
+
+| Native calls per frame | Vanilla (measured) | Engine, all natives non-tasklet | Engine vs vanilla |
+|---|---|---|---|
+| Natives vanilla ran on tasklets (`Math.*`, `Game.GetForm`, `GetFormFromFile`, 4 calls/iter transcendental) | 30 (64 for the 4 calls/iter loop) | 392-812 | 13-25x |
+| Natives vanilla ran as non-tasklet (`GetPlayer`, `GetItemCount`, `FindClosestActor`, ...) | 1.0 | 375-750 (`PlaceAtMe` 74) | 73-720x (about 360x for the typical light native) |
+
+Vanilla gets one non-tasklet native call per script per frame, and its tasklet natives are limited by the script slice
+(about 30 loop iterations of 7 instructions per frame, so two slices of about 100 instructions per frame). The engine's
+throughput is set per frame (the update window's share of the `Update` budget), so calls per second scale with the frame rate:
+about 33k/s at 60 FPS and 132k/s at 240 FPS. Before this change the engine ran tasklet natives at about 1.4M/s, so the
+change costs those natives about 30x at 60 FPS and about 7-8x at 240 FPS, and they remain well ahead of vanilla. Script-only
+work does not depend on this change.
+
+- Most real-world scripts spend their native calls on gameplay natives (`Game.GetPlayer`, `GetItemCount`, `Is3DLoaded`, ...)
+  that were already non-tasklet in vanilla, and gain hundreds of times the vanilla rate.
+- Scripts that loop over natives that vanilla ran on tasklets (`Math.*`, `Game.GetFormFromFile`) lose the most compared to the
+  previous build, but still run at 13-25x the vanilla per-frame rate (vanilla's rate is per frame and assumed not to change
+  with frame rate; it was measured at 60 FPS only).
+- The calls of all scripts share the per-frame total, they do not each get it.
 
 **Limits:**
-- The list is a workaround, not a detection. Other plugin natives that touch actors, 3D or menus (`UI.Invoke*`, the `Game`
-  tint mask setters, `ColorForm.SetColor`, VRIK slot setters) are still run on workers, and a native is only added once it
-  is seen crashing.
-- Every NiOverride native is affected, including the cheap getters (`GetBodyMorph`, `GetScriptVersion`), which now cost an update
-  thread hop and are limited by the update window's throughput. Scripts that call them in long loops run slower.
-- The match is by script type name only.
+- A trusted allowlist of natives that stay on tasklets (`Math.*`, `Game.GetForm*`, `Utility.Random*`) would restore their speed.
+  None exists yet.
+- Cheap natives now cost an update thread hop and a share of the frame's update budget, even when they would be safe on a worker.
 
 ### Missing type references
 

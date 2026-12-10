@@ -1,4 +1,4 @@
-# PapyrusNative
+# OpenPapyrus
 
 A re-creation of Skyrim's Papyrus script engine (`BSScript`), with new improvements and tweaks on top.
 
@@ -76,13 +76,18 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     session that can be navigated before the real game loads, and mod scripts treat it as the real game, which subtly breaks
     them. The engine parks every script that is not part of the playroom for as long as the playroom is active, and resumes them
     when it is not. See the [engine README](src/engine/README.md#vr-playroom-parking).
-- **Tasklet-unsafe plugin natives.** In vanilla, a native registered as callable from tasklets runs on a job thread during the
+- **Natives never run on tasklet workers.** In vanilla, a native registered as callable from tasklets runs on a job thread during the
     frame's job phase, alongside the other jobs of that phase; the main thread joins them all before the frame moves on, so it
-    never overlaps with the rest of the frame's work. With tasklet decoupling it runs on a worker at any time, including while the
-    main thread is busy with the rest of the frame. NiOverride (RaceMenu/skee) registers its natives as tasklet-safe, and
-    `NiOverride.UpdateNodeTransform` crashed in game code (a null skeleton node) in a Skyrim VR run. The engine keeps a short list
-    of such natives (currently every NiOverride function) and treats them as not callable from tasklets, so they run on the update
-    thread. See the [engine README](src/engine/README.md#tasklet-unsafe-plugin-natives).
+    never overlaps with the rest of the frame's work. With tasklet decoupling, workers run continuously, including while the
+    main thread is busy with the rest of the frame, so a plugin native that is only safe in the vanilla arrangement can break.
+    NiOverride (RaceMenu/skee) was the canary: it registers its natives as tasklet-safe, and `NiOverride.UpdateNodeTransform`
+    crashed in game code (a null skeleton node) in a Skyrim VR run. Rather than keep a list of such plugins, the engine treats
+    every native as not callable from tasklets, so each one runs on the update thread (handed over through the update window), the
+    context vanilla already used for non-tasklet natives. Script functions are unaffected. The cost is throughput for natives that
+    vanilla ran on tasklets (`Math.*`, `Game.GetForm`): about 400-800 calls per frame in a benchmark, instead of the tens of
+    thousands of calls per second they ran at before, but still 13-25x the vanilla rate (about 30 per frame). Natives that were
+    already non-tasklet in vanilla, which is most of what real scripts call, run 70-700x faster than vanilla (about 1 per frame).
+    See the [engine README](src/engine/README.md#natives-never-run-on-tasklet-workers).
 - **Array element stores are locked.** In vanilla, `ARRAY_SETELEMENT` (`arr[i] = x`) writes the element without taking the array's
     lock, because the code meant to hold the array locks the element instead, and elements are never arrays. Reads
     (`ARRAY_GETELEMENT`, `ARRAY_FINDELEMENT`) do take the lock, so a store on one thread could be read half-written on another.
