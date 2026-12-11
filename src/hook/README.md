@@ -57,7 +57,3 @@ resets the VR Playroom's "has been entered" state first, so the playroom parking
 
 Not all of Papyrus lives inside the virtual machine. Other parts of the Papyrus logic that sit outside it may need their own
 hooks in the future, and they will be added here alongside the engine swap.
-
-## Debugging hooks
-
-`ErrorLoggerHook` forwards Papyrus' internal error logger output into our own logs. It is temporary and intended only for debugging.

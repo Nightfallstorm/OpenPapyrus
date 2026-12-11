@@ -47,7 +47,6 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// TODO: Proper hooks setup
 	hook::VirtualMachineCtorHook::Install();
 	hook::SkyrimVMCtorHook::Install();
-	hook::ErrorLoggerHook::Install();
 #ifdef ENABLE_SKYRIM_VR
 	hook::ReturnToMainMenuHook::Install();
 #endif
