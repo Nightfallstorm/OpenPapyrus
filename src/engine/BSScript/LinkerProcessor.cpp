@@ -422,7 +422,6 @@ namespace Engine::BSScript
 
 	IObjectProcessor* LinkerProcessor::Clone()
 	{
-		TRACK_CALL();
 		const auto originalFlag = GetStaticTLSData()->taskFlag;
 		GetStaticTLSData()->taskFlag = 0x14;
 		const auto newLinkerProcessor = new LinkerProcessor(errorHandler, classMap);
@@ -1170,7 +1169,6 @@ namespace Engine::BSScript
 	{
 		// TODO: This might likely always be empty, keeping this stub tracker to verify
 		if (!objectsToTypecheck.empty()) {
-			BREADCRUMB_WITH_DATA("objectsToTypeCheck not empty! Stub function will need to be reversed!")
 			STUB_PENDING_RE()
 		}
 	}

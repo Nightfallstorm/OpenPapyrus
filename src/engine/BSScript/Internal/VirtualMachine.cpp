@@ -641,7 +641,6 @@ namespace Engine::BSScript::Internal
 	{
 		a_outTypeInfoPtr = nullptr;
 		BSSpinLockGuard typeInfoGuard(typeInfoLock);
-		BREADCRUMB()
 
 		const auto it = typeIDToObjectType.find(a_typeID);
 		if (it != typeIDToObjectType.end()) {
@@ -668,7 +667,6 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::GetScriptObjectsWithATypeID(BSScrapArray<BSFixedString>& a_classes) const
 	{
-		BREADCRUMB()
 		BSSpinLockGuard guard(typeInfoLock);
 
 		a_classes.clear();
@@ -681,7 +679,6 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::GetParentNativeType(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
 	{
-		BREADCRUMB()
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
 		a_outTypeInfoPtr = nullptr;
 
@@ -704,7 +701,6 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::TypeIsValid(const BSFixedString& a_className)
 	{
-		BREADCRUMB()
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typeInfo;
 		bool                                          resolved = GetScriptObjectType1(a_className, typeInfo);
 
@@ -720,7 +716,6 @@ namespace Engine::BSScript::Internal
 		// ReloadType may not need this, it is a pre-caution more than anything
 		TaskletExecutionGuard taskletGuard(taskletManager);
 
-		BREADCRUMB()
 		BSSpinLockGuard guard(typeInfoLock);
 		linker.allowRelinking = true;
 
@@ -1021,7 +1016,6 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::SetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, Variable& a_setVal)
 	{
-		BREADCRUMB()
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
 		if (a_obj == nullptr) {
@@ -1086,7 +1080,6 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::GetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, BSTSmartPointer<IStackCallbackFunctor>& a_callback)
 	{
-		BREADCRUMB()
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
 		if (a_obj == nullptr) {
@@ -1179,7 +1172,6 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::DispatchStaticCall(const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
-		BREADCRUMB()
 		BSTSmartPointer<ObjectTypeInfo> type = nullptr;
 		if (!GetScriptObjectType1(a_className, type)) {
 			return false;
@@ -1305,9 +1297,7 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::DispatchUnboundMethodCall(VMHandle a_handle, void* unk, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
-		BREADCRUMB()
 		const auto unknownUnkType = *reinterpret_cast<UnboundInfo**>(unk);
-		BREADCRUMB_WITH_DATA(unknownUnkType->className);
 		if (!TypeCanBeBound(unknownUnkType->className, a_handle)) {
 			return false;
 		}
@@ -1432,7 +1422,6 @@ namespace Engine::BSScript::Internal
 
 	VMHandle VirtualMachine::GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const
 	{
-		BREADCRUMB()
 		if (a_objPtr != nullptr) {
 			return a_objPtr->GetHandle();
 		}
@@ -1614,7 +1603,6 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::UnbindObject(const BSTSmartPointer<Object>& a_objPtr)
 	{
-		BREADCRUMB()
 		if (a_objPtr == nullptr) {
 			return;
 		}
@@ -1865,7 +1853,6 @@ namespace Engine::BSScript::Internal
 		TaskletExecutionGuard taskletGuard(taskletManager);
 		taskletManager.ClearAllTasks();
 
-		BREADCRUMB()
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		vmTasks.clear();
 

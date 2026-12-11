@@ -48,7 +48,6 @@ namespace Source::BSScript::Internal
 
 		~VirtualMachine() override
 		{
-			BREADCRUMB()
 			VirtualMachine::DropAllRunningData();
 			// TODO: Rest of manual cleanup logic
 			// Should only trigger when quitting the game, no need for any special cleanup logic
