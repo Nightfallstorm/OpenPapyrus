@@ -1796,6 +1796,7 @@ namespace Engine::BSScript::Internal
 
 		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
 		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
+		// The full save/load logic (mostly AI generated) is in commit 1c440093af4d5f9a18b0e997b4870c9def03157c
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[1]);
 
@@ -1811,6 +1812,7 @@ namespace Engine::BSScript::Internal
 
 		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
 		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
+		// The full save/load logic (mostly AI generated) is in commit 1c440093af4d5f9a18b0e997b4870c9def03157c
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool*, bool*)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[2]);
 
