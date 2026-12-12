@@ -172,7 +172,7 @@ void SuspendedStackManager::Update(bool a_callingFromTasklets)
 		}
 
 		// Without budget checks, this gets a hard cap to prevent `Update` spikes
-		static constexpr auto MAX_MISCELLANEOUS_STACKS_TO_TRY = 100;
+		static constexpr auto MAX_MISCELLANEOUS_STACKS_TO_TRY = 25;
 		auto                  stacksPopped = 0;
 		while (!miscellaneousStacks.empty() && stacksPopped < MAX_MISCELLANEOUS_STACKS_TO_TRY) {
 			stacksToResume.push_back(miscellaneousStacks.front());

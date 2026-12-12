@@ -54,7 +54,7 @@ void TaskletManager::WorkerLoop()
 {
 	isWorkerThread = true;
 	// Keep low priority. Other skyrim logic should always take precedent over this
-	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 
 	std::unique_lock lk(lock);
 	while (true) {
