@@ -1,5 +1,7 @@
 # OpenPapyrus
 
+> **If you are a papyrus scripter who wishes to contribute, help is wanted for unit tests! See [`unit-test`](unit-test/README.md)**.
+
 A re-creation of Skyrim's Papyrus script engine (`VirtualMachine`), with new improvements and tweaks on top.
 
 The engine is reverse engineered from Skyrim SE 1.5.97 and rebuilt as readable C++, so the original behavior can be
@@ -156,6 +158,9 @@ build/Open Papyrus X.Y.Z.zip
 ```
 
 The VR build creates `Open Papyrus VR X.Y.Z` instead. The bundle and the zip are rebuilt from scratch every time
+
+The build also zips the [`unit-test`](unit-test) folder as it is, to `build/Open Papyrus Unit Test X.Y.Z.zip`. Whatever is in
+the folder goes in, so files can be added or removed without touching the build
 
 **Linux:** see [linux-cross-compile](linux-cross-compile/README.md).
 

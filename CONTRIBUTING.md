@@ -1,5 +1,8 @@
 # Contributing to OpenPapyrus
 
+> **Papyrus scripter? Start here: [`unit-test`](unit-test/README.md).** You can contribute unit tests in Papyrus, with no
+> C++ needed. The rest of this document is for engine (C++) changes.
+
 OpenPapyrus is a re-creation of Skyrim's Papyrus script engine plus improvements on top of it, so
 most of the rules below exist to keep the faithful port and the improved engine honest. Read
 [`src/reference/README.md`](src/reference/README.md) and [`src/engine/README.md`](src/engine/README.md) before changing
@@ -113,20 +116,20 @@ Note that these READMEs are expected to change towards a more Wiki-style list in
 
 ## Testing
 
-There is no automated test suite or CI yet, so changes are verified by running the game. State in your pull request what
-you ran and what you saw.
+There is no CI yet, so changes are verified by running the game. State in your pull request what you ran and what you
+saw. Papyrus unit tests live in [`unit-test`](unit-test/README.md), see its README for running them and adding new ones.
 
-- **Run the game** with the plugin installed and check the logs. For engine changes, compare against vanilla when you can
-- **Papyrus behavior changes**: write a small Papyrus script that exercises the path, run it under vanilla and under
-  OpenPapyrus, and report both. Several of the compatibility lists exist because of exactly this kind of comparison
+- **Run the game** with the plugin installed. For engine changes, compare against vanilla when you can
+- **Papyrus behavior changes**: Where possible, add a unit test in [`unit-test`](unit-test/README.md) that exercises the path, run it under
+  vanilla and under OpenPapyrus, and report both. Several of the compatibility lists exist because of exactly this kind of
+  comparison. If unit test is infeasible for the change, validate that the existing test suites have no regressions when ran
 - **Performance changes**: include before and after numbers, and say how they were measured
 - **`reference` changes**: the reference engine can be selected with `USE_REFERENCE_VM` in
   [`src/hook/hooks.h`](src/hook/hooks.h). Set it to `true` and make sure the game still behaves like vanilla before
   you change it back. Do not commit with it changed
 
-There is eventual plans for a unit test script (or sets of scripts), which will serve as the integration test to
-verify accuracy. For now, manual testing, and documenting in the PR what was tested, is required to validate
-working behavior
+The unit tests cannot cover everything, so manual testing, and documenting in the PR what was tested, is still
+required to validate working behavior
 
 ## Documentation
 

@@ -257,3 +257,39 @@ add_custom_target(
 	VERBATIM
 )
 add_dependencies(${PROJECT_NAME}Bundle ${PROJECT_NAME})
+
+# ---- Bundle the unit tests ----
+
+# Zips the `unit-test` folder as it is, so it can be installed like the mod:
+#   <build dir>/bundle/<UNIT_TEST_BUNDLE_NAME>/  (a copy of `unit-test`)
+#   <build dir>/../<UNIT_TEST_BUNDLE_NAME>.zip
+# No file in `unit-test` is named here or in cmake/bundle-unit-test.cmake. The folder is read when the build runs, so files can be added, renamed
+# or removed at any time.
+set(UNIT_TEST_BUNDLE_NAME "Open Papyrus Unit Test ${PROJECT_VERSION}")
+
+cmake_path(SET UNIT_TEST_BUNDLE_ZIP NORMALIZE "${CMAKE_CURRENT_BINARY_DIR}/../${UNIT_TEST_BUNDLE_NAME}.zip")
+
+set(
+	UNIT_TEST_BUNDLE_COMMAND
+		${CMAKE_COMMAND}
+			"-DUNIT_TEST_DIR=${CMAKE_CURRENT_SOURCE_DIR}/unit-test"
+			"-DBUNDLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/bundle/${UNIT_TEST_BUNDLE_NAME}"
+			"-DBUNDLE_ZIP=${UNIT_TEST_BUNDLE_ZIP}"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bundle-unit-test.cmake"
+)
+
+add_custom_command(
+	TARGET ${PROJECT_NAME}
+	POST_BUILD
+	COMMAND ${UNIT_TEST_BUNDLE_COMMAND}
+	VERBATIM
+)
+
+# Same reason as the mod bundle above: a POST_BUILD step alone would not restore a deleted zip, and this also picks up `unit-test` changes when the plugin did not relink
+add_custom_target(
+	${PROJECT_NAME}UnitTestBundle
+	ALL
+	COMMAND ${UNIT_TEST_BUNDLE_COMMAND}
+	VERBATIM
+)
+add_dependencies(${PROJECT_NAME}UnitTestBundle ${PROJECT_NAME})
