@@ -11,6 +11,7 @@ set(sources ${sources}
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.cpp
 	src/engine/Stack/Suspension/SuspendedStackManager.cpp
 	src/engine/Tasklet/TaskletManager.cpp
+	src/engine/Tasklet/WorkerNatives.cpp
 	src/engine/VRPlayroom.cpp
 	src/hook/hooks.cpp
 	src/main.cpp

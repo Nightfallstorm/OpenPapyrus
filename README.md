@@ -109,8 +109,9 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     NiOverride (RaceMenu/skee) was the canary: it registers its natives as tasklet-safe, and `NiOverride.UpdateNodeTransform`
     crashed in game code (a null skeleton node) in a Skyrim VR run. Rather than keep a list of such plugins, the engine treats
     every native as not callable from tasklets, so each one runs on the update thread (handed over through the update window), the
-    context vanilla already used for non-tasklet natives. Script functions are unaffected. The cost is throughput for natives that
-    vanilla ran on tasklets (`Math.*`, `Game.GetForm`): about 400-800 calls per frame in a benchmark, instead of the tens of
+    context vanilla already used for non-tasklet natives. The exceptions are SKSE's `ModEvent`, `UICallback` and `SpawnerTask` (except `Run`),
+    whose natives stay on the worker so a save cannot catch a script between creating an object and sending it. Script functions are unaffected. The cost is throughput for
+    natives that vanilla ran on tasklets (`Math.*`, `Game.GetForm`): about 400-800 calls per frame in a benchmark, instead of the tens of
     thousands of calls per second they ran at before, but still 13-25x the vanilla rate (about 30 per frame). Natives that were
     already non-tasklet in vanilla, which is most of what real scripts call, run 70-700x faster than vanilla (about 1 per frame).
     See the [engine README](src/engine/README.md#natives-never-run-on-tasklet-workers).

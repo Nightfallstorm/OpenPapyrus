@@ -9,6 +9,7 @@
 #include "engine/BSScript/Util.h"
 #include "engine/Stack/Memory/SlabMemoryPagePolicy.h"
 #include "engine/TLSTaskFlagGuard.h"
+#include "engine/Tasklet/WorkerNatives.h"
 #include "engine/VRPlayroom.h"
 
 #include "SKSE/Impl/Util.h"
@@ -2496,7 +2497,9 @@ namespace Engine::BSScript::Internal
 		// Some scripts use notable tasklet natives and will see greater performance loss. All scripts will be massively faster than vanilla in the vast
 		// majority of cases
 		// Auto-property accessors report native but only copy a variable of the locked object, so they stay on the tasklet like vanilla
-		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets() && (!function->GetIsNative() || isAutoPropertyAccessor);
+		// DIVERGENCE: The few natives in `WorkerNatives` are known to be safe and stay on the worker
+		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets() &&
+			(!function->GetIsNative() || isAutoPropertyAccessor || WorkerNatives::CanRunOnWorker(function.get()));
 
 		// DIVERGENCE: Update window. While the window is open, a tasklet hands its non-tasklet native to the update thread instead of queueing it for the next Update.
 		// `a_callingFromTasklets` can also be true on the update thread (`PapyrusVM.ShallowClone`), which would then wait for itself, so check for a real worker
@@ -2522,6 +2525,9 @@ namespace Engine::BSScript::Internal
 					} else {
 						if (!a_callingFromTasklets) {
 							compatibilityHelper.NoteFunctionCall(function.get(), a_stack);
+						} else if (!isAutoPropertyAccessor) {
+							// Auto-property accessors are never in the deferred list, skip the lookup on every read and write
+							compatibilityHelper.NoteWorkerCall(function.get(), a_stack);
 						}
 						callResult = function->Call(a_stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), a_callingFromTasklets);
 					}

@@ -253,7 +253,8 @@ namespace Engine
 {
 	bool CompatibilityHelper::IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack) const
 	{
-		if (stacksCallingDeferredLogic.empty() && sensitiveObjectsCalled.empty()) {
+		const bool anyWorkerCalls = hasWorkerCalls.load(std::memory_order_acquire);
+		if (stacksCallingDeferredLogic.empty() && sensitiveObjectsCalled.empty() && !anyWorkerCalls) {
 			return false;
 		}
 
@@ -262,6 +263,13 @@ namespace Engine
 			// Tasklet natives are OK from a general concept, but it is not confirmed if any tasklet native could
 			// read a part of game state that a non-tasklet defers in an unexpected way
 			return false;
+		}
+
+		if (anyWorkerCalls) {
+			BSSpinLockGuard guard(workerCallsLock);
+			if (workerStacksCallingDeferredLogic.contains(a_stack.get())) {
+				return true;
+			}
 		}
 
 		if (stacksCallingDeferredLogic.contains(a_stack.get())) {
@@ -298,8 +306,23 @@ namespace Engine
 		}
 	}
 
+	void CompatibilityHelper::NoteWorkerCall(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack)
+	{
+		if (a_function->GetIsNative() && IsDeferredFunction(a_function)) {
+			BSSpinLockGuard guard(workerCallsLock);
+			workerStacksCallingDeferredLogic.insert(a_stack.get());
+			hasWorkerCalls.store(true, std::memory_order_release);
+		}
+	}
+
 	void CompatibilityHelper::MarkUpdateStart()
 	{
+		if (hasWorkerCalls.load(std::memory_order_acquire)) {
+			BSSpinLockGuard guard(workerCallsLock);
+			workerStacksCallingDeferredLogic.clear();
+			hasWorkerCalls.store(false, std::memory_order_release);
+		}
+
 		stacksCallingDeferredLogic.clear();
 		sensitiveObjectsCalled.clear();
 	}

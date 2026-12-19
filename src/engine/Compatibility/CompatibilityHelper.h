@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <unordered_set>
 
 namespace Engine
@@ -31,6 +32,12 @@ namespace Engine
 		 */
 		void NoteFunctionCall(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack);
 
+		/**
+		 * Same as `NoteFunctionCall`, for a native that a tasklet worker runs itself. Safe to call from any thread
+		 * @param a_function The function the worker is about to call
+		 * @param a_stack The stack the function calls under
+		 */
+		void NoteWorkerCall(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack);
 
 		void MarkUpdateStart();
 
@@ -46,5 +53,10 @@ namespace Engine
 		// While overblocking, this prevents potential cross-script breakages with game reading functions when logic is still deferred
 		// for an object
 		std::unordered_set<VMHandle> sensitiveObjectsCalled{};
+
+		// Like `stacksCallingDeferredLogic`, filled by workers. The flag keeps the lock out of the way while no worker noted anything
+		mutable BSSpinLock         workerCallsLock{};
+		std::unordered_set<Stack*> workerStacksCallingDeferredLogic{};
+		std::atomic_bool           hasWorkerCalls{ false };
 	};
 }
