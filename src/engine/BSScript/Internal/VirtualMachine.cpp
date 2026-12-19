@@ -2205,7 +2205,7 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::QueueReturn(const BSTSmartPointer<Stack>& a_stack)
 	{
-		if (profilePolicy != nullptr) {
+		if (profilePolicy != nullptr && a_stack->state != Stack::State::kWaitingOnOtherStackForReturnNoPop) {
 			const auto owningFunction = a_stack->top->owningFunction;
 			profilePolicy->StackFramePopQueued(a_stack->stackID, a_stack->frames - 1, a_stack->top->self, owningFunction->GetObjectTypeName(), owningFunction->GetStateName(), owningFunction->GetName());
 		}
@@ -2642,12 +2642,21 @@ namespace Engine::BSScript::Internal
 			}
 		} };
 
+		if (!callerReady) {
+			// No exchange below on this path. A failed call has no callee frame.
+			ExchangeObjectLock(a_stack.get(), a_frameCompleted ? topSelfObj.get() : stackFrameSelfObj.get(), nullptr);
+		}
 		if (callerReady && ExchangeObjectLock(a_stack.get(), topSelfObj.get(), stackFrameSelfObj.get())) {
 			return popAndResume();
 		}
 
-		// DIVERGENCE: Queued returns always pop a frame, which would be the caller's when the call was aborted. Suspend those instead
-		if (a_callingFromTasklets && a_frameCompleted) {
+		// DIVERGENCE: Preserve the return kind when handing a worker retry to Update.
+		if (a_callingFromTasklets) {
+			// A failed call may have lost the caller while waiting. Preserve
+			// the no-pop continuation across the tasklet -> VM queue.
+			if (!a_frameCompleted) {
+				a_stack->state = Stack::State::kWaitingOnOtherStackForReturnNoPop;
+			}
 			QueueReturn(a_stack);
 		} else {
 			// Another thread can resume the stack once it is parked, do not touch it afterwards
@@ -2722,7 +2731,11 @@ namespace Engine::BSScript::Internal
 				}
 			case FunctionMessage::Type::kReturn:
 				{
-					AttemptFunctionReturn(message.stack, true, false);
+					const bool pop = message.stack->state != Stack::State::kWaitingOnOtherStackForReturnNoPop;
+					if (!pop) {
+						message.stack->state = Stack::State::kRunning;
+					}
+					AttemptFunctionReturn(message.stack, pop, false);
 					break;
 				}
 			default:

@@ -247,9 +247,10 @@ caller with `a_frameCompleted` false, so that no frame is popped. When the calle
 call came from a tasklet, the return is queued as a function message. Queued returns are always processed with
 `a_frameCompleted` true, so the *caller's* frame is popped instead, and the rest of the calling function silently never runs.
 
-**Engine:** only completed frames use the message queue. The return of an aborted call is parked in the `SuspendedStackManager` as
-`kWaitingOnOtherStackForReturnNoPop`, the state the update path already uses for this case, and the caller continues once its
-object is free.
+**Engine:** workers mark an aborted return with `kWaitingOnOtherStackForReturnNoPop` before queueing it.
+The queue skips the pop notification for this state. Update restores the running state and retries without popping.
+If the caller is still initializing, the returning stack releases its object before waiting. The suspended stack manager
+preserves the return kind if Update has to park the stack again.
 
 ### Update window
 
