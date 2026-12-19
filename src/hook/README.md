@@ -47,6 +47,26 @@ the queue destructor returns every node to the pool before it dies (not exercise
   the queue instead of failing. Functors that ask to be requeued still allocate from the write queue's pool each frame.
 - The old 512-entry pools stay in `SkyrimVM` unused.
 
+## Saved string pages
+
+`StringPageHook` wraps the function that adds a page to `ReadableStringTable`, the table a save's strings are read into.
+
+**Vanilla:** a page holds 0x1000 characters, followed by the pointer to its next free character. Strings are saved with their full length (up to 65,535), and
+on load a string that does not fit into the rest of the page gets a new one. The new page has the same size, so a longer string runs over the pointer
+behind it and the game crashes while loading (AE 1.6.1170: the write after the read in 104661, `SkyrimSE.exe+143E7DD`). The save that holds the string cannot be
+loaded anymore. Scripts can build such strings with and without this mod
+([#39](https://github.com/Nightfallstorm/OpenPapyrus/issues/39)).
+
+**Hook:** every page gets 0x10000 characters, which fits the longest string a save can hold. The space is allocated together with the page and freed with it, and
+the game's reading code is unchanged. Saves are written as before, so a save that crashed can be loaded with the hook.
+
+The two calls are found by scanning `ReadableStringTable::Init` for calls to a function that allocates such a page, since their offsets differ between game versions.
+If they are not found the hook is not installed and a warning is logged.
+
+**Limits:**
+- A string of 65,536 characters or more is still saved with a cut length, which breaks the rest of the table.
+- Not installed in VR, the address of `Init` is not known there.
+
 ## VR hooks
 
 `ReturnToMainMenuHook` (VR builds only, `ENABLE_SKYRIM_VR`) wraps the call the game makes when it returns to the main menu and

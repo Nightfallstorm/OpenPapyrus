@@ -118,6 +118,20 @@ namespace hook
 		}
 	};
 
+#ifndef ENABLE_SKYRIM_VR
+	// Saved strings longer than a page corrupt the page while a save loads, see "Saved string pages" in the hook README
+	struct StringPageHook
+	{
+		using PageQueue = RE::BSScript::ScrapChunkQueue<RE::BSScript::StringPage, 1>;
+
+		static RE::BSScript::StringPage* thunk(PageQueue* a_pages);
+
+		static inline REL::Relocation<decltype(thunk)> func;
+
+		static void Install();
+	};
+#endif
+
 #ifdef ENABLE_SKYRIM_VR
 	struct ReturnToMainMenuHook
 	{
