@@ -1,4 +1,6 @@
 set(headers ${headers}
+	include/OpenPapyrusAPI.h
+	include/OpenPapyrusNative.h
 	src/PCH.h
 	src/engine/BSScript/IObjectProcessor.h
 	src/engine/BSScript/IVirtualMachine.h
@@ -17,7 +19,15 @@ set(headers ${headers}
 	src/engine/Tasklet/TaskletManager.h
 	src/engine/Tasklet/TaskletUpdateWindow.h
 	src/engine/VRPlayroom.h
+	src/hook/SaveEntry.h
 	src/hook/hooks.h
+	src/profile/Checked.h
+	src/profile/Control.h
+	src/profile/EventAccess.h
+	src/profile/Lifecycle.h
+	src/profile/Profiler.h
+	src/profile/SaveAdmission.h
+	src/profile/StackAccess.h
 	src/reference/BSScript/IObjectProcessor.h
 	src/reference/BSScript/IVirtualMachine.h
 	src/reference/BSScript/Internal/CodeTasklet.h

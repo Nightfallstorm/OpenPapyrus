@@ -14,6 +14,9 @@ set(sources ${sources}
 	src/engine/VRPlayroom.cpp
 	src/hook/hooks.cpp
 	src/main.cpp
+	src/profile/Control.cpp
+	src/profile/Lifecycle.cpp
+	src/profile/Profiler.cpp
 	src/reference/BSScript/Internal/CodeTasklet.cpp
 	src/reference/BSScript/Internal/NativeFunctionStub.cpp
 	src/reference/BSScript/Internal/RawFuncCallQuery.cpp

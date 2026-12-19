@@ -1,6 +1,9 @@
 #include "CodeTasklet.h"
 
 #include "VirtualMachine.h"
+#include "profile/Control.h"
+#include "profile/StackAccess.h"
+#include "profile/Checked.h"
 #include "engine/TLSTaskFlagGuard.h"
 #include "engine/BSScript/Util.h"
 
@@ -223,8 +226,22 @@ namespace Engine::BSScript::Internal
 		return result;
 	}
 
+	// Stack-local only. No state is retained in the tasklet on handoff.
+	struct CpuInterval {
+		OpenPapyrus::Lifecycle::Dispatch dispatch;
+		void start(VirtualMachine* vm, RE::BSScript::Stack* stack) {
+			if (!OpenPapyrus::Lifecycle::Enabled(OP_CPU_SLICE)) return;
+			const auto frame = stack->top;
+			const auto fn = frame ? frame->owningFunction.get() : nullptr;
+			dispatch.Start(OP_CPU_SLICE, vm, stack, stack->stackID, stack->frames, nullptr, frame,
+				fn ? fn->GetObjectTypeName().c_str() : nullptr, fn ? fn->GetName().c_str() : nullptr);
+		}
+		void stop() { dispatch.Finish(OP_OK); }
+	};
+
 	void CodeTasklet::Process()
 	{
+		OpenPapyrus::Control::Execution executionScope;
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk15);
 
 		// DIVERGENCE: A stack handed off in the middle of a slice (a queued return or call, a suspension, a re-queued tasklet) can be completed, resumed and freed by another tasklet
@@ -232,6 +249,16 @@ namespace Engine::BSScript::Internal
 		const auto heldStack = BSTSmartPointer(stack);
 		const auto heldTasklet = BSTSmartPointer(this);
 
+		// DIVERGENCE: Pin the subscriber set across this slice. Do not inspect frames on exit.
+		OpenPapyrus::Lifecycle::Dispatch slice;
+		if (OpenPapyrus::Lifecycle::Enabled(OP_PROCESS)) {
+			const auto frame = stack->top;
+			const auto self = frame && frame->self.IsObject() ? frame->self.GetObject() : nullptr;
+			slice.Start(OP_PROCESS, vm, stack, stack->stackID, stack->frames, self.get(), frame);
+		}
+
+		CpuInterval cpu;
+		cpu.start(vm, stack);
 		BSBitReader instructionReader{nullptr, 0};
 
 		SetupFromStack(instructionReader);
@@ -253,12 +280,13 @@ namespace Engine::BSScript::Internal
 
 			if (this->stack->freezeState == Stack::FreezeState::kFreezing) {
 				this->topFrame->instructionPointer = instructionBitPosition;
+				cpu.stop();
 				vm->FreezeStack(BSTSmartPointer(stack));
 				break;
 			}
 
 			if (instructionBitPosition >= this->instructionDataBitCount) {
-				keepProcessing = ReturnValueAndResumeCaller(Variable(), instructionReader);
+				keepProcessing = ReturnValueAndResumeCaller(Variable(), instructionReader, cpu);
 			} else {
 				// switch 36 cases
 				switch (const auto opCode = static_cast<OpCode>(instructionReader.readRawBits(6))) // switch jump
@@ -383,12 +411,12 @@ namespace Engine::BSScript::Internal
 				case OpCode::kPROPGET:
 				case OpCode::kPROPSET:
 				{
-					keepProcessing = HandleCALL(instructionReader);
+					keepProcessing = HandleCALL(instructionReader, cpu);
 					break;
 				}
 				case OpCode::kRETURN:
 				{
-					keepProcessing = HandleRETURN(instructionReader);
+					keepProcessing = HandleRETURN(instructionReader, cpu);
 					break;
 				}
 				case OpCode::kSTRCAT:
@@ -429,7 +457,8 @@ namespace Engine::BSScript::Internal
 				default:
 				{
 					FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, R"(Unimplemented opcode %u - aborting function)", opCode);
-					keepProcessing = ReturnValueAndResumeCaller(Variable(), instructionReader);
+					callFailed = true;
+					keepProcessing = ReturnValueAndResumeCaller(Variable(), instructionReader, cpu);
 				}
 				}
 			}
@@ -449,6 +478,7 @@ namespace Engine::BSScript::Internal
 
 				this->resumeReason = ResumeReason::kNotResumingNoIncrement;
 
+				cpu.stop();
 				vm->PushTask(this);
 
 				keepProcessing = false;
@@ -456,12 +486,14 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool CodeTasklet::ReturnValueAndResumeCaller(const Variable& returnValue, BSBitReader& reader)
+	bool CodeTasklet::ReturnValueAndResumeCaller(const Variable& returnValue, BSBitReader& reader, CpuInterval& cpu)
 	{
 		stack->returnValue = returnValue;
+		cpu.stop();
 
 		if (stack->frames > 1) {
 			if (vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true)) {
+				cpu.start(vm, stack);
 				SetupFromStack(reader);
 				CompleteFunctionCall(reader);
 				return true; // KeepProcessing
@@ -479,19 +511,45 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	void CodeTasklet::CompleteFunctionCall(BSBitReader& reader) const
+	void CodeTasklet::CompleteFunctionCall(BSBitReader& reader)
 	{
-		if (reader.getBitPosition(instructionDataStart) >= instructionDataBitCount) {
+		// DIVERGENCE: Observe the caller before decoding and report the real store result.
+		OpenPapyrus::Control::Decision completion;
+		OP_CompletionSite detail{};
+		auto& site = detail.site;
+		const bool failed = callFailed;
+		callFailed = false;
+		const auto callIP = reader.getBitPosition(instructionDataStart);
+		const bool readable = callIP < instructionDataBitCount && instructionDataBitCount - callIP >= 6;
+		const auto opCode = static_cast<OpCode>(readable ? reader.readRawBits(6) : 63u);
+		if (OpenPapyrus::Control::Enabled(OP_COMPLETE_CALL) && topFrame && stack->top == topFrame) {
+			site.point = OP_COMPLETE_CALL;
+			site.vm = vm;
+			site.stack = stack;
+			site.ticket.stack_id = stack->stackID;
+			site.depth = stack->frames;
+			site.frame = topFrame;
+			site.function = topFrame->owningFunction.get();
+			site.type = topFrame->owningObjectType.get();
+			site.name = topFrame->owningFunction ? topFrame->owningFunction->GetName().c_str() : nullptr;
+			site.self = topFrame->self.IsObject() ? topFrame->self.GetObject().get() : nullptr;
+			site.ip = callIP;
+			site.opcode = static_cast<uint32_t>(opCode);
+			site.value = &stack->returnValue;
+			completion.Select(site);
+		}
+		if (!readable) {
+			completion.Settle(OP_ABORTED, OP_BAD_CALL);
 			FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Instruction pointer went beyond the end of the function after returning from a function call.");
 			return;
 		}
-
+		int32_t write = OP_BAD_CALL;
 		uint64_t trailingArgsToSkip = 0;
 
 		ByteCode::Argument destArg{};
 		Variable           stackReturnValue{};
 
-		switch (const auto opCode = static_cast<OpCode>(reader.readRawBits(6))) {
+		switch (opCode) {
 		case OpCode::kCALLMETHOD:
 		case OpCode::kCALLPARENT:
 		case OpCode::kCALLSTATIC:
@@ -507,10 +565,13 @@ namespace Engine::BSScript::Internal
 			if (opCode == OpCode::kCALLMETHOD || opCode == OpCode::kCALLSTATIC)
 				ByteCode::Argument::SkipFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
-			destArg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
+			const bool decoded = destArg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
 			stackReturnValue = stack->returnValue;
-			StoreVariable(destArg, stackReturnValue, false, false, 0);
+			bool voidSlot = false;
+			const bool stored = StoreVariable(destArg, stackReturnValue, false, false, 0, &voidSlot);
+			write = !decoded ? OP_BAD_CALL : stored ? (voidSlot ? OP_VOID_SLOT : OP_ASSIGNED) :
+				destArg.GetType() == ByteCode::Argument::Type::kNone ? OP_NO_DESTINATION : OP_WRITE_FAILED;
 			break;
 		}
 
@@ -521,9 +582,12 @@ namespace Engine::BSScript::Internal
 			ByteCode::Argument::SkipFromBitStream(reader, localVarBitCount, memberVarBitCount);
 			ByteCode::Argument::SkipFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
-			destArg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
+			const bool decoded = destArg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 			stackReturnValue = stack->returnValue;
-			StoreVariable(destArg, stackReturnValue, false, false, 0);
+			bool voidSlot = false;
+			const bool stored = StoreVariable(destArg, stackReturnValue, false, false, 0, &voidSlot);
+			write = !decoded ? OP_BAD_CALL : stored ? (voidSlot ? OP_VOID_SLOT : OP_ASSIGNED) :
+				destArg.GetType() == ByteCode::Argument::Type::kNone ? OP_NO_DESTINATION : OP_WRITE_FAILED;
 			break;
 		}
 
@@ -533,6 +597,7 @@ namespace Engine::BSScript::Internal
 			// to store - just skip the one remaining trailing slot and move on.
 			ByteCode::Argument::SkipFromBitStream(reader, localVarBitCount, memberVarBitCount);
 			ByteCode::Argument::SkipFromBitStream(reader, localVarBitCount, memberVarBitCount);
+			write = OP_NO_DESTINATION;
 			trailingArgsToSkip = 1;
 			break;
 		}
@@ -549,6 +614,42 @@ namespace Engine::BSScript::Internal
 		// The call's actual argument list (or, for kPROPSET, the one leftover slot).
 		for (uint64_t i = 0; i < trailingArgsToSkip; i++)
 			ByteCode::Argument::SkipFromBitStream(reader, localVarBitCount, memberVarBitCount);
+
+		if (!site.frame) {
+			return;
+		}
+		const auto matches = [&] {
+			return stack->top == site.frame && topFrame == site.frame && stack->frames == site.depth &&
+				stack->stackID == site.ticket.stack_id && topFrame->owningFunction.get() == site.function &&
+				topFrame->instructionPointer == site.ip && site.ticket.generation == OpenPapyrus::Lifecycle::Generation();
+		};
+		if (!matches()) {
+			completion.Settle(OP_ABORTED, write);
+			return;
+		}
+		// DIVERGENCE: Validate the selected target before settling so the handler can choose deterministically.
+		detail.next_ip = reader.getBitPosition(instructionDataStart);
+		const auto target = completion.choice.target_ip;
+		if (site.function && detail.next_ip <= instructionDataBitCount) {
+			const auto isVoid = topFrame->owningFunction->GetReturnType().GetRawType() == TypeInfo::RawType::kNone;
+			const bool fromCall = opCode == OpCode::kCALLMETHOD || opCode == OpCode::kCALLPARENT || opCode == OpCode::kCALLSTATIC;
+			const bool forward = !failed && target > detail.next_ip &&
+				OpenPapyrus::Control::Forward<OpCode>(reader, detail.next_ip, instructionDataBitCount, target,
+					completion.choice.target_opcode, localVarBitCount, memberVarBitCount, jumpBitCount, fromCall);
+			detail.resume_flags = OpenPapyrus::Control::ResumeFlags(opCode, write, failed, isVoid, forward);
+		}
+		const auto allowed = detail.resume_flags;
+		const auto resume = completion.Settle(OP_COMMIT, write, &site);
+		if (resume == OP_CONTINUE || !matches()) {
+			return;
+		}
+		if ((resume == OP_EXIT && (allowed & OP_CAN_EXIT)) ||
+			(resume == OP_EXIT_VOID && (allowed & OP_CAN_EXIT_VOID))) {
+			// Fall through normal end-of-script handling. The caller stores None using its declared slot type.
+			reader.seek(instructionDataStart, instructionDataBitCount);
+		} else if (resume == OP_FORWARD && (allowed & OP_CAN_FORWARD)) {
+			reader.seek(instructionDataStart, target);
+		}
 	}
 
 	void CodeTasklet::HandleIADD(BSBitReader& reader) const
@@ -1140,23 +1241,27 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool CodeTasklet::HandleCALL(BSBitReader& reader)
+	bool CodeTasklet::HandleCALL(BSBitReader& reader, CpuInterval& cpu)
 	{
 		const auto callStartPosition = reader.getBitPosition(instructionDataStart) - 6;
 
 		topFrame->instructionPointer = callStartPosition;
+		callFailed = false;
 
 		BSTSmartPointer<IFuncCallQuery> a_query = BSTSmartPointer(this);
 		BSTSmartPointer<Stack>          stackPtr = BSTSmartPointer(stack); // TODO: Should stack be BSTSmartPointer over raw ptr?
 
+		cpu.stop();
 		switch (vm->AttemptFunctionCall(stackPtr, a_query, true)) {
 		case VirtualMachine::FunctionCallStatus::kRunning:
 		{
+			cpu.start(vm, stack);
 			SetupFromStack(reader);
 			return true;
 		}
 		case VirtualMachine::FunctionCallStatus::kComplete:
 		{
+			cpu.start(vm, stack);
 			reader.seek(instructionDataStart, callStartPosition);
 			CompleteFunctionCall(reader);
 			return true;
@@ -1172,7 +1277,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool CodeTasklet::HandleRETURN(BSBitReader& reader)
+	bool CodeTasklet::HandleRETURN(BSBitReader& reader, CpuInterval& cpu)
 	{
 		ByteCode::Argument destinationArg{};
 		Variable           returnValue{};
@@ -1181,10 +1286,11 @@ namespace Engine::BSScript::Internal
 		bool resolved = destinationArg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
 		if (!resolved || !ConvertArgumentToVariable(destinationArg, returnValue)) {
+			callFailed = true;
 			returnValue.SetNone();
 		}
 
-		bool keepProcessing = ReturnValueAndResumeCaller(returnValue, reader);
+		bool keepProcessing = ReturnValueAndResumeCaller(returnValue, reader, cpu);
 
 		return keepProcessing;
 	}
@@ -1457,8 +1563,8 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	// TODO: Technically returns `bool`, but only one Skyrim caller that cares about the bool result appears unused. Verify for certainty
-	void CodeTasklet::StoreVariable(const ByteCode::Argument& a_argIdentifier, const Variable& a_variable, const bool allowTypeMismatchAsWarning, const bool isArrayIndexed, const std::int32_t arrayIndex) const
+	// DIVERGENCE: Report actual assignment to the call completion observer.
+	bool CodeTasklet::StoreVariable(const ByteCode::Argument& a_argIdentifier, const Variable& a_variable, const bool allowTypeMismatchAsWarning, const bool isArrayIndexed, const std::int32_t arrayIndex, bool* voidSlot) const
 	{
 		bool      isSelf = false;
 		bool      isState = false;
@@ -1489,7 +1595,7 @@ namespace Engine::BSScript::Internal
 
 		if (isSelf) {
 			FormatAndPostError(errorLogger, stack, ErrorLogger::Severity::kError, "Self variable is read-only, cannot assign a value to it");
-			return;
+			return false;
 		}
 
 		if (isState && topFrame->self.IsObject() && topFrame->self.GetObject() != nullptr) {
@@ -1505,11 +1611,15 @@ namespace Engine::BSScript::Internal
 				} else {
 					object->currentState = a_variable.GetString();
 				}
+				return true;
 			}
 		}
 
 		// --- Main assignment: type-check, then actually write the value ---
 		if (resolved && destVariable != nullptr) {
+			if (voidSlot) {
+				*voidSlot = destVariable->GetType().GetRawType() == TypeInfo::RawType::kNone;
+			}
 			bool resetOnMismatch = false;
 
 			if (a_variable.GetType() != destVariable->GetType()) {
@@ -1581,8 +1691,10 @@ namespace Engine::BSScript::Internal
 				} else {
 					*destVariable = a_variable;
 				}
+				return !resetOnMismatch;
 			}
 		}
+		return false;
 	}
 
 	void CodeTasklet::CastAndStoreVariable(const ByteCode::Argument& a_argIdentifier, const Variable& a_variable) const

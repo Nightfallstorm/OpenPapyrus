@@ -34,6 +34,18 @@ If a change is not marked `DIVERGENCE:`, the same change should exist in `refere
 
 ## Improvements/Changes
 
+### Optional synchronous control
+
+[ABI 3](../../docs/Control.md) adds provider-owned call selection, guarded continuation, object visits and VM snapshots. Update-window requests transport C++ exceptions back to the requesting worker. No control state is serialized. See [save admission](../../docs/SaveAdmission.md), [stack access](../../docs/StackAccess.md) and [checked replay](../../docs/CheckedReplay.md).
+
+### Synchronous lifecycle observers
+
+The [lifecycle API](../../docs/Lifecycle.md) pairs entry and exit on the executing thread. It snapshots terminal state before erasing a registered stack and delivers the notification after leaving the running-stack critical section. The engine retains control of dispatch and return values.
+
+### Native profiling
+
+The [native profiling interface](../../docs/Profiling.md) records dispatches, returns and explicit waits for opt-in observers. Queue producers copy metadata without calling subscribers. [Call entry](../../docs/ProfileEntry.md) and [CPU intervals](../../docs/CpuSlices.md) use separate synchronous callbacks. No serialization fields or VM layout changes are required.
+
 ### Tasklet decoupling
 
 Code: [`Tasklet/TaskletManager`](Tasklet), with the `DIVERGENCE:` sites in

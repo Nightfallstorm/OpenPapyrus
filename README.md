@@ -47,6 +47,7 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     replaced by one that gives every stack a single 2 KB slab (frames are packed into it), recycles freed slabs and caps total
     stack memory at 200 MB. Calls and returns stop allocating, and variable access searches one page instead of several.
     See the [engine README](src/engine/README.md#stack-memory-policy).
+- **Native plugin API.** SKSE plugins can observe calls and CPU intervals, inspect VM state and request call control. See the [public C header](include/OpenPapyrusAPI.h) and [profiling guide](docs/Profiling.md).
 - **Event-based stack suspension.** Vanilla parks every stack that cannot continue (object not initialized, object locked by
     another stack, out of memory) in one queue and retries all of them once per frame, and nearly every retry fails. The
     engine parks stacks per object ([`SuspendedStackManager`](src/engine/Stack/Suspension)) and wakes the next waiter as

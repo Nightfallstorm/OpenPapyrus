@@ -1,10 +1,18 @@
 #include "VirtualMachine.h"
+#include "profile/Control.h"
+#include "profile/StackAccess.h"
+#include "profile/Checked.h"
+#include "profile/EventAccess.h"
 
 #include <immintrin.h>
+#include "REX/W32/KERNEL32.h"
 #include <utility>
+#include <unordered_set>
 
 #include "RE/N/NativeFunctionBase.h"
+#include "../../../../include/OpenPapyrusNative.h"
 #include "RawFuncCallQuery.h"
+#include "ScriptFunction.h"
 #include "engine/BSScript/LinkerProcessor.h"
 #include "engine/BSScript/Util.h"
 #include "engine/Stack/Memory/SlabMemoryPagePolicy.h"
@@ -213,7 +221,8 @@ namespace
 	bool ExchangeObjectLock(Stack* a_stack, Object* a_current, Object* a_next)
 	{
 		if (a_current == a_next) {
-			return true;
+			// DIVERGENCE: A retried query can now choose its caller after having released it.
+			return !a_next || a_next->GetOwningStack() == a_stack || a_next->TryLockToStack(a_stack);
 		}
 
 		if (a_current != nullptr) {
@@ -415,6 +424,126 @@ namespace
 
 namespace Engine::BSScript::Internal
 {
+	// DIVERGENCE: Copy metadata at the actual dispatch site, including update-thread handoffs.
+	namespace profile = OpenPapyrus::Profile;
+	namespace lifecycle = OpenPapyrus::Lifecycle;
+	namespace control = OpenPapyrus::Control;
+	static control::WaitRegistry observedWaits;
+
+	static bool Checkpoint(VirtualMachine* vm, uint32_t point)
+	{
+		if (!control::Enabled(point)) {
+			return true;
+		}
+		struct Window
+		{
+			bool saved{ control::atCheckpoint };
+			Window() { control::atCheckpoint = true; }
+			~Window() { control::atCheckpoint = saved; }
+		} window;
+		OP_Site site{};
+		site.vm = vm;
+		site.point = point;
+		control::Decision decision;
+		if (decision.Select(site) == OP_DENY_SAVE) {
+			decision.Settle(OP_COMMIT);
+			return false;
+		}
+		return true;
+	}
+
+	// DIVERGENCE: Both dispatch paths report the actual invocation on its executing thread.
+	static IFunction::CallResult ObserveCall(VirtualMachine* vm, const BSTSmartPointer<Stack>& stack,
+		IFunction* fn, ErrorLogger* logger, bool tasklet, bool& held)
+	{
+		auto invoke = [&] {
+			// Both routes reach this point after any hold/replay decision. The
+			// active executor owns the complete frame chain until Call begins.
+			if (lifecycle::Enabled(OP_PROFILE_ENTRY)) {
+				lifecycle::Dispatch entry;
+				entry.Start(OP_PROFILE_ENTRY, vm, stack.get(), stack->stackID, stack->frames,
+					nullptr, stack->top, fn->GetObjectTypeName().c_str(), fn->GetName().c_str());
+				entry.Finish(OP_OK);
+			}
+			if (lifecycle::Enabled(OP_CPU_SLICE) && fn->GetIsNative()) {
+				lifecycle::Dispatch cpu;
+				cpu.Start(OP_CPU_SLICE, vm, stack.get(), stack->stackID, stack->frames, nullptr,
+					stack->top, fn->GetObjectTypeName().c_str(), fn->GetName().c_str(), 0, OP_CPU_NATIVE);
+				const auto result = fn->Call(stack, logger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(vm), tasklet);
+				cpu.Finish(OP_OK, static_cast<int32_t>(result));
+				return result;
+			}
+			return fn->Call(stack, logger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(vm), tasklet);
+		};
+		// DIVERGENCE: Gate both direct and update-window calls before native side effects.
+		if ((!lifecycle::Enabled(OP_NATIVE_CALL) && !control::Enabled(OP_BEFORE_NATIVE)) || !fn->GetIsNative()) {
+			return invoke();
+		}
+		lifecycle::Dispatch call;
+		const auto frame = stack->top;
+		const auto self = frame && frame->self.IsObject() ? frame->self.GetObject() : nullptr;
+		control::Decision gate;
+		if (control::Enabled(OP_BEFORE_NATIVE)) {
+			OP_Site site{};
+			site.point = OP_BEFORE_NATIVE;
+			site.ticket.stack_id = stack->stackID;
+			site.vm = vm;
+			site.stack = stack.get();
+			site.frame = frame;
+			site.self = self.get();
+			site.type = frame ? frame->owningObjectType.get() : nullptr;
+			site.name = fn->GetName().c_str();
+			site.function = fn;
+			site.kind = fn->GetIsStatic() ? OP_STATIC : OP_MEMBER;
+			site.depth = stack->frames;
+			site.ip = frame && frame->previousFrame ? frame->previousFrame->instructionPointer : 0;
+			site.count = frame && frame->size >= fn->GetParamCount() ? fn->GetParamCount() : 0;
+			if (frame && site.count) {
+				site.args = &frame->GetStackFrameVariable(0, frame->GetPageForFrame());
+			}
+			const auto action = gate.Select(site);
+			held = action == OP_HOLD;
+			if (action == OP_REPLAY_VOID) {
+				const auto saved = static_cast<IFunction::CallResult>(gate.choice.native_result);
+				if (!frame || stack->top != frame || frame->owningFunction.get() != fn ||
+					!OpenPapyrus::Native::CanReplayVoid(fn) ||
+					(saved != IFunction::CallResult::kCompleted && saved != IFunction::CallResult::kFailedAbort)) {
+					gate.Settle(OP_ABORTED);
+					return IFunction::CallResult::kFailedAbort;
+				}
+				stack->returnValue = Variable();
+				gate.Settle(OP_COMMIT, static_cast<int32_t>(saved));
+				return saved;
+			}
+			if (action == OP_HOLD) {
+				gate.Settle(OP_ROLLBACK);
+				return IFunction::CallResult::kFailedRetry;
+			}
+		}
+		call.Start(OP_NATIVE_CALL, vm, stack.get(), stack->stackID, stack->frames,
+			self.get(), frame, fn->GetObjectTypeName().c_str(), fn->GetName().c_str());
+		const auto result = invoke();
+		gate.Settle(OP_COMMIT, static_cast<int32_t>(result));
+		const bool failed = result == IFunction::CallResult::kFailedRetry || result == IFunction::CallResult::kFailedAbort;
+		call.Finish(failed ? OP_FAILED : OP_OK, static_cast<int32_t>(result));
+		return result;
+	}
+
+	static uint32_t TerminalFlags(const Stack& stack) noexcept
+	{
+		return (stack.state == Stack::State::kFinished ? uint32_t(OP_STACK_FINISHED) : 0u) |
+			(!stack.frames && !stack.top ? uint32_t(OP_STACK_EMPTY) : 0u);
+	}
+
+	static void ProfileEntry(const Stack& stack, const IFunction& function) noexcept
+	{
+		if (profile::Enabled(OP_ENTER | OP_RETURN | OP_SUSPEND | OP_RESUME)) {
+			profile::Record(OP_ENTER, stack.stackID, stack.frames, OP_NORMAL,
+				function.GetObjectTypeName().c_str(), function.GetStateName().c_str(),
+				function.GetName().c_str(), function.GetIsNative());
+		}
+	}
+
 	VirtualMachine::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
 		IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface) :
 		errorLogger(a_errorLogger), memoryPagePolicy(a_memoryPagePolicy), handlePolicy(a_handlePolicy), objectBindPolicy(a_objectBindPolicy), freezeQuery(a_freezeQuery),
@@ -468,6 +597,246 @@ namespace Engine::BSScript::Internal
 		// The new slab policy favors CPU time (minimal page creation/destruction/searching, minimal heap access) at the cost of memory (large pages upfront). Even in extreme, extreme cases, stackframe page allocation
 		// should only be a couple MBs which, while memory inefficient, is sufficiently small enough to be worth having for the performance benefits
 		memoryPagePolicy = &SlabMemoryPagePolicy::GetSingleton();
+		// DIVERGENCE: Optional read-only profiling.
+		profile::SetVM(static_cast<IVirtualMachine*>(this));
+		// DIVERGENCE: Protect metadata with native guards and attempt the object claim only once.
+		control::Install([](const void* vm, void* const* objects, uint32_t count, OP_GroupVisit visit, void* context) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm)) {
+				return 0;
+			}
+			auto& owner = *static_cast<VirtualMachine*>(const_cast<void*>(vm));
+			control::TryGuard types(owner.typeInfoLock, REX::W32::GetCurrentThreadId());
+			if (!types) {
+				return 0;
+			}
+			control::TryGuard resets(owner.objectResetLock, REX::W32::GetCurrentThreadId());
+			if (!resets) {
+				return 0;
+			}
+			// DIVERGENCE: Cleanup may change circular fields without acquiring a stack.
+			control::TryGuard attached(owner.attachedScriptsLock, REX::W32::GetCurrentThreadId());
+			if (!attached) {
+				return 0;
+			}
+			// The Update sweep wakes contenders without synchronous re-entry from this API.
+			return control::VisitGroup<Object>(objects, count, [&] { visit(context, objects, count); }) ? 1 : 0;
+		}, [](const void* vm, const void* stack, uint32_t id, OP_VMSnapshot* out) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm)) {
+				return 0;
+			}
+			const auto& owner = *static_cast<const VirtualMachine*>(vm);
+			control::TryGuard frozen(owner.frozenStacksLock, REX::W32::GetCurrentThreadId());
+			if (!frozen) {
+				return 0;
+			}
+			control::TryGuard running(owner.runningStacksLock, REX::W32::GetCurrentThreadId());
+			if (!running) {
+				return 0;
+			}
+			const auto active = owner.allRunningStacks.find(id);
+			const auto waiting = owner.waitingLatentReturns.find(id);
+			*out = { lifecycle::Generation(), static_cast<uint32_t>(owner.freezeState.get()), owner.frozenStacksCount,
+				static_cast<uint32_t>(owner.allRunningStacks.size()), static_cast<uint32_t>(owner.waitingLatentReturns.size()),
+				stack && active != owner.allRunningStacks.end() && active->second.get() == stack,
+				stack && waiting != owner.waitingLatentReturns.end() && waiting->second.get() == stack };
+			return 1;
+		}, [](const void* vm, uint32_t id, OP_StackVisit visit, void* context) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm)) {
+				return 0;
+			}
+			const auto& owner = *static_cast<const VirtualMachine*>(vm);
+			BSTSmartPointer<Stack> stack;
+			OP_Ticket ticket{};
+			{
+				BSSpinLockGuard running(owner.runningStacksLock);
+				const auto it = owner.allRunningStacks.find(id);
+				if (it == owner.allRunningStacks.end() || !it->second || !lifecycle::Identify(it->second.get(), id, &ticket)) {
+					return 0;
+				}
+				stack = it->second;
+			}
+			visit(context, stack.get(), &ticket);
+			return 1;
+		}, [](const void* vm, uint32_t sources, OP_BindingVisit visit, void* context) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm)) {
+				return 0;
+			}
+			const auto& owner = *static_cast<const VirtualMachine*>(vm);
+			if (!owner.handlePolicy) {
+				return 0;
+			}
+			const auto generation = lifecycle::Generation();
+			control::BindingSnapshot<BSTSmartPointer<Object>, RE::BSScript::IObjectHandlePolicy> view(owner.handlePolicy);
+			try {
+				control::TryGuard guard(owner.attachedScriptsLock, REX::W32::GetCurrentThreadId());
+				if (!guard || generation != lifecycle::Generation()) {
+					return 0;
+				}
+				view.Capture(sources, owner.attachedScripts, owner.objectsAwaitingCleanup);
+			} catch (const std::bad_alloc&) {
+				return 0;
+			}
+			if (view.rows.size() > UINT32_MAX || generation != lifecycle::Generation()) {
+				return 0;
+			}
+			visit(context, view.rows.data(), static_cast<uint32_t>(view.rows.size()), generation);
+			return 1;
+		});
+		// DIVERGENCE: Expose only immutable subobjects of this engine's script functions.
+		control::InstallAccess([](const void* vm, const void* function, OP_ScriptView* out) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm)) {
+				return 0;
+			}
+			return control::ScriptView<ScriptFunction>(static_cast<const IFunction*>(function), out) ? 1 : 0;
+		}, [](const void* vm, OP_MetadataVisit visit, void* context) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm)) {
+				return OP_ACCESS_INVALID;
+			}
+			const auto& owner = *static_cast<const VirtualMachine*>(vm);
+			control::TryGuard guard(owner.typeInfoLock, REX::W32::GetCurrentThreadId());
+			if (!guard) {
+				return OP_ACCESS_BUSY;
+			}
+			visit(context);
+			return OP_ACCESS_OK;
+		}, [](const void* vm, void* const* arrays, uint32_t count, OP_GroupVisit visit, void* context) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm)) {
+				return 0;
+			}
+			return control::VisitArrays<RE::BSScript::Array>(arrays, count, REX::W32::GetCurrentThreadId(),
+				[&] { visit(context, arrays, count); }) ? 1 : 0;
+		});
+		control::InstallStacks([](const void* vm, const OP_Ticket* tickets, uint32_t count, OP_StacksVisit visit, void* ctx) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm) || !lifecycle::Enabled(OP_TERMINAL)) {
+				return OP_ACCESS_INVALID;
+			}
+			const auto& owner = *static_cast<const VirtualMachine*>(vm);
+			control::Inspection inspection;
+			if (!inspection.held) {
+				return OP_ACCESS_BUSY;
+			}
+			const auto thread = REX::W32::GetCurrentThreadId();
+			control::TryGuard frozen(owner.frozenStacksLock, thread);
+			if (!frozen) {
+				return OP_ACCESS_BUSY;
+			}
+			control::TryGuard running(owner.runningStacksLock, thread);
+			if (!running) {
+				return OP_ACCESS_BUSY;
+			}
+			std::vector<OP_StackView> rows;
+			auto append = [&](uint32_t id, const OP_Ticket* expected) {
+				const auto it = owner.allRunningStacks.find(id);
+				if (it == owner.allRunningStacks.end() || !it->second) {
+					return false;
+				}
+				auto* stack = it->second.get();
+				OP_Ticket live{};
+				if (stack->stackID != id || !lifecycle::Identify(stack, id, &live) ||
+					(expected && !control::SameTicket(*expected, live))) {
+					return false;
+				}
+				const auto latent = owner.waitingLatentReturns.find(id);
+				const bool waiting = latent != owner.waitingLatentReturns.end();
+				if (waiting != (stack->state == Stack::State::kWaitingOnLatentFunction)) {
+					return false;
+				}
+				auto* top = stack->top;
+				OP_Wait wait{ live, 0, 0, 0 };
+				if (waiting) {
+					if (latent->second.get() != stack || !top || !stack->frames || top->parent != stack || !top->owningFunction) {
+						return false;
+					}
+					wait = observedWaits.Get(live, top, top->owningFunction.get());
+				}
+				rows.push_back({ wait, stack, top, stack->frames, static_cast<uint32_t>(stack->state.get()),
+					static_cast<uint32_t>(stack->freezeState.get()), static_cast<uint32_t>(owner.freezeState.get()) });
+				return true;
+			};
+			try {
+				if (!tickets) {
+					rows.reserve(owner.waitingLatentReturns.size());
+					for (const auto& entry : owner.waitingLatentReturns) {
+						if (!append(entry.first, nullptr)) {
+							return OP_ACCESS_INVALID;
+						}
+					}
+				} else {
+					if (count > owner.allRunningStacks.size()) {
+						return OP_ACCESS_INVALID;
+					}
+					rows.reserve(count);
+					std::unordered_set<uint32_t> unique;
+					for (uint32_t i = 0; i < count; ++i) {
+						if (!unique.insert(tickets[i].stack_id).second || !append(tickets[i].stack_id, tickets + i)) {
+							return OP_ACCESS_INVALID;
+						}
+					}
+				}
+			} catch (const std::bad_alloc&) {
+				return OP_ACCESS_BUSY;
+			}
+			visit(ctx, rows.data(), static_cast<uint32_t>(rows.size()));
+			return OP_ACCESS_OK;
+		}, [](const void* vm, const OP_Wait* wait, const void* value) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm) || !lifecycle::Enabled(OP_TERMINAL)) {
+				return OP_ACCESS_INVALID;
+			}
+			if (control::pathDepth) {
+				return OP_ACCESS_BUSY;
+			}
+			auto& owner = *static_cast<VirtualMachine*>(const_cast<void*>(vm));
+			lifecycle::Removals removals;
+			control::Inspection inspection;
+			if (!inspection.held) {
+				return OP_ACCESS_BUSY;
+			}
+			const auto thread = REX::W32::GetCurrentThreadId();
+			control::TryGuard running(owner.runningStacksLock, thread);
+			if (!running) {
+				return OP_ACCESS_BUSY;
+			}
+			{
+				control::TryGuard frozen(owner.frozenStacksLock, thread);
+				if (!frozen || owner.freezeState != VirtualMachine::FreezeState::kNotFrozen) {
+					return OP_ACCESS_BUSY;
+				}
+			}
+			const auto id = wait->ticket.stack_id;
+			const auto it = owner.waitingLatentReturns.find(id);
+			const auto active = owner.allRunningStacks.find(id);
+			if (it == owner.waitingLatentReturns.end() || active == owner.allRunningStacks.end() ||
+				!it->second || it->second.get() != active->second.get()) {
+				return OP_ACCESS_INVALID;
+			}
+			auto* stack = it->second.get();
+			auto* top = stack->top;
+			OP_Ticket ticket{};
+			const auto& result = *static_cast<const Variable*>(value);
+			if (stack->stackID != id || stack->state != Stack::State::kWaitingOnLatentFunction ||
+				!top || !stack->frames || top->parent != stack || !top->owningFunction ||
+				!lifecycle::Identify(stack, id, &ticket) ||
+				!observedWaits.Match(*wait, ticket, top, top->owningFunction.get()) ||
+				!(top->owningFunction->GetReturnType() == result.GetType())) {
+				return OP_ACCESS_INVALID;
+			}
+			// Keep the recursive running lock through the ordinary removal and return.
+			inspection.Release();
+			owner.ReturnFromLatent(id, result);
+			return OP_ACCESS_OK;
+		});
+		lifecycle::SetResolver([](const void* vm, const void* stack, uint32_t id, OP_Ticket* out) -> uint32_t {
+			if (!GetOpenPapyrusAPI(OP_ABI_V1)->owns_vm(vm)) {
+				return 0;
+			}
+			const auto& owner = *static_cast<const VirtualMachine*>(vm);
+			BSSpinLockGuard guard(owner.runningStacksLock);
+			const auto it = owner.allRunningStacks.find(id);
+			if (it == owner.allRunningStacks.end() || it->second.get() != stack) {
+				return 0;
+			}
+			return lifecycle::Identify(stack, id, out);
+		});
 	}
 
 	void VirtualMachine::SetLinkedCallback(ILoader* a_callback)
@@ -500,6 +869,14 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::Update(float a_budget)
 	{
+		OpenPapyrus::Control::Execution executionScope;
+		// DIVERGENCE: Scope of the VM entry, including early returns.
+		lifecycle::Dispatch scope;
+		if (lifecycle::Enabled(OP_UPDATE)) {
+			scope.Start(OP_UPDATE, this, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr);
+		}
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		// DIVERGENCE: Suspended stack manager greatly frees up CPU for the resume tasks with the vast majority
 		// of suspended stack retry polling gone. The budget is shifted to give more weight to the function messages
 		// to prioritize script throughput
@@ -765,6 +1142,7 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::ReloadType(const char* a_className)
 	{
+		OpenPapyrus::Control::Execution executionScope;
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// ReloadType may not need this, it is a pre-caution more than anything
 		TaskletExecutionGuard taskletGuard(taskletManager);
@@ -1103,6 +1481,11 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::SetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, Variable& a_setVal)
 	{
+		// DIVERGENCE: Scope of the VM entry, including early returns.
+		lifecycle::Dispatch scope;
+		if (lifecycle::Enabled(OP_SET_PROPERTY)) {
+			scope.Start(OP_SET_PROPERTY, this, nullptr, 0, 0, a_obj.get(), nullptr, nullptr, a_propertyName);
+		}
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
 		if (a_obj == nullptr) {
@@ -1167,6 +1550,11 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::GetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, BSTSmartPointer<IStackCallbackFunctor>& a_callback)
 	{
+		// DIVERGENCE: Scope of the VM entry, including early returns.
+		lifecycle::Dispatch scope;
+		if (lifecycle::Enabled(OP_GET_PROPERTY)) {
+			scope.Start(OP_GET_PROPERTY, this, nullptr, 0, 0, a_obj.get(), nullptr, nullptr, a_propertyName);
+		}
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
 		if (a_obj == nullptr) {
@@ -1224,8 +1612,15 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	void VirtualMachine::SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args)
+	__declspec(noinline) void VirtualMachine::SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args)
 	{
+		// DIVERGENCE: Isolate nested sends and direct dispatch during argument packing.
+		control::EventScope send(reinterpret_cast<uintptr_t>(_ReturnAddress()), a_handle);
+		// DIVERGENCE: Scope of the VM entry, including early returns.
+		lifecycle::Dispatch scope;
+		if (lifecycle::Enabled(OP_SEND)) {
+			scope.Start(OP_SEND, this, nullptr, 0, 0, nullptr, nullptr, nullptr, a_eventName.c_str(), a_handle);
+		}
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
 		BSScrapArray<BSTSmartPointer<Object>> targetObjects;
@@ -1244,12 +1639,20 @@ namespace Engine::BSScript::Internal
 		// callback is not used here
 		BSTSmartPointer<IStackCallbackFunctor> callback = nullptr;
 		for (auto& object : targetObjects) {
+			control::EventScope::Link direct(send, this, std::addressof(object), std::addressof(callback));
 			DispatchMethodCall1(object, a_eventName, a_args, callback);
 		}
 	}
 
 	void VirtualMachine::SendEventAll(const BSFixedString& a_eventName, IFunctionArguments* a_args)
 	{
+		// DIVERGENCE: Isolate nested sends and direct dispatch during argument packing.
+		control::EventScope broadcast;
+		// DIVERGENCE: Scope of the VM entry, including early returns.
+		lifecycle::Dispatch scope;
+		if (lifecycle::Enabled(OP_SEND_ALL)) {
+			scope.Start(OP_SEND_ALL, this, nullptr, 0, 0, nullptr, nullptr, nullptr, a_eventName.c_str());
+		}
 		BSSpinLockGuard guard(attachedScriptsLock);
 
 		for (const auto& [handle, scripts] : attachedScripts) {
@@ -1259,6 +1662,8 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::DispatchStaticCall(const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		BSTSmartPointer<ObjectTypeInfo> type = nullptr;
 		if (!GetScriptObjectType1(a_className, type)) {
 			return false;
@@ -1311,6 +1716,11 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::DispatchMethodCall1(BSTSmartPointer<Object>& a_obj, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
+		// DIVERGENCE: Isolate nested sends and direct dispatch during argument packing.
+		const auto origin = control::EventScope::Take(this, std::addressof(a_obj), std::addressof(a_result));
+		control::EventScope dispatchScope;
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		if (a_obj == nullptr) {
 			return false;
 		}
@@ -1344,6 +1754,27 @@ namespace Engine::BSScript::Internal
 			return false;
 		}
 
+		// DIVERGENCE: Only this packed recipient is eligible for suppression.
+		control::Decision recipient;
+		if (control::Enabled(OP_RECEIVER)) {
+			OP_ReceiverSite recipientSite{ {}, origin.pc, origin.handle };
+			auto& site = recipientSite.site;
+			site.point = OP_RECEIVER;
+			site.vm = this;
+			site.kind = OP_MEMBER;
+			site.self = a_obj.get();
+			site.type = type.get();
+			site.function = method.get();
+			site.name = a_fnName.c_str();
+			site.callback = a_result.get();
+			site.args = argsArray.data();
+			site.count = static_cast<uint32_t>(argsArray.size());
+			if (recipient.Select(site) == OP_SKIP) {
+				recipient.Settle(OP_COMMIT);
+				return true;
+			}
+		}
+
 		Variable selfVar{};
 		selfVar.SetObject(a_obj);
 		auto query = BSTSmartPointer(new RawFuncCallQuery(IFuncCallQuery::CallType::kMember, type, a_fnName, selfVar, argsArray));
@@ -1354,6 +1785,7 @@ namespace Engine::BSScript::Internal
 
 		// QueueFunctionCall
 		bool queued = stack != nullptr && QueueFunctionCall(stack, query);
+		recipient.Settle(queued ? OP_COMMIT : OP_ROLLBACK);
 
 		if (!queued) {
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Unable to call member function %s on object %s due to stack creation failure or queue full, call ignored.",
@@ -1366,6 +1798,8 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
+		// DIVERGENCE: Isolate nested sends and direct dispatch during argument packing.
+		control::EventScope dispatchScope;
 		BSTSmartPointer<Object> boundObject = nullptr;
 		bool                    found = FindBoundObject(a_handle, a_className.c_str(), boundObject);
 
@@ -1436,6 +1870,9 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::ReturnFromLatent(VMStackID a_stackID, const Variable& a_val)
 	{
+		OpenPapyrus::Control::Execution executionScope;
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		BSSpinLockGuard guard(runningStacksLock);
 
 		auto it = allRunningStacks.find(a_stackID);
@@ -1455,7 +1892,12 @@ namespace Engine::BSScript::Internal
 		}
 
 		auto waitingStack = it->second;
+		observedWaits.Forget(a_stackID);
 		waitingLatentReturns.erase(it);
+		// DIVERGENCE: Optional read-only profiling.
+		if (profile::Enabled()) {
+			profile::Record(OP_RESUME, stack->stackID, stack->frames, OP_LATENT);
+		}
 
 		const auto topFrame = stack->top;
 		const auto previousFrame = topFrame->previousFrame;
@@ -1547,6 +1989,11 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::BindObject(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded)
 	{
+		// DIVERGENCE: Scope of the VM entry, including early returns.
+		lifecycle::Dispatch scope;
+		if (lifecycle::Enabled(OP_BIND)) {
+			scope.Start(OP_BIND, this, nullptr, 0, 0, a_objPtr.get(), nullptr, nullptr, nullptr, a_handle);
+		}
 		if (a_objPtr == nullptr) {
 			return;
 		}
@@ -1669,6 +2116,11 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::UnbindObject(const BSTSmartPointer<Object>& a_objPtr)
 	{
+		// DIVERGENCE: Paired even if the object is already queued.
+		lifecycle::Dispatch scope;
+		if (lifecycle::Enabled(OP_UNBIND)) {
+			scope.Start(OP_UNBIND, this, nullptr, 0, 0, a_objPtr.get());
+		}
 		if (a_objPtr == nullptr) {
 			return;
 		}
@@ -1751,6 +2203,8 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, std::uint32_t a_numExtraDecrements)
 	{
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk16);
 
 		if (a_objPtr == nullptr) {
@@ -1854,11 +2308,31 @@ namespace Engine::BSScript::Internal
 
 	bool VirtualMachine::SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState)
 	{
+		OpenPapyrus::Control::Execution executionScope;
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// SaveGame normally runs after all stacks are frozen, which effectively halts tasklet execution in both engines.
 		// This guard is more of a fail-safe just in case
 		TaskletExecutionGuard guard(taskletManager);
+		// DIVERGENCE: Observe the VM transaction while tasklet execution is stopped.
+		lifecycle::Dispatch transaction;
+		transaction.Start(OP_SAVE, this);
+		if (control::Enabled(OP_SAVE_CHECK)) {
+			control::Decision check;
+			OP_Site site{};
+			site.vm = this;
+			site.point = OP_SAVE_CHECK;
+			if (check.Select(site) == OP_DENY_SAVE) {
+				check.Settle(OP_COMMIT);
+				transaction.Finish(OP_FAILED, 0);
+				return false;
+			}
+		}
+		lifecycle::Removals removals;
 		PrepareForSave();
+		if (!Checkpoint(this, OP_SAVE_READY)) {
+			transaction.Finish(OP_FAILED, 0);
+			return false;
+		}
 
 		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
 		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
@@ -1866,15 +2340,22 @@ namespace Engine::BSScript::Internal
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[1]);
 
-		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_bForceResetState);
+		const bool result = original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_bForceResetState);
+		transaction.Finish(result ? OP_OK : OP_FAILED, result ? 1 : 0);
+		return result;
 	}
 
 	bool VirtualMachine::LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid)
 	{
+		OpenPapyrus::Control::Execution executionScope;
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// LoadGame normally loads the freeze state from the save, which in effect has all stacks paused anyway
 		// This guard is more of a fail-safe just in case
 		TaskletExecutionGuard guard(taskletManager);
+		// DIVERGENCE: Observe the VM transaction while tasklet execution is stopped.
+		lifecycle::Dispatch transaction;
+		transaction.Start(OP_LOAD, this);
+		lifecycle::Removals removals;
 
 		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
 		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
@@ -1882,7 +2363,21 @@ namespace Engine::BSScript::Internal
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool*, bool*)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[2]);
 
-		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_loadOk, a_saveInvalid);
+		{
+			BSSpinLockGuard running(runningStacksLock);
+			observedWaits.Clear();
+		}
+		const bool result = original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_loadOk, a_saveInvalid);
+		uint32_t flags{};
+		if (result && a_loadOk && a_saveInvalid) {
+			flags = OP_LOAD_FLAGS_VALID | (*a_loadOk ? uint32_t(OP_LOAD_OK) : 0u) |
+				(*a_saveInvalid ? uint32_t(OP_SAVE_INVALID) : 0u);
+		}
+		if (flags == (OP_LOAD_FLAGS_VALID | OP_LOAD_OK)) {
+			Checkpoint(this, OP_LOAD_READY);
+		}
+		transaction.Finish(result ? OP_OK : OP_FAILED, result ? 1 : 0, flags);
+		return result;
 	}
 
 	void VirtualMachine::MarkSaveInvalid(BSStorage* a_storage)
@@ -1917,8 +2412,13 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::DropAllRunningData()
 	{
+		OpenPapyrus::Control::Execution executionScope;
 		// DIVERGENCE: Tasklet manager runs VM tasks independently of framerate or other barriers, so we must manually stop them here
 		TaskletExecutionGuard taskletGuard(taskletManager);
+		// DIVERGENCE: Observe the VM transaction while tasklet execution is stopped.
+		lifecycle::Dispatch transaction;
+		transaction.Start(OP_DROP, this);
+		lifecycle::Removals removals;
 		taskletManager.ClearAllTasks();
 
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
@@ -1951,6 +2451,8 @@ namespace Engine::BSScript::Internal
 			BSSpinLockGuard guard(runningStacksLock);
 			for (auto& [stackID, stack] : allRunningStacks) {
 				if (stack != nullptr) {
+					// DIVERGENCE: Capture the pre-reset state before any frames are popped.
+					removals.Capture(this, stack.get(), stackID, stack->frames, TerminalFlags(*stack), OP_INVALIDATED);
 					auto topFrame = stack->top;
 					while (topFrame != nullptr) {
 						auto self = topFrame->self;
@@ -1962,6 +2464,10 @@ namespace Engine::BSScript::Internal
 					}
 				}
 			}
+			// DIVERGENCE: Invalidate frame identities before stack IDs can be reused.
+			profile::Reset();
+			lifecycle::Advance();
+			observedWaits.Clear();
 			allRunningStacks.clear();
 			waitingLatentReturns.clear();
 			nextStackID = 0;
@@ -2240,6 +2746,9 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::SetWaitingForLatent(VMStackID a_stackID)
 	{
+		OpenPapyrus::Control::Execution executionScope;
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		BSSpinLockGuard guard(runningStacksLock);
 
 		BSTSmartPointer<Stack> stack;
@@ -2266,7 +2775,12 @@ namespace Engine::BSScript::Internal
 		}
 
 		stack->state = Stack::State::kWaitingOnLatentFunction;
+		observedWaits.Forget(a_stackID);
 		waitingLatentReturns.insert_or_assign(a_stackID, stack);
+		// DIVERGENCE: Optional read-only profiling.
+		if (profile::Enabled()) {
+			profile::Record(OP_SUSPEND, stack->stackID, stack->frames, OP_LATENT);
+		}
 
 		// the object this stack locked for the call is released while it waits
 		if (stack->top && stack->top->self.IsObject()) {
@@ -2302,6 +2816,11 @@ namespace Engine::BSScript::Internal
 
 		// Ends the call: the caller gets None back and the stack returns
 		const auto failCall = [&] {
+			// DIVERGENCE: distinguish fallback None from a successful void return, even after parking.
+			if (a_stack->owningTasklet && a_stack->top) {
+				auto* tasklet = reinterpret_cast<CodeTasklet*>(a_stack->owningTasklet.get());
+				tasklet->callFailed = true;
+			}
 			a_stack->returnValue = Variable();
 			return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
 		};
@@ -2332,22 +2851,131 @@ namespace Engine::BSScript::Internal
 		}
 #endif
 
+		// A retry decodes the call again. Member operands belong to the
+		// caller, whose ownership was released while it was parked.
+		if (a_stack->top && a_stack->top->self.IsObject()) {
+			const auto caller = a_stack->top->self.GetObject();
+			if (caller && caller->GetOwningStack() != a_stack.get() && !caller->TryLockToStack(a_stack.get())) {
+				if (a_callingFromTasklets) {
+					QueueFunctionCall(a_stack, a_query);
+				} else {
+					a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
+					SuspendStack(a_stack, a_query, { .reason = SuspendReason::kObjectFree, .object = caller });
+				}
+				return FunctionCallStatus::kStalled;
+			}
+		}
+
 		// Check 1: No call information
 		if (a_query == nullptr || !a_query->GetFunctionCallInfo(callType, objectTypeInfo, fnName, functionSelf, args)) {
 			FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to obtain function call information - returning None");
 			return failCall();
 		}
 
+		// DIVERGENCE: Select once per actual resolution attempt, never during diagnostic decoding.
+		control::Decision resolution;
+		const bool controlled = control::Enabled(OP_CODE | OP_RAW);
+		if (controlled) {
+			const auto code = dynamic_cast<CodeTasklet*>(a_query.get());
+			const auto raw = !code && dynamic_cast<RawFuncCallQuery*>(a_query.get());
+			if ((code && code->stack == a_stack.get() && code->topFrame == a_stack->top && a_stack->top) || raw) {
+				OP_Site site{};
+				site.point = code ? OP_CODE : OP_RAW;
+				site.kind = static_cast<uint32_t>(callType) + 1;
+				site.ticket.stack_id = a_stack->stackID;
+				site.vm = this;
+				site.stack = a_stack.get();
+				site.depth = a_stack->frames;
+				if (code) {
+					site.frame = a_stack->top;
+					site.function = a_stack->top->owningFunction.get();
+					site.ip = a_stack->top->instructionPointer;
+					RE::BSScript::BSBitReader op(code->instructionDataStart, site.ip);
+					site.opcode = static_cast<uint32_t>(op.readRawBits(6));
+				}
+				site.self = functionSelf.IsObject() ? functionSelf.GetObject().get() : nullptr;
+				site.type = objectTypeInfo.get();
+				site.name = fnName.c_str();
+				site.args = args.data();
+				site.count = static_cast<uint32_t>(args.size());
+				site.callback = a_stack->callback.get();
+				Variable output{};
+				const auto action = resolution.Select(site, &output);
+				if (action == OP_FAIL_CALL) {
+					resolution.Settle(OP_ABORTED);
+					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Call handler aborted %s", fnName.c_str());
+					return failCall();
+				}
+				if (action == OP_HANDLE) {
+					a_stack->returnValue = output;
+					resolution.Settle(OP_COMMIT);
+					return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
+				}
+				if (action == OP_REDIRECT) {
+					if (resolution.choice.target_kind) {
+						callType = static_cast<IFuncCallQuery::CallType>(resolution.choice.target_kind - 1);
+					}
+					if (resolution.choice.static_type) {
+						objectTypeInfo = BSTSmartPointer(static_cast<ObjectTypeInfo*>(const_cast<void*>(resolution.choice.static_type)));
+						functionSelf = Variable();
+						callType = IFuncCallQuery::CallType::kStatic;
+					} else if (resolution.choice.receiver) {
+						const auto next = BSTSmartPointer(static_cast<Object*>(const_cast<void*>(resolution.choice.receiver)));
+						if (!next->type || !next->valid) {
+							resolution.Settle(OP_ROLLBACK);
+							return failCall();
+						}
+						objectTypeInfo = next->type;
+						functionSelf.SetObject(next, objectTypeInfo->GetRawType());
+					}
+					if (resolution.choice.args) {
+						const auto values = static_cast<const Variable*>(resolution.choice.args);
+						BSScrapArray<Variable> copies;
+						copies.reserve(resolution.choice.count);
+						for (uint32_t index = 0; index < resolution.choice.count; ++index) {
+							copies.push_back(values[index]);
+						}
+						args.clear();
+						args.reserve(copies.size());
+						for (const auto& value : copies) {
+							args.push_back(value);
+						}
+					}
+					if (resolution.choice.name && *resolution.choice.name) {
+						fnName = BSFixedString(resolution.choice.name);
+					}
+				}
+			}
+		}
+
+		// DIVERGENCE: Optional read-only profiling.
+		if (profile::Enabled(OP_ATTEMPT)) {
+			profile::Record(OP_ATTEMPT, a_stack->stackID, a_stack->frames + 1, OP_NORMAL,
+				objectTypeInfo ? objectTypeInfo->GetName() : nullptr, "", fnName.c_str());
+		}
+		// Publish only after the controller has rolled back its reservation. A worker
+		// may retry immediately. Already settled decisions have no outstanding token.
+		const auto QueueFunctionCall = [&](const auto& stack, const auto& query) {
+			resolution.Settle(OP_ROLLBACK);
+			return this->QueueFunctionCall(stack, query);
+		};
+		const auto SuspendStack = [&](const auto& stack, const auto& query, const SuspendedStackManager::SuspendDetails& details) {
+			resolution.Settle(OP_ROLLBACK);
+			this->SuspendStack(stack, query, details);
+		};
+
 		// Check 2: Null object on non-static method
 		const auto selfIsNull = !functionSelf.IsObject() || functionSelf.GetObject() == nullptr;
 		if (callType != IFuncCallQuery::CallType::kStatic && selfIsNull) {
 			FormatAndPostError(errorLogger, a_stack, Severity::kError, "Cannot call %s() on a None object, aborting function call", fnName.c_str());
+			resolution.Settle(OP_ROLLBACK);
 			return failCall();
 		}
 
 		// Check 3: Call on invalid object
 		if (!selfIsNull && !functionSelf.GetObject()->valid) {
 			FormatAndPostError(errorLogger, a_stack, Severity::kError, "%s.%s() being called on an invalid object, aborting function call", typeName(), fnName.c_str());
+			resolution.Settle(OP_ROLLBACK);
 			return failCall();
 		}
 
@@ -2410,6 +3038,7 @@ namespace Engine::BSScript::Internal
 
 		const auto abortCall = [&] {
 			releaseTakenLock();
+			resolution.Settle(OP_ROLLBACK);
 			return failCall();
 		};
 
@@ -2488,11 +3117,12 @@ namespace Engine::BSScript::Internal
 			switch (a_stack->PushFrame(function, objectTypeInfo, functionSelf, args)) {
 			case IMemoryPagePolicy::AllocationStatus::kSuccess:
 				{
-					IFunction::CallResult callResult;
+					NativeCallResult callResult{};
 					if (handOverToUpdateThread) {
 						if (!RunNativeOnUpdateThread(a_stack, function, callResult)) {
-							// The window closed between the check and the hand-over. The object lock stays exchanged, exactly like the plain queue path below
+							// The window closed between the check and the hand-over. Retry may read a different receiver.
 							a_stack->PopFrame();
+							releaseTakenLock();
 							QueueFunctionCall(a_stack, a_query);
 							return FunctionCallStatus::kStalled;
 						}
@@ -2500,10 +3130,14 @@ namespace Engine::BSScript::Internal
 						if (!a_callingFromTasklets) {
 							compatibilityHelper.NoteFunctionCall(function.get(), a_stack);
 						}
-						callResult = function->Call(a_stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), a_callingFromTasklets);
+						// DIVERGENCE: Optional read-only profiling.
+						ProfileEntry(*a_stack, *function);
+						callResult.status = ObserveCall(this, a_stack, function.get(), errorLogger, a_callingFromTasklets, callResult.held);
 					}
 
-					switch (callResult) {
+					resolution.Settle(callResult.status == IFunction::CallResult::kFailedRetry ? OP_ROLLBACK :
+						callResult.status == IFunction::CallResult::kFailedAbort ? OP_ABORTED : OP_COMMIT, static_cast<int32_t>(callResult.status));
+					switch (callResult.status) {
 					case IFunction::CallResult::kCompleted:
 						{
 							if (AttemptFunctionReturn(a_stack, true, a_callingFromTasklets)) {
@@ -2527,14 +3161,28 @@ namespace Engine::BSScript::Internal
 						}
 					case IFunction::CallResult::kFailedRetry:
 						{
+							// DIVERGENCE: Complete the observed frame before its storage is released.
+							if (profile::Enabled()) {
+								profile::Record(OP_RETURN, a_stack->stackID, a_stack->frames, OP_RETRY);
+							}
 							a_stack->PopFrame();
-							releaseTakenLock();
+							// A controller may depend on another stack entering the caller.
+							// Use the actual gate decision even if the listener has since retired.
+							if (functionSelfObject && (callResult.held || controlled)) {
+								functionSelfObject->UnlockFromStack(a_stack.get());
+							} else {
+								releaseTakenLock();
+							}
 							a_stack->state = Stack::State::kRetryCall;
 							SuspendStack(a_stack, a_query, { .reason = SuspendReason::kOther });
 							return FunctionCallStatus::kStalled;
 						}
 					case IFunction::CallResult::kFailedAbort:
 						{
+							// DIVERGENCE: Complete the observed frame before its storage is released.
+							if (profile::Enabled()) {
+								profile::Record(OP_RETURN, a_stack->stackID, a_stack->frames, OP_ABORT);
+							}
 							a_stack->PopFrame();
 							return abortCall();
 						}
@@ -2563,6 +3211,8 @@ namespace Engine::BSScript::Internal
 			}
 		}
 
+		// Do not hold a separate receiver while a retry reacquires the caller.
+		releaseTakenLock();
 		QueueFunctionCall(a_stack, a_query);
 		return FunctionCallStatus::kStalled;
 	}
@@ -2580,6 +3230,10 @@ namespace Engine::BSScript::Internal
 		// Pops the finished frame, then either resumes the caller or, with no frames left, completes the stack
 		const auto popAndResume = [&] {
 			if (a_frameCompleted) {
+				// DIVERGENCE: Complete the observed frame before its storage is released.
+				if (profile::Enabled()) {
+					profile::Record(OP_RETURN, a_stack->stackID, a_stack->frames, OP_NORMAL);
+				}
 				a_stack->PopFrame();
 			}
 
@@ -2967,6 +3621,10 @@ namespace Engine::BSScript::Internal
 	void VirtualMachine::SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, const SuspendedStackManager::SuspendDetails& a_details)
 	{
 		auto suspendedStack = SuspendedStack{ .stack = a_stack, .funcCallQuery = a_query };
+		// DIVERGENCE: Optional read-only profiling.
+		if (profile::Enabled()) {
+			profile::Record(OP_SUSPEND, a_stack->stackID, a_stack->frames, OP_SCHEDULER);
+		}
 		suspendedStackManager.SuspendStack(suspendedStack, a_details);
 	}
 
@@ -3046,6 +3704,8 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::CleanupStack(const BSTSmartPointer<Stack>& a_stack)
 	{
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		if (a_stack == nullptr) {
 			return;
 		}
@@ -3056,13 +3716,19 @@ namespace Engine::BSScript::Internal
 		if (it == allRunningStacks.end()) {
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 			FormatAndPostErrorNoStack(errorLogger, Severity::kWarning, "warning: stack id %d has already been cleaned up - ignoring cleanup request", a_stack->stackID);
-		} else {
+		} else if (it->second.get() == a_stack.get()) {
+			// DIVERGENCE: Snapshot the registered lifetime before releasing its last reference.
+			const auto flags = TerminalFlags(*a_stack);
+			removals.Capture(this, a_stack.get(), a_stack->stackID, a_stack->frames, flags,
+				flags == (OP_STACK_FINISHED | OP_STACK_EMPTY) ? OP_REMOVED : OP_DISCARDED);
 			allRunningStacks.erase(it);
 		}
 	}
 
 	void VirtualMachine::DispatchObjectInit(const BSTSmartPointer<Object>& a_object)
 	{
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		const auto                      objectTypeInfo = BSTSmartPointer(a_object->type.get());
 		BSTSmartPointer<ObjectTypeInfo> functionTypeInfo = nullptr;
 		BSTSmartPointer<IFunction>      function = nullptr;
@@ -3175,6 +3841,8 @@ namespace Engine::BSScript::Internal
 	// sub_1412654e0: shared body of GetPropertyValue / SetPropertyValue
 	bool VirtualMachine::DispatchPropertyCall(bool a_isGetter, BSTSmartPointer<Object>& a_obj, const BSFixedString& a_propertyName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_callback)
 	{
+		// DIVERGENCE: Dispatch terminal snapshots after nested VM guards unwind.
+		lifecycle::Removals removals;
 		if (a_obj == nullptr) {
 			return false;
 		}
@@ -3259,6 +3927,10 @@ namespace Engine::BSScript::Internal
 		// TODO: Unsure why the stack is looked up by its own ID, appears to validate its in the runningStacks? Unsure why that is needed
 		BSTSmartPointer<Stack> stack = nullptr;
 		if (GetStackByID(heldStack->stackID, stack)) {
+		// DIVERGENCE: Optional read-only profiling.
+			if (profile::Enabled()) {
+				profile::Record(OP_RESUME, heldStack->stackID, heldStack->frames, OP_SCHEDULER);
+			}
 			switch (heldStack->state.get()) {
 			case Stack::State::kWaitingOnMemory:
 			case Stack::State::kWaitingOnOtherStackForCall:
@@ -3343,7 +4015,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// Tasklet worker side. The callee frame is already pushed. Returns false (nothing pushed) when the window is closed
-	bool VirtualMachine::RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, IFunction::CallResult& a_resultOut)
+	bool VirtualMachine::RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, NativeCallResult& a_resultOut)
 	{
 		UpdateWindow::Request request{ .stack = a_stack, .function = a_function.get() };
 
@@ -3374,7 +4046,10 @@ namespace Engine::BSScript::Internal
 			}
 		}
 
-		a_resultOut = request.result;
+		if (request.failure) {
+			std::rethrow_exception(request.failure);
+		}
+		a_resultOut = { request.result, request.held };
 		return true;
 	}
 
@@ -3396,11 +4071,18 @@ namespace Engine::BSScript::Internal
 			ordered = request->next;  // Read before the worker is released, `request` is gone once it sees kDone
 
 			// Same as the message queue path: the call runs in update mode (`a_callingFromTasklets` false). The worker handles whatever comes back
-			if (compatibilityHelper.IsBlockedForUpdateWindow(request->function, request->stack)) {
-				request->result = IFunction::CallResult::kFailedRetry;
-			} else {
-				compatibilityHelper.NoteFunctionCall(request->function, request->stack);
-				request->result = request->function->Call(request->stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), false);
+			// DIVERGENCE: Always publish completion. Rethrow on the waiting worker without retrying the native.
+			try {
+				if (compatibilityHelper.IsBlockedForUpdateWindow(request->function, request->stack)) {
+					request->result = IFunction::CallResult::kFailedRetry;
+				} else {
+					compatibilityHelper.NoteFunctionCall(request->function, request->stack);
+					// DIVERGENCE: Optional read-only profiling.
+					ProfileEntry(*request->stack, *request->function);
+					request->result = ObserveCall(this, request->stack, request->function, errorLogger, false, request->held);
+				}
+			} catch (...) {
+				request->failure = std::current_exception();
 			}
 
 			// The exchange is the last access to `request` except the wake-up

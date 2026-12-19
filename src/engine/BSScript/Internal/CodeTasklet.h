@@ -10,6 +10,7 @@ namespace Engine::BSScript::Internal
 	using BSBitReader = RE::BSScript::BSBitReader;
 	using Argument = RE::BSScript::ByteCode::Argument;
 
+	struct CpuInterval;
 	class CodeTasklet : public RE::BSScript::Internal::IFuncCallQuery
 	{
 	public:
@@ -71,9 +72,9 @@ namespace Engine::BSScript::Internal
 
 		void Process();
 
-		bool ReturnValueAndResumeCaller(const RE::BSScript::Variable& returnValue, BSBitReader& reader);
+		bool ReturnValueAndResumeCaller(const RE::BSScript::Variable& returnValue, BSBitReader& reader, CpuInterval& cpu);
 
-		void CompleteFunctionCall(BSBitReader& reader) const;
+		void CompleteFunctionCall(BSBitReader& reader);
 
 		void HandleIADD(BSBitReader& reader) const;
 
@@ -119,9 +120,9 @@ namespace Engine::BSScript::Internal
 
 		void HandleJMPIfFalse(BSBitReader& reader) const;
 
-		bool HandleCALL(BSBitReader& reader);
+		bool HandleCALL(BSBitReader& reader, CpuInterval& cpu);
 
-		bool HandleRETURN(BSBitReader& reader);
+		bool HandleRETURN(BSBitReader& reader, CpuInterval& cpu);
 
 		void HandleSTRCAT(BSBitReader& reader) const;
 
@@ -136,7 +137,7 @@ namespace Engine::BSScript::Internal
 		void HandleARRAY_FINDELEMENT(BSBitReader& reader, bool reverseFind) const;
 
 		// TODO: Improve name when fully reversed
-		void StoreVariable(const Argument& a_argIdentifier, const RE::BSScript::Variable& a_variable, bool allowTypeMismatchAsWarning, bool isArrayIndexed, std::int32_t arrayIndex) const;
+		bool StoreVariable(const Argument& a_argIdentifier, const RE::BSScript::Variable& a_variable, bool allowTypeMismatchAsWarning, bool isArrayIndexed, std::int32_t arrayIndex, bool* voidSlot = nullptr) const;
 
 		void CastAndStoreVariable(const Argument& a_argIdentifier, const RE::BSScript::Variable& a_variable) const;
 
@@ -161,7 +162,7 @@ namespace Engine::BSScript::Internal
 		std::int8_t                               jumpBitCount{};            // 3C
 		std::int8_t                               localVarBitCount{};        // 3D
 		std::int8_t                               memberVarBitCount{};       // 3E
-		[[maybe_unused]] std::uint8_t             pad3F{};                     // 3F
+		bool                                      callFailed{};                // 3F - DIVERGENCE: local to this tasklet
 		std::uint32_t                             instructionDataBitCount{}; // 40
 		[[maybe_unused]] std::uint32_t            pad44{};                     // 44
 		const void*                               instructionDataStart{};    // 48
