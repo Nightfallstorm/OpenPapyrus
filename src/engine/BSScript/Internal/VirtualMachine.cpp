@@ -1229,7 +1229,7 @@ namespace Engine::BSScript::Internal
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
-		BSScrapArray<BSTSmartPointer<Object>> targetObjects;
+		std::vector<BSTSmartPointer<Object>> targetObjects;
 		{
 			BSSpinLockGuard attachedScriptGuard(attachedScriptsLock);
 			auto            it = attachedScripts.find(a_handle);
@@ -1238,7 +1238,7 @@ namespace Engine::BSScript::Internal
 			}
 
 			for (const auto& object : it->second) {
-				targetObjects.push_back(BSTSmartPointer(object.get()));
+				targetObjects.emplace_back(object.get());
 			}
 		}
 
