@@ -4,20 +4,8 @@
 
 namespace Engine::BSScript
 {
-	class LinkingObject;
 	using namespace RE;
 	using namespace RE::BSScript;
-
-	struct NameIndexTable
-	{
-		static constexpr std::uint32_t kEmptySlot = 0x1FFFF;
-
-		std::uint32_t* slots;    // 00 - scrap-heap allocated, capacity entries
-		std::uint32_t  capacity; // 08 - power of two, or 0 when the source is empty
-		// 0C - never written here (likely pad, struct probably 0x10)
-	};
-
-	static_assert(sizeof(NameIndexTable) == 0x10);
 
 	class LinkerProcessor : public IObjectProcessor
 	{
@@ -86,7 +74,7 @@ namespace Engine::BSScript
 		bool ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, LinkingObject& a_linkedType);
 
 		// TODO: Should be part of InstructionStream
-		static void ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const NameIndexTable& a_indexTable, std::unordered_map<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName);
+		static void ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const std::unordered_map<BSFixedString, std::uint32_t>& a_localIndexMap, std::unordered_map<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName);
 
 		void AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, LinkingObject& a_linkedType) const;
 
