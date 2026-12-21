@@ -6,6 +6,7 @@ set(headers ${headers}
 	src/engine/BSScript/Internal/NativeFunctionStub.h
 	src/engine/BSScript/Internal/RawFuncCallQuery.h
 	src/engine/BSScript/Internal/ScriptFunction.h
+	src/engine/BSScript/Internal/UpdateBudget.h
 	src/engine/BSScript/Internal/VirtualMachine.h
 	src/engine/BSScript/LinkerProcessor.h
 	src/engine/BSScript/Util.h

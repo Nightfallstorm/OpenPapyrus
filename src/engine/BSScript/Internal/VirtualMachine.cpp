@@ -23,11 +23,15 @@ namespace
 	// sub_14126d230 - round-robin cleanup: examines the element at the saved cursor first, erases what the predicate accepts,
 	// stops after one full lap or when the time budget runs out (budget <= 0 is unlimited), and saves the cursor for the next call
 	template <class T, class Predicate>
-	void RoundRobinCleanup(float a_budgetMS, BSTArray<T>& a_array, std::uint32_t& a_cursor, Predicate a_shouldErase)
+	Engine::BSScript::Internal::UpdateBudget::Sample RoundRobinCleanup(float a_budgetMS, BSTArray<T>& a_array, std::uint32_t& a_cursor, Predicate a_shouldErase)
 	{
 		const auto startTime = std::chrono::steady_clock::now();
 		const auto budget = std::chrono::duration<float, std::milli>(a_budgetMS);
 
+		// DIVERGENCE: Reuse the existing time check for the array budget sample.
+		using Budget = Engine::BSScript::Internal::UpdateBudget;
+		auto elapsed = std::chrono::steady_clock::duration::zero();
+		auto sweep = Budget::Sweep::None;
 		bool empty = a_array.empty();
 		if (a_cursor >= a_array.size()) {
 			a_cursor = a_array.size() - 1;  // wraps to 0xFFFFFFFF for an empty array, like the original
@@ -47,6 +51,7 @@ namespace
 				a_array.erase(&a_array[cur]);  // the smart pointer releases the array's reference (original: decrement + free on zero)
 				empty = a_array.empty();
 				if (empty) {
+					sweep = Budget::Sweep::Emptied;
 					break;
 				}
 			} else {
@@ -55,12 +60,14 @@ namespace
 
 			if (cur >= a_array.size()) {
 				cur = 0;
+				sweep = Budget::Sweep::Wrapped;
 			}
-			if (a_budgetMS > 0.0f && std::chrono::steady_clock::now() - startTime > budget) {
+			if (a_budgetMS > 0.0f && (elapsed = std::chrono::steady_clock::now() - startTime) > budget) {
 				break;
 			}
 		}
 		a_cursor = cur;
+		return { elapsed, !empty && remaining != 0, sweep };
 	}
 
 	void TaskProcess(void* a_tasklet)
@@ -501,21 +508,6 @@ namespace Engine::BSScript::Internal
 
 	void VirtualMachine::Update(float a_budget)
 	{
-		// DIVERGENCE: Suspended stack manager greatly frees up CPU for the resume tasks with the vast majority
-		// of suspended stack retry polling gone. The budget is shifted to give more weight to the function messages
-		// to prioritize script throughput
-		constexpr float kMessageBudgetFrac = 0.70f;  // Move 25% of the budget from resume to message
-		constexpr float kResetBudgetFrac = 0.05f;
-		constexpr float kArrayCleanupBudgetFrac = 0.05f;
-		constexpr float kObjectCleanupBudgetFrac = 0.05f;
-		constexpr float kResumeBudgetFrac = 0.15f;
-
-		const float messageBudget = kMessageBudgetFrac * a_budget;
-		const float resetBudget = kResetBudgetFrac * a_budget;
-		const float arrayCleanupBudget = kArrayCleanupBudgetFrac * a_budget;
-		const float objectCleanupBudget = kObjectCleanupBudgetFrac * a_budget;
-		const float resumeBudget = kResumeBudgetFrac * a_budget;
-
 		bool shouldSendStatsEvent = false;
 
 		StatsEvent event{};
@@ -551,15 +543,16 @@ namespace Engine::BSScript::Internal
 				// and its tail serves them (see ProcessUpdateWindow). Nothing else waits on the workers, so the loops in between simply leave hand-overs pending
 				OpenUpdateWindow();
 
-				ProcessResetQueue(resetBudget);
+				// DIVERGENCE: Object cleanup keeps its fixed share.
+				const auto reset = ProcessResetQueue(a_budget * updateBudget.Share(UpdateBudget::Reset));
+				const auto resume = ProcessResumeQueue(a_budget * updateBudget.Share(UpdateBudget::Resume), event.suspendedStacksCount);
 
-				ProcessResumeQueue(resumeBudget, event.suspendedStacksCount);
+				const auto cleanup = ProcessArrayCleanup(a_budget * updateBudget.Share(UpdateBudget::Arrays));
 
-				ProcessArrayCleanup(arrayCleanupBudget);
+				ProcessObjectCleanup(0.05f * a_budget, event.detachedObjectCount);
 
-				ProcessObjectCleanup(objectCleanupBudget, event.detachedObjectCount);
-
-				ProcessMessageQueue(messageBudget, a_budget, updateStart, event.runningStacksCount, event.functionMsgCount);
+				const auto messages = ProcessMessageQueue(a_budget * updateBudget.Share(UpdateBudget::Message),
+					a_budget, updateStart, event.runningStacksCount, event.functionMsgCount);
 
 				BSSpinLockGuard typeInfoGuard(typeInfoLock);
 
@@ -588,6 +581,8 @@ namespace Engine::BSScript::Internal
 					typesToUnload.shrink_to_fit();  // original releases the array storage once empty
 				}
 
+				// DIVERGENCE: Only adjust the next unfrozen Update.
+				updateBudget.Advance(a_budget, { reset, resume, messages, cleanup });
 				shouldSendStatsEvent = true;
 			} else if (!isFreezingOrFrozen) {
 				errorLogger->PostMessageBySeverity("VM is freezing...", Severity::kInfo);
@@ -1876,6 +1871,11 @@ namespace Engine::BSScript::Internal
 		// LoadGame normally loads the freeze state from the save, which in effect has all stacks paused anyway
 		// This guard is more of a fail-safe just in case
 		TaskletExecutionGuard guard(taskletManager);
+		// DIVERGENCE: Scheduling history belongs to the previous session.
+		{
+			BSSpinLockGuard freezeGuard(frozenStacksLock);
+			updateBudget = {};
+		}
 
 		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
 		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
@@ -1970,7 +1970,9 @@ namespace Engine::BSScript::Internal
 
 		{
 			BSSpinLockGuard guard(frozenStacksLock);
-			auto            frozenStack = frozenStacks;
+			// DIVERGENCE: A new game starts with the default shares.
+			updateBudget = {};
+			auto frozenStack = frozenStacks;
 			while (frozenStack != nullptr) {
 				const auto nextFrozenStack = frozenStack->nextStack;
 				frozenStack->nextStack = nullptr;
@@ -2693,7 +2695,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	void VirtualMachine::ProcessResetQueue(float a_budgetMS)
+	UpdateBudget::Sample VirtualMachine::ProcessResetQueue(float a_budgetMS)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  guard(objectResetLock);
@@ -2707,7 +2709,8 @@ namespace Engine::BSScript::Internal
 			auto currentTime = std::chrono::steady_clock::now();
 			auto microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
 			if (microSecondsElapsed > totalBudgetMicroseconds) {
-				break;
+				// DIVERGENCE: Only an interrupted scan needs more time. Busy objects can remain after a full pass.
+				return { currentTime - startTime, true };
 			}
 
 			auto object = *it;
@@ -2718,9 +2721,10 @@ namespace Engine::BSScript::Internal
 				++it;
 			}
 		}
+		return { std::chrono::steady_clock::now() - startTime, false };
 	}
 
-	void VirtualMachine::ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount)
+	UpdateBudget::Sample VirtualMachine::ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		const auto       totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000);  // budget in microseconds
@@ -2772,15 +2776,24 @@ namespace Engine::BSScript::Internal
 		}
 
 		// DIVERGENCE: The regular queue logic is done, serve the natives the tasklets handed over for the rest of the Update budget
+		// DIVERGENCE: Exclude the native window, which spends the remainder of the whole Update.
+		UpdateBudget::Sample sample{ std::chrono::steady_clock::now() - startTime, false };
+		if (microSecondsElapsed >= totalBudgetMicroseconds) {
+			BSSpinLockGuard guard(funcQueueLock);
+			sample.pending = uiWaitingFunctionMessages != 0;
+		}
 		ProcessUpdateWindow(a_updateBudgetMS, a_updateStart);
+		return sample;
 	}
 
-	void VirtualMachine::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
+	UpdateBudget::Sample VirtualMachine::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
 		const auto totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000);  // budget in microseconds
 		auto       startTime = std::chrono::steady_clock::now();
+		// DIVERGENCE: The overstressed path can restart its timer. Keep the full cost for the next allocation.
+		const auto resumeStart = startTime;
 		const auto elapsedMicroseconds = [&startTime] {
 			return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - startTime).count();
 		};
@@ -2815,6 +2828,10 @@ namespace Engine::BSScript::Internal
 			}
 		}
 
+		// DIVERGENCE: Check the resume backlog under the existing queue lock only on a timeout.
+		bool pending = currentStack != nullptr;
+		const auto resumePending = [&] { return stacksToResume->size() != 0 || !stacksToResumeOverflow->empty(); };
+
 		SuspendedStack suspendedStack{};
 		// Overstressed ignores the budget; otherwise the timer is re-read here rather than reusing the frozen walk's result
 		bool continueProcessing = overstressed || elapsedMicroseconds() <= totalBudgetMicroseconds;
@@ -2842,6 +2859,8 @@ namespace Engine::BSScript::Internal
 			// First pop happens inside the same critical section as the swap
 			if (continueProcessing) {
 				continueProcessing = PopNextStackToResume(suspendedStack);
+			} else {
+				pending = pending || resumePending();
 			}
 		}
 
@@ -2858,6 +2877,8 @@ namespace Engine::BSScript::Internal
 			}
 			if (continueProcessing) {
 				continueProcessing = PopNextStackToResume(suspendedStack);
+			} else {
+				pending = pending || resumePending();
 			}
 		}
 
@@ -2866,18 +2887,31 @@ namespace Engine::BSScript::Internal
 		// foreign stack manipulation (ex: `SetWaitingOnLatent` from CLIB latent functions or original game logic), so it's expected to stay tiny
 		// This VM update loop runs through the suspended stack manager. The manager's more sophisticated unsuspend logic is expected to resolve much faster than vanilla,
 		// so it is not given any budget checks
+		const UpdateBudget::Sample sample{ std::chrono::steady_clock::now() - resumeStart, pending };
 		suspendedStackManager.Update(false);
+		return sample;
 	}
 
 	// NOTE: Called by `CleanupObjects` TODO: Should be CleanupLoad
-	void VirtualMachine::ProcessArrayCleanup(float a_budgetMS)
+	UpdateBudget::Sample VirtualMachine::ProcessArrayCleanup(float a_budgetMS)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
 		BSSpinLockGuard  guard(arraysLock);
 
-		RoundRobinCleanup(a_budgetMS, arrays, nextArrayToClean, [](const BSTSmartPointer<Array>& a_array) {
-			return a_array == nullptr || a_array->GetRefCount() == 1;
+		// DIVERGENCE: Removing null slots alone does not justify more time.
+		bool reclaimed = false;
+		auto sample = RoundRobinCleanup(a_budgetMS, arrays, nextArrayToClean, [&](const BSTSmartPointer<Array>& a_array) {
+			if (!a_array) {
+				return true;
+			}
+			if (a_array->GetRefCount() != 1) {
+				return false;
+			}
+			reclaimed = true;
+			return true;
 		});
+		sample.pending &= reclaimed;
+		return sample;
 	}
 
 	void VirtualMachine::ProcessObjectCleanup(float a_budgetMS, uint32_t& a_outDetachObjectCount)

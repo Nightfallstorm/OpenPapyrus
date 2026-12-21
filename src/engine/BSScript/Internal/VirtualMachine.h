@@ -5,6 +5,7 @@
 #include "../../Stub.h"
 #include "../../Tasklet/TaskletUpdateWindow.h"
 #include "CodeTasklet.h"
+#include "UpdateBudget.h"
 #include "RE/C/CodeTasklet.h"
 #include "RE/V/VirtualMachine.h"
 #include "engine/BSScript/IVirtualMachine.h"
@@ -284,14 +285,15 @@ namespace Engine::BSScript::Internal
 		// Never called; it only holds static_asserts.
 		static void CheckVanillaLayout() noexcept;
 
-		void ProcessResetQueue(float a_budget);  // 0x1262BD0
+		// DIVERGENCE: Return elapsed time and any unfinished work to the Update budget.
+		UpdateBudget::Sample ProcessResetQueue(float a_budget);  // 0x1262BD0
 
 		// DIVERGENCE: Takes the start and the total budget of the owning Update, the update window serving phase at its end measures against them
-		void ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount);  // 0x1262EE0
+		UpdateBudget::Sample ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount);  // 0x1262EE0
 
-		void ProcessResumeQueue(float a_budgetMS, uint32_t& a_suspendedStacksCount);  // 0x1263160
+		UpdateBudget::Sample ProcessResumeQueue(float a_budgetMS, uint32_t& a_suspendedStacksCount);  // 0x1263160
 
-		void ProcessArrayCleanup(float a_budgetMS);  // 0x1263840
+		UpdateBudget::Sample ProcessArrayCleanup(float a_budgetMS);  // 0x1263840
 
 		void ProcessObjectCleanup(float a_budgetMS, uint32_t& a_outDetachObjectCount);  // 0x1263940
 
@@ -398,6 +400,8 @@ namespace Engine::BSScript::Internal
 		// DIVERGENCE: Update window state, see TaskletUpdateWindow.h
 		std::atomic<UpdateWindow::Request*> updateRequests{ UpdateWindow::Closed() };  // Head of the pushed requests (LIFO), or Closed()
 		CompatibilityHelper compatibilityHelper{};
+		// DIVERGENCE: Per-VM scheduling state guarded by frozenStacksLock.
+		UpdateBudget updateBudget{};
 	};
 
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");
