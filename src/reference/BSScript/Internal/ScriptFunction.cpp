@@ -15,7 +15,7 @@ namespace Source::BSScript::Internal
 		if (lineCount != 0) {
 			lineNumbers = RE::malloc<std::uint16_t>(static_cast<std::size_t>(lineCount) * sizeof(std::uint16_t));
 			for (std::uint32_t i = 0; i < lineCount; ++i) {
-				const std::uint16_t line = data.debugLines[i];
+				const std::uint32_t line = data.debugLines[i];
 				lineNumbers[i] = line < 0xFFFF ? static_cast<std::uint16_t>(line) : std::uint16_t{ 0xFFFF };
 			}
 		}

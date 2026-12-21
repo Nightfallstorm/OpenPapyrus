@@ -23,7 +23,7 @@ namespace Engine::BSScript::Internal
 		BSFixedString                                   docString;
 		RE::BSScript::ByteCode::PackedInstructionStream instructionStream;
 		BSFixedString                                   sourceFileName;
-		BSScrapArray<uint16_t>                          debugLines;
+		BSScrapArray<uint32_t>                          debugLines;
 	};
 
 	class ScriptFunction : public RE::BSScript::IFunction
