@@ -58,73 +58,6 @@ namespace
 		return nullptr;
 	}
 
-	// Matches sub_140c061c0 with mode 2: CRC32 (init 0, no final XOR) over upper-cased chars
-	std::uint32_t HashNameUpper(const char* a_name)
-	{
-		std::string upper = a_name ? a_name : "";
-		for (auto& c : upper) {
-			c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-		}
-		return RE::detail::GenerateCRC32({ reinterpret_cast<const std::uint8_t*>(upper.data()), upper.size() });
-	}
-
-	void BuildNameIndexTable(Engine::BSScript::NameIndexTable& a_out, const RE::BSScript::Internal::VDescTable& a_source)
-	{
-		a_out.slots = nullptr;
-
-		const std::uint32_t entryCount = a_source.totalEntries;
-		a_out.capacity = entryCount == 0 ? 0 : std::bit_ceil(entryCount);
-		if (a_out.capacity == 0) {
-			return;
-		}
-
-		auto* scrapHeap = RE::MemoryManager::GetSingleton()->GetThreadScrapHeap();
-		a_out.slots = static_cast<std::uint32_t*>(scrapHeap->Allocate(a_out.capacity * sizeof(std::uint32_t), 8));
-		std::fill_n(a_out.slots, a_out.capacity, Engine::BSScript::NameIndexTable::kEmptySlot);
-
-		const std::uint32_t mask = a_out.capacity - 1;
-		for (std::uint32_t i = 0; i < entryCount; ++i) {
-			std::uint32_t slot = HashNameUpper(a_source.entries[i].first.c_str()) & mask;
-			while (a_out.slots[slot] != Engine::BSScript::NameIndexTable::kEmptySlot) {
-				slot = (slot + 1) & mask;
-			}
-			a_out.slots[slot] = i;
-		}
-	}
-
-	bool FindInNameIndexTable(const Engine::BSScript::NameIndexTable& a_table, const RE::BSScript::Internal::VDescTable& a_descTable, const BSFixedString& a_name, std::uint32_t& a_idxOut)
-	{
-		a_idxOut = 0;
-		if (!a_table.slots) {
-			return false;
-		}
-
-		const std::uint32_t mask = a_table.capacity - 1;
-		const std::uint32_t start = HashNameUpper(a_name.c_str()) & mask;
-
-		std::uint32_t slot = start;
-		do {
-			const std::uint32_t entryIdx = a_table.slots[slot];
-			if (entryIdx == Engine::BSScript::NameIndexTable::kEmptySlot) {
-				return false;
-			}
-
-			if (entryIdx < a_descTable.totalEntries && a_descTable.entries[entryIdx].first == a_name) {
-				a_idxOut = entryIdx;
-				return true;
-			}
-
-			slot = (slot + 1) & mask;
-		} while (slot != start); // table can be 100% full, so wrap-around is the only other terminator
-
-		return false;
-	}
-
-	void TeardownNameIndexTable(Engine::BSScript::NameIndexTable& a_out)
-	{
-		MemoryManager::GetSingleton()->GetThreadScrapHeap()->Deallocate(a_out.slots);
-	}
-
 	void CopyFromLinkedType(BSTSmartPointer<BSScript::ObjectTypeInfo>& a_this, Engine::BSScript::LinkerProcessor::LinkingObject& a_linkedType, BSScript::ErrorLogger* a_errorLogger)
 	{
 		using namespace RE::BSScript;
@@ -139,7 +72,7 @@ namespace
 		a_this->data = nullptr;
 
 		a_this->parentTypeInfo = a_linkedType.parentTypeInfo;
-		BSScrapArray<BSFixedString> userFlagNamesByBitIndex;
+		std::vector<BSFixedString> userFlagNamesByBitIndex;
 		userFlagNamesByBitIndex.reserve(a_linkedType.userFlagMap.size());
 
 		for (auto& [flagName, bitIndex] : a_linkedType.userFlagMap) {
@@ -622,7 +555,7 @@ namespace Engine::BSScript
 		a_linkedType.variableUserFlagMap.reserve(variableCount);
 		a_linkedType.initialValueMap.reserve(initialValueCount);
 
-		BSTArray<BSFixedString> declaredNames;
+		std::vector<BSFixedString> declaredNames;
 		declaredNames.reserve(variableCount);
 
 		for (auto& [variableName, variableData] : a_unlinkedObject.variables) {
@@ -940,10 +873,13 @@ namespace Engine::BSScript
 		}
 
 		if (a_this->isNative == false) {
-			NameIndexTable indexTable{};
-			BuildNameIndexTable(indexTable, newTable);
-			ResolveVariableReferences(a_this->instructionStream, newTable, indexTable, a_variableSlotMap, a_logger, a_typeName, a_fnName);
-			TeardownNameIndexTable(indexTable);
+			// Parameter and local name -> index in the descriptor table. `emplace` keeps the first entry for a repeated name, so it resolves to the lowest index
+			std::unordered_map<BSFixedString, std::uint32_t> localIndexMap;
+			localIndexMap.reserve(newTable.totalEntries);
+			for (std::uint32_t i = 0; i < newTable.totalEntries; ++i) {
+				localIndexMap.emplace(newTable.entries[i].first, i);
+			}
+			ResolveVariableReferences(a_this->instructionStream, newTable, localIndexMap, a_variableSlotMap, a_logger, a_typeName, a_fnName);
 			auto data = Internal::ScriptFunctionData();
 			data.name = a_fnName;
 			data.typeName = a_typeName;
@@ -982,7 +918,7 @@ namespace Engine::BSScript
 	}
 
 
-	void LinkerProcessor::ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const NameIndexTable& a_indexTable, std::unordered_map<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName)
+	void LinkerProcessor::ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const std::unordered_map<BSFixedString, std::uint32_t>& a_localIndexMap, std::unordered_map<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName)
 	{
 		std::uint32_t maxLocalIdx = 0;
 		std::uint32_t maxMemberIdx = 0;
@@ -1002,8 +938,8 @@ namespace Engine::BSScript
 					arg.SetMemberVarIdx(0);
 				} else if (name == MEMBER_STATE) {
 					arg.SetMemberVarIdx(1);
-				} else if (FindInNameIndexTable(a_indexTable, a_descTable, name, idx)) {
-					// sub_141286a60
+				} else if (const auto localIt = a_localIndexMap.find(name); localIt != a_localIndexMap.end()) {
+					idx = localIt->second;
 					maxLocalIdx = std::max(maxLocalIdx, idx);
 					arg.SetLocalVarIdx(idx);
 				} else if (a_variableSlotMap) {
