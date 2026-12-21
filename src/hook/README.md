@@ -13,8 +13,8 @@ provides.
 Which implementation is installed is chosen at compile time with `USE_REFERENCE_VM` in [`hooks.h`](hooks.h):
 
 - `false` (default): the improved [`engine`](../engine) `VirtualMachine` (`Engine::BSScript::Internal::VirtualMachine`)
-- `true`: the faithful [`reference`](../reference) `VirtualMachine` (`Source::BSScript::Internal::VirtualMachine`), useful for
-  comparing against vanilla behavior
+- `true`: the historical [`reference`](../reference) `VirtualMachine` (`Source::BSScript::Internal::VirtualMachine`), a
+  frozen re-creation of vanilla that is not maintained alongside `engine`. Useful for rough comparison against vanilla behavior
 
 ## Delayed-call pools
 
