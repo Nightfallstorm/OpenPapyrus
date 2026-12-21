@@ -125,7 +125,7 @@ namespace
 		MemoryManager::GetSingleton()->GetThreadScrapHeap()->Deallocate(a_out.slots);
 	}
 
-	void CopyFromLinkedType(BSTSmartPointer<BSScript::ObjectTypeInfo>& a_this, BSScript::LinkContext& a_linkedType, BSScript::ErrorLogger* a_errorLogger)
+	void CopyFromLinkedType(BSTSmartPointer<BSScript::ObjectTypeInfo>& a_this, Engine::BSScript::LinkerProcessor::LinkingObject& a_linkedType, BSScript::ErrorLogger* a_errorLogger)
 	{
 		using namespace RE::BSScript;
 		using namespace Engine::BSScript::Internal;
@@ -210,7 +210,7 @@ namespace
 		totalDataSize += variableFlagsByteSize;
 
 		for (auto& [stateName, stateFunctions] : a_linkedType.stateMap) {
-			const auto stateFunctionCount = stateFunctions->size();
+			const auto stateFunctionCount = stateFunctions.size();
 
 			if (stateFunctionCount > 0x1ff) {
 				FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
@@ -340,19 +340,21 @@ namespace
 			for (std::uint32_t i = 0; i < a_this->GetNumNamedStates(); ++i) {
 				auto& stateEntry = namedStateInfo[i];
 
-				BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction> >* stateFunctions = nullptr;
-				if (auto it = a_linkedType.stateMap.find(stateEntry.name); it != a_linkedType.stateMap.end()) {
-					stateFunctions = it->second;
-				}
+				// The state names were taken from stateMap above, so the lookup always succeeds. The empty map is only a safe fallback.
+				static const std::unordered_map<BSFixedString, BSTSmartPointer<IFunction> > noFunctions;
+				const auto& stateFunctions = [&]() -> const auto& {
+					const auto it = a_linkedType.stateMap.find(stateEntry.name);
+					return it != a_linkedType.stateMap.end() ? it->second : noFunctions;
+				}();
 
-				const auto funcCount = stateFunctions->size();
+				const auto funcCount = stateFunctions.size();
 
 				stateEntry.memberFunctionCount = funcCount;
 				stateEntry.memberFunctionOffset = static_cast<std::uint32_t>(
 					reinterpret_cast<std::uintptr_t>(functionCursor) - reinterpret_cast<std::uintptr_t>(&stateEntry));
 
 				std::size_t funcIndex = 0;
-				for (auto& [funcName, func] : *stateFunctions) {
+				for (auto& func : stateFunctions | std::views::values) {
 					functionCursor[funcIndex].func = func;
 					++funcIndex;
 				}
@@ -502,7 +504,7 @@ namespace Engine::BSScript
 		                        (relink && linkStatus != ObjectTypeInfo::LinkValidState::kCurrentlyLinking);
 		if (shouldLink) {
 			objectTypeInfo->ReleaseData(true);
-			LinkContext linkedType{};
+			LinkingObject linkedType{};
 			linkedType.valid = false;
 			linkedType.className = a_className;
 			linkedType.userFlags = 0;
@@ -559,7 +561,7 @@ namespace Engine::BSScript
 	}
 
 	bool LinkerProcessor::LinkParentClass(
-		LinkContext& a_linkedType,
+		LinkingObject& a_linkedType,
 		BSFixedString&        a_parentClassName)
 	{
 		if (a_parentClassName.empty()) {
@@ -615,7 +617,7 @@ namespace Engine::BSScript
 
 	bool LinkerProcessor::ConvertObjectVariables(
 		RE::BSScript::UnlinkedTypes::Object& a_unlinkedObject,
-		LinkContext&                a_linkedType)
+		LinkingObject&                a_linkedType)
 	{
 		bool result = true;
 
@@ -821,7 +823,7 @@ namespace Engine::BSScript
 		return true;
 	}
 
-	bool LinkerProcessor::ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, LinkContext& a_linkedType)
+	bool LinkerProcessor::ConvertStaticFunction(UnlinkedTypes::Object& a_unlinkedObject, LinkingObject& a_linkedType)
 	{
 		a_linkedType.staticFuncMap.reserve(a_unlinkedObject.staticFunctions.size());
 
@@ -858,7 +860,7 @@ namespace Engine::BSScript
 		return result;
 	}
 
-	bool LinkerProcessor::ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, LinkContext& a_linkedType)
+	bool LinkerProcessor::ConvertState(UnlinkedTypes::Object& a_unlinkedObject, const BSFixedString& a_stateName, LinkingObject& a_linkedType)
 	{
 		bool                                                     result = true;
 		BSTScrapHashMap<BSFixedString, UnlinkedTypes::Function*> stateFunctions;
@@ -877,16 +879,11 @@ namespace Engine::BSScript
 			}
 
 			if (!stateFunctions.empty()) {
-				using StateFunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction> >;
-
 				auto linked = a_linkedType.stateMap.find(a_stateName);
 				if (linked == a_linkedType.stateMap.end()) {
-					static_assert(sizeof(StateFunctionMap) == 0x30);
-					auto mapData = MemoryManager::GetSingleton()->GetThreadScrapHeap()->Allocate(sizeof(StateFunctionMap), 0x8);
-					auto stateMapFunction = new (mapData) StateFunctionMap();
-					linked = a_linkedType.stateMap.emplace(a_stateName, stateMapFunction).first;
+					linked = a_linkedType.stateMap.emplace(a_stateName, std::unordered_map<BSFixedString, BSTSmartPointer<IFunction>>()).first;
 				}
-				linked->second->reserve(stateFunctions.size());
+				linked->second.reserve(stateFunctions.size());
 			}
 		}
 
@@ -924,7 +921,7 @@ namespace Engine::BSScript
 	}
 
 	// TODO: Should be part of unlinked function class, not here
-	bool LinkerProcessor::ConvertFunction(UnlinkedTypes::Function* a_this, const BSFixedString& a_fileName, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, BSTScrapHashMap<BSFixedString, uint32_t>* a_variableSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint32_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction)
+	bool LinkerProcessor::ConvertFunction(UnlinkedTypes::Function* a_this, const BSFixedString& a_fileName, const BSFixedString& a_typeName, const BSFixedString& a_stateName, const BSFixedString& a_fnName, std::unordered_map<BSFixedString, uint32_t>* a_variableSlotMap, UnlinkedTypes::ConvertTypeFunctor* a_functor, BSScrapArray<std::uint32_t>* a_debugLines, ErrorLogger* a_logger, BSTSmartPointer<IFunction>& a_convertedFunction)
 	{
 		a_convertedFunction = nullptr;
 
@@ -994,7 +991,7 @@ namespace Engine::BSScript
 	}
 
 
-	void LinkerProcessor::ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const NameIndexTable& a_indexTable, BSTScrapHashMap<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName)
+	void LinkerProcessor::ResolveVariableReferences(UnlinkedTypes::InstructionStream& a_this, const RE::BSScript::Internal::VDescTable& a_descTable, const NameIndexTable& a_indexTable, std::unordered_map<BSFixedString, std::uint32_t>* a_variableSlotMap, ErrorLogger* a_logger, const BSFixedString& a_typeName, const BSFixedString& a_fnName)
 	{
 		std::uint32_t maxLocalIdx = 0;
 		std::uint32_t maxMemberIdx = 0;
@@ -1044,9 +1041,9 @@ namespace Engine::BSScript
 		a_this.memberVarBitCount = a_variableSlotMap ? bitsFor(maxMemberIdx) : 0;
 	}
 
-	void LinkerProcessor::AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, LinkContext& a_linkedType) const
+	void LinkerProcessor::AddConvertedFunction(BSTSmartPointer<IFunction>& a_function, LinkingObject& a_linkedType) const
 	{
-		using FunctionMap = BSTScrapHashMap<BSFixedString, BSTSmartPointer<IFunction> >;
+		using FunctionMap = std::unordered_map<BSFixedString, BSTSmartPointer<IFunction> >;
 
 		if (a_function == nullptr) {
 			return;
@@ -1056,7 +1053,7 @@ namespace Engine::BSScript
 		const BSFixedString& stateName = a_function->GetStateName();
 		const BSFixedString& className = a_linkedType.className;
 
-		FunctionMap* targetMap = nullptr;
+		FunctionMap* targetMap;
 		if (stateName.empty()) {
 			targetMap = &a_linkedType.memberFuncMap;
 		} else {
@@ -1065,7 +1062,7 @@ namespace Engine::BSScript
 				FormatAndPostErrorNoStack(errorHandler, ErrorLogger::Severity::kWarning, R"(Warning: Function "%s" has no state "%s" in object "%s".)", fnName.c_str(), stateName.c_str(), className.c_str());
 				return;
 			}
-			targetMap = stateIt->second;
+			targetMap = &stateIt->second;
 		}
 
 		// Strong ref so the replacing insert below can't free it while we still use it (original bumps the refcount by hand)
@@ -1092,7 +1089,7 @@ namespace Engine::BSScript
 		targetMap->insert_or_assign(fnName, a_function);
 	}
 
-	bool LinkerProcessor::ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, LinkContext& a_linkedType) // sub_1412896E0
+	bool LinkerProcessor::ConvertProperties(UnlinkedTypes::Object& a_unlinkedObject, LinkingObject& a_linkedType) // sub_1412896E0
 	{
 		a_linkedType.propertyMap.reserve(a_unlinkedObject.properties.size());
 
@@ -1190,7 +1187,7 @@ namespace Engine::BSScript
 		}
 	}
 
-	void LinkerProcessor::PopulateVariableSlotMap(BSTSmartPointer<ObjectTypeInfo>& a_this, BSTScrapHashMap<BSFixedString, std::uint32_t>& a_slotMap, bool a_includeInherited) // sub_1412380E0
+	void LinkerProcessor::PopulateVariableSlotMap(BSTSmartPointer<ObjectTypeInfo>& a_this, std::unordered_map<BSFixedString, std::uint32_t>& a_slotMap, bool a_includeInherited) // sub_1412380E0
 	{
 		std::uint32_t reserveCount = 0;
 		std::uint32_t startSlot = 0;
