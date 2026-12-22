@@ -220,7 +220,8 @@ namespace
 	bool ExchangeObjectLock(Stack* a_stack, Object* a_current, Object* a_next)
 	{
 		if (a_current == a_next) {
-			return true;
+			// A suspended return may have released the object shared by both frames.
+			return !a_next || a_next->GetOwningStack() == a_stack || a_next->TryLockToStack(a_stack);
 		}
 
 		if (a_current != nullptr) {
@@ -2684,18 +2685,18 @@ namespace Engine::BSScript::Internal
 			}
 		} };
 
-		if (callerReady && ExchangeObjectLock(a_stack.get(), topSelfObj.get(), stackFrameSelfObj.get())) {
+		const bool locksExchanged = ExchangeObjectLock(a_stack.get(), topSelfObj.get(), stackFrameSelfObj.get());
+		if (callerReady && locksExchanged) {
 			return popAndResume();
 		}
 
-		// DIVERGENCE: Queued returns always pop a frame, which would be the caller's when the call was aborted. Suspend those instead
-		if (a_callingFromTasklets && a_frameCompleted) {
-			QueueReturn(a_stack);
-		} else {
-			// Another thread can resume the stack once it is parked, do not touch it afterwards
-			a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
-			SuspendStack(a_stack, nullptr, { .reason = callerReady ? SuspendReason::kObjectFree : SuspendReason::kObjectInit, .object = stackFrameSelfObj });
+		// DIVERGENCE: Park blocked returns directly on the caller, including returns from workers.
+		// Release any claim before publishing the wait so initialization can run on another stack.
+		if (stackFrameSelfObj != nullptr) {
+			stackFrameSelfObj->UnlockFromStack(a_stack.get());
 		}
+		a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
+		SuspendStack(a_stack, nullptr, { .reason = callerReady ? SuspendReason::kObjectFree : SuspendReason::kObjectInit, .object = stackFrameSelfObj });
 		return false;
 	}
 
