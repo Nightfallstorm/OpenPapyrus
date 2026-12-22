@@ -47,6 +47,13 @@ the queue destructor returns every node to the pool before it dies (not exercise
   the queue instead of failing. Functors that ask to be requeued still allocate from the write queue's pool each frame.
 - The old 512-entry pools stay in `SkyrimVM` unused.
 
+## Saved strings
+
+`ReadableStringTableInitHook` replaces `ReadableStringTable::Init`, the function that reads the string table of a save or a compiled
+script, with the engine's version. It jumps from the start of the function, so all places that call it are covered. The function
+belongs to `LoadGame` and the script loader, which are still the original code, so the engine swap does not reach it. It is only
+installed with the improved engine (`USE_REFERENCE_VM` set to `false`). See [Long saved strings](../engine/README.md#long-saved-strings).
+
 ## VR hooks
 
 `ReturnToMainMenuHook` (VR builds only, `ENABLE_SKYRIM_VR`) wraps the call the game makes when it returns to the main menu and

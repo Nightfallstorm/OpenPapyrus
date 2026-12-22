@@ -60,6 +60,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// TODO: Proper hooks setup
 	hook::VirtualMachineCtorHook::Install();
 	hook::SkyrimVMCtorHook::Install();
+#if USE_REFERENCE_VM == false
+	hook::ReadableStringTableInitHook::Install();
+#endif
 #ifdef ENABLE_SKYRIM_VR
 	hook::ReturnToMainMenuHook::Install();
 #endif

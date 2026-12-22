@@ -7,6 +7,7 @@
 #	include "../reference/BSScript/Internal/VirtualMachine.h"
 #else
 #	include "../engine/BSScript/Internal/VirtualMachine.h"
+#	include "../engine/BSScript/ReadableStringTable.h"
 #endif
 
 namespace hook
@@ -117,6 +118,27 @@ namespace hook
 
 		}
 	};
+
+#if USE_REFERENCE_VM == false
+	// `LoadGame` and the script loader are still the original code, so this is the only way to run our version of the function that reads their strings
+	struct ReadableStringTableInitHook
+	{
+		static bool thunk(Engine::BSScript::ReadableStringTable* a_table, RE::BSStorage* a_storage, RE::BSScript::StringIndexSize a_indexSize)
+		{
+			return a_table->Init(a_storage, a_indexSize);
+		}
+
+		static void Install()
+		{
+			// ReadableStringTable::Init. Replaced at its start, so every place that calls it uses our version
+			const REL::Relocation target{ REL::VariantID(97931, 104661, 0x12ABA50) };
+			SKSE::GetTrampoline().write_branch<5>(target.address(), thunk);
+
+			logger::info("ReadableStringTableInitHook hooked at address {:x}", target.address());
+			logger::info("ReadableStringTableInitHook hooked at offset {:x}", target.offset());
+		}
+	};
+#endif
 
 #ifdef ENABLE_SKYRIM_VR
 	struct ReturnToMainMenuHook

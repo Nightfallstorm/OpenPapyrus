@@ -560,6 +560,25 @@ Stacks that do thaw keep `freezeState` at `kFrozen`.
 - A thawed stack is set back to `kUnfrozen`. Vanilla only ever checks for `kFreezing`, but the
   [final return on a worker](#tasklet-decoupling) and `PapyrusVM.ShallowClone` check for a frozen stack too.
 
+### Long saved strings
+
+Code: [`BSScript/ReadableStringTable`](BSScript/ReadableStringTable.cpp), with the `DIVERGENCE:` site in `Init`. `ReadableStringTableInitHook` in
+[`hooks.h`](../hook/hooks.h) installs it.
+
+**Vanilla:** a save holds every string the scripts use, up to 65,535 characters each. `ReadableStringTable::Init` (SE 97931, AE 104661) reads them into pages of
+4,096 characters, with the pointer to the next free character right behind the text. A string that does not fit into the rest of a page gets a new page, but
+whether it fits into that one is never checked. A longer string overwrites the pointer and the game crashes (AE 1.6.1170: `SkyrimSE.exe+143E7DD`). Saving such a
+string works, so a script that holds one while the game saves leaves a save that can never be loaded again.
+
+**Engine:** a string that does not fit into an empty page gets a page of its own size. The text is allocated together with the page, so the original code that
+destroys the table after loading frees it as well. Every other string is read exactly like in vanilla, into the same number of pages.
+
+`Init` and the functions it uses are re-created here from the original and replace it as a whole, which is why no address inside of it is needed. Compiled scripts
+(`.pex`) are read with the same function.
+
+- **Saves are unchanged.** Only reading is different. A save that crashed because of a long string loads again, but without this mod it still crashes.
+- **Limit:** vanilla saves only the low 16 bits of the length. A string of 65,536 characters or more still leaves a save that cannot be read correctly.
+
 ### VR playroom parking
 
 **VR builds only** (`ENABLE_SKYRIM_VR`). Code: `VR::IsPlayroomActive` / `ResetPlayroomEntered` in [`VRPlayroom.cpp`](VRPlayroom.cpp),

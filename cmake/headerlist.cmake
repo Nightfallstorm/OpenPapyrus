@@ -8,6 +8,7 @@ set(headers ${headers}
 	src/engine/BSScript/Internal/ScriptFunction.h
 	src/engine/BSScript/Internal/VirtualMachine.h
 	src/engine/BSScript/LinkerProcessor.h
+	src/engine/BSScript/ReadableStringTable.h
 	src/engine/BSScript/Util.h
 	src/engine/Compatibility/CompatibilityHelper.h
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.h
