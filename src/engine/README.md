@@ -308,7 +308,7 @@ for it, they respond to an event one call later than the game processed it, or t
 state.
 
 **Engine:** the [update window](#update-window) serves many natives inside one `Update`, microseconds apart, so the second call can land before the game has finished the first.
-Three families of scripts were found that break. The helper puts a frame between a native that defers its work and whatever follows it on the same stack or object,
+Four families of scripts were found that break. The helper puts a frame between a native that defers its work and whatever follows it on the same stack or object,
 and leaves everything else at full speed. Reference mode is unaffected.
 
 **Rule:** `GetDeferredFunctions` lists the natives that defer their work, by declaring class and function name (`BSFixedString` equality, the string pool ignores case).
@@ -317,6 +317,7 @@ Each entry is marked SKSE (read in the SKSE source), Verified (broke a script, b
   handle of the object it was called on.
 - The update thread asks `IsBlockedForUpdateWindow` before it runs a handed-over native. The call is blocked when its stack is recorded or the object it is called on is
   recorded, whatever the native. Script functions and natives flagged tasklet-callable are never blocked.
+- `NoteFunctionCall` also records the stack when the call is the first one of a dialogue fragment (a script that extends `TopicInfo`), so its first native waits like in vanilla.
 - `MarkUpdateStart` clears both records at the start of every `Update`.
 
 A blocked call is not run: the request completes with `kFailedRetry`, the worker
@@ -335,6 +336,7 @@ deferred calls on one object at once therefore run one per `Update`, about like 
 | Started, then polled | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `ShowBarterMenu`, `ObjectReference.Activate`, `PlaceAtMe`, `Game.FastTravel`, `DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent`, `Scene.Start` | Polled with `UI.IsMenuOpen`, `Utility.IsInMenuMode`, `ObjectReference.IsInDialogueWithPlayer`, `GetAnimationVariable*`, `ObjectReference.GetOpenState`, `Is3DLoaded` or `Scene.IsPlaying`. The readers are not listed: the poll is delayed because its stack (or object) is recorded, so it cannot see the state before the game starts it. Nothing polls `Game.FastTravel`: it only stores the destination, and `RPDefault_CarriageSystem` compares the player's `GetCurrentLocation` with it once, right after the call. Broke The Book of Origins (`UI.OpenCustomMenu` then `While UI.IsMenuOpen`) |
 | Animation event responses | `Debug.SendAnimationEvent` | `SendEvent` queues an `OnAnimationEvent` handler, so it starts in the `Update` after the game fired the event. In vanilla each of its natives then runs a frame apart. In the engine a handler that sends an input event straight away does it in the handler's first `Update`. The attack buffer closes at `AttackWinEnd`, and an `attackStart` sent that early is dropped (second swing 0/4, vanilla 4/4) |
 | Pairs on one object | `Actor.StopCombat`, `Kill`, `KillSilent`, `EndDeferredKill`, `RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll`, SKSE's `EquipItemEx`, `UnequipItemEx`, `EquipItemById`, `EffectShader.Play`, `VisualEffect.Play` | After one of these runs on an object, later handed-over natives on that object or from that stack wait for the next `Update` (below). `StopCombat` only sets a flag that the combat update reads later in the frame, so a `StartCombat` right after it is ended with the old fight (`DGIntimidateAliasScript`). A kill is queued, so whatever is done to the body right after it would still see a living actor |
+| First native of a dialogue fragment | Scripts that extend `TopicInfo` | The game sends the begin event of the first line and the request to open the Dialogue Menu together, and handles menu messages after `Update` in the frame. In vanilla the first native of the fragment runs in the next `Update`, when the menu is open. In the update window it runs before the menu opens, and whatever a plugin or script resets when the menu opens is lost (#59). Only the first native waits. Scene, package and quest fragments are not covered |
 
 **Pairs on one object.** The object record is the form handle, not the `Object`, since a form can have several (the native type and each attached script). It is deliberately wider
 than the failing pairs: once a listed native ran on an object, any handed-over native on that object waits, listed or not, from any stack, which is close to what vanilla's object lock
@@ -364,7 +366,7 @@ Measured with a custom unit test script (one run each, 3 samples per cell; "back
 
 
 **Limits:**
-- A delayed call runs at least one `Update` later. It can run later: the sweep takes at most 25 stacks per `Update` and shares its list with other `kOther` parks. Later is acceptable for all three families.
+- A delayed call runs at least one `Update` later. It can run later: the sweep takes at most 25 stacks per `Update` and shares its list with other `kOther` parks. Later is acceptable for all four families.
 - Most entries are Inferred, not confirmed. The list is cautious on purpose, so some of them slow scripts that would run fine.
 - A re-entrant `Update` (one reached from inside a native, see [Update window](#update-window)) runs `MarkUpdateStart` again and clears the records of the outer `Update`.
   That matches vanilla, whose nested `Update` is also a full message loop pass. No crash: the sets are never iterated and are only touched outside the native's `Call`.

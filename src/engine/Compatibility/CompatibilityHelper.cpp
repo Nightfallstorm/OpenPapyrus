@@ -283,6 +283,26 @@ namespace
 		const auto classIt = table.find(a_function->GetObjectTypeName());
 		return classIt != table.end() && classIt->second.contains(a_function->GetName());
 	}
+
+	/**
+	 * Whether the call is the first one of a dialogue fragment (`TIF_...`, a script that extends `TopicInfo`)
+	 */
+	[[nodiscard]] bool StartsDialogueFragment(const BSScript::IFunction* a_function, const BSTSmartPointer<BSScript::Stack>& a_stack)
+	{
+		if (a_stack->frames != 1 || a_function->GetIsNative() || !a_stack->top->self.IsObject()) {
+			return false;
+		}
+
+		static const BSFixedString topicInfo("TopicInfo");
+
+		const auto object = a_stack->top->self.GetObject();
+		for (auto type = object != nullptr ? object->GetTypeInfo() : nullptr; type != nullptr; type = type->GetParent()) {
+			if (type->GetName() == topicInfo.c_str()) {
+				return true;
+			}
+		}
+		return false;
+	}
 }
 
 namespace Engine
@@ -330,6 +350,12 @@ namespace Engine
 
 	void CompatibilityHelper::NoteFunctionCall(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack)
 	{
+		if (StartsDialogueFragment(a_function, a_stack)) {
+			// DIVERGENCE: The game sends the first line's begin event and the request to open the Dialogue Menu together. In vanilla the first native of the fragment runs in
+			// the next `Update`, when the menu is open. In the update window it would run in this one, before the menu opens
+			stacksCallingDeferredLogic.insert(a_stack.get());
+			return;
+		}
 
 		if (IsDeferredFunction(a_function)) {
 			stacksCallingDeferredLogic.insert(a_stack.get());
