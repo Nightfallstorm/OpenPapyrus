@@ -557,6 +557,12 @@ namespace Engine::BSScript::Internal
 				// and its tail serves them (see ProcessUpdateWindow). Nothing else waits on the workers, so the loops in between simply leave hand-overs pending
 				OpenUpdateWindow();
 
+				// DIVERGENCE: The first natives of the stacks that were new in the last `Update` can run now (see NewStackCallQueue.h)
+				{
+					BSSpinLockGuard funcQueueGuard(funcQueueLock);
+					newStackCalls.MarkUpdateStart();
+				}
+
 				ProcessResetQueue(resetBudget);
 
 				ProcessResumeQueue(resumeBudget, event.suspendedStacksCount);
@@ -566,6 +572,12 @@ namespace Engine::BSScript::Internal
 				ProcessObjectCleanup(objectCleanupBudget, event.detachedObjectCount);
 
 				ProcessMessageQueue(messageBudget, a_budget, updateStart, event.runningStacksCount, event.functionMsgCount);
+
+				// DIVERGENCE: Only after the window closed, or a stack could still hand over its first native in this `Update`
+				{
+					BSSpinLockGuard runningStacksGuard(runningStacksLock);
+					newStackCalls.MarkUpdateEnd(nextStackID);
+				}
 
 				BSSpinLockGuard typeInfoGuard(typeInfoLock);
 
@@ -1937,6 +1949,7 @@ namespace Engine::BSScript::Internal
 			while (funcMsgQueue.Pop(&emptyFunctionMessage)) {}
 			overflowFuncMsgs.clear();
 			overflowFuncMsgs.shrink_to_fit();
+			newStackCalls.ExtractAll();  // DIVERGENCE: Part of the function message queue
 			uiWaitingFunctionMessages = 0;
 		}
 
@@ -1972,6 +1985,7 @@ namespace Engine::BSScript::Internal
 			allRunningStacks.clear();
 			waitingLatentReturns.clear();
 			nextStackID = 0;
+			newStackCalls.MarkUpdateEnd(nextStackID);  // DIVERGENCE: The IDs start over
 		}
 
 		{
@@ -2198,7 +2212,8 @@ namespace Engine::BSScript::Internal
 		functionMessage.stack = a_stack;
 		functionMessage.funcQuery = a_query;
 
-		bool pushed = funcMsgQueue.Push(&functionMessage);
+		// DIVERGENCE: Workers also queue calls while `Update` pops them. The calls of a new stack wait for the next one (see NewStackCallQueue.h)
+		bool pushed = newStackCalls.TryPush(functionMessage) || funcMsgQueue.Push(&functionMessage);
 
 		if (!pushed) {
 			overflowFuncMsgs.push_back(functionMessage);
@@ -2509,7 +2524,9 @@ namespace Engine::BSScript::Internal
 
 		// DIVERGENCE: Update window. While the window is open, a tasklet hands its non-tasklet native to the update thread instead of queueing it for the next Update.
 		// `a_callingFromTasklets` can also be true on the update thread (`PapyrusVM.ShallowClone`), which would then wait for itself, so check for a real worker
-		const bool handOverToUpdateThread = a_callingFromTasklets && !functionCallableFromTasklets && TaskletManager::IsWorkerThread() && IsUpdateWindowOpen();
+		// The first native of a new stack is queued for the next `Update` instead (see NewStackCallQueue.h). Not the natives that vanilla runs on tasklets, those never waited
+		const bool handOverToUpdateThread = a_callingFromTasklets && !functionCallableFromTasklets && TaskletManager::IsWorkerThread() && IsUpdateWindowOpen() &&
+			(function->CanBeCalledFromTasklets() || !newStackCalls.MustWait(a_stack.get()));
 
 		if (!a_callingFromTasklets || functionCallableFromTasklets || handOverToUpdateThread) {
 			if (!ValidateSignatureAndFixupNones(function, args, errorLogger, a_stack)) {
@@ -3070,6 +3087,7 @@ namespace Engine::BSScript::Internal
 			}
 			nextStackID++;
 		}
+		newStackCalls.NoteStackCreated(nextStackID);  // DIVERGENCE: See NewStackCallQueue.h
 	}
 
 	void VirtualMachine::CreateStackImpl(VMStackID a_stackID, Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack)
@@ -3163,7 +3181,8 @@ namespace Engine::BSScript::Internal
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
-		if (funcMsgQueue.TryPop(&a_functionMessage)) {
+		// DIVERGENCE: The calls that waited since the last `Update` go first, so all first natives run before any stack continues in the update window
+		if (newStackCalls.TryPop(a_functionMessage) || funcMsgQueue.TryPop(&a_functionMessage)) {
 			uiWaitingFunctionMessages--;
 			return true;
 		}
@@ -3361,6 +3380,16 @@ namespace Engine::BSScript::Internal
 	// DIVERGENCE: Helper method to migrate data as-needed for a vanilla save
 	void VirtualMachine::PrepareForSave()
 	{
+		{
+			// Already counted in `uiWaitingFunctionMessages`
+			BSSpinLockGuard guard(funcQueueLock);
+			for (auto& message : newStackCalls.ExtractAll()) {
+				if (!funcMsgQueue.Push(&message)) {
+					overflowFuncMsgs.push_back(message);
+				}
+			}
+		}
+
 		{
 			BSSpinLockGuard guard(suspendQueueLock);
 			auto            allSuspendedStacks = suspendedStackManager.ExtractAllSuspendedStacks();

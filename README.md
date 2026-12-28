@@ -66,6 +66,10 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     after starting something (`UI.IsMenuOpen`, `Utility.IsInMenuMode`, `Scene.IsPlaying`, ...) are kept a frame apart, see
     [compatibility helper](src/engine/README.md#compatibility-helper).
     See the [engine README](src/engine/README.md#update-window).
+- **New stacks wait for the end of the frame.** The first native of a new stack (an event, a dialogue fragment, ...) only runs after the game has finished the
+    frame it sent the event in, as in vanilla. In the update window it could run earlier: the first native of a dialogue fragment ran before the Dialogue Menu
+    was open. After its first native the stack runs at full speed. See the
+    [engine README](src/engine/README.md#first-native-of-a-new-stack).
 - **Compatibility helper.** Running many natives per frame breaks scripts that depended on vanilla's one native per frame. The
     engine keeps a frame apart only the natives that were found to break: readers that scripts poll after starting something
     (`UI.IsMenuOpen`, `GetAnimationVariableBool`, `Is3DLoaded` after `PlaceAtMe`, ...), `Debug.SendAnimationEvent` (an attack sent from an `OnAnimationEvent`
