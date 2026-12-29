@@ -3,6 +3,52 @@
 #include "engine/Stack/Memory/SlabMemoryPagePolicy.h"
 #include "engine/VM/OpenVM.h"
 
+namespace
+{
+	bool VTablePatched = false;
+	/**
+	 * `IVirtualMachine` has two VR functions not present in non-VR runtimes
+	 * `VRInterface` is constructed under the full VR layout, so this functions only
+	 * modifies it to fit non-VR layouts
+	 *
+	 * NOTE: Do *NOT* directly call into the VMInterface VTable. The compile-time vfunc WILL be incorrect
+	 * due to the forced runtime shift. The VTable is presented for the outside game to call into, never Open Papyrus
+	 */
+	void patchIVirtualMachineVTable(Engine::BSScript::Internal::VMInterface* a_interface)
+	{
+		if (REL::Module::IsVR() || VTablePatched) {
+			return; // Nothing to do
+		}
+
+		VTablePatched = true;
+
+		// First member in the layout is the VTABLE for the IVirtualMachine
+		auto IVirtualMachineVTABLE = (std::uintptr_t) *reinterpret_cast<void**>(a_interface);
+
+		// Perform two raw moves: `ForEachBoundObject` -> `ForEachBoundObjectVR` slot, then all functions from `FindBoundObject` onwards shifts down by two
+		auto ForEachBoundObjectVRSlot = reinterpret_cast<void*>(IVirtualMachineVTABLE + 0x1B * sizeof(void*));
+		auto ForEachBoundObjectSlot = reinterpret_cast<void*>(IVirtualMachineVTABLE + 0x1C * sizeof(void*));
+		auto FindBoundObjectSlot = reinterpret_cast<void*>(IVirtualMachineVTABLE + 0x1E * sizeof(void*));
+
+		// The vtable is in `.rdata`, which is read-only. Everything from the `ForEachBoundObjectVR` slot (0x1B) to the last slot (0x37) is modified
+		constexpr std::size_t kFirstSlot = 0x1B;
+		constexpr std::size_t kLastSlot = 0x37;
+		const auto            patchedSize = (kLastSlot - kFirstSlot + 1) * sizeof(void*);
+
+		DWORD oldProtection = 0;
+		if (!VirtualProtect(ForEachBoundObjectVRSlot, patchedSize, PAGE_READWRITE, &oldProtection)) {
+			SKSE::stl::report_and_fail("[OpenPapyrus] Failed to make the VM interface vtable writable. The VM cannot be aligned to this Skyrim version");
+		}
+
+		std::memmove(ForEachBoundObjectVRSlot, ForEachBoundObjectSlot, sizeof(void*));
+		std::memmove(ForEachBoundObjectSlot, FindBoundObjectSlot, 0x1A * sizeof(void*));
+
+		DWORD unused = 0;
+		VirtualProtect(ForEachBoundObjectVRSlot, patchedSize, oldProtection, &unused);
+		logger::info("VMInterface table patched for non-VR layout!");
+	}
+}
+
 namespace Engine::BSScript::Internal
 {
 	VMInterface::VMInterface(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
@@ -57,6 +103,7 @@ namespace Engine::BSScript::Internal
 		// The new slab policy favors CPU time (minimal page creation/destruction/searching, minimal heap access) at the cost of memory (large pages upfront). Even in extreme, extreme cases, stackframe page allocation
 		// should only be a couple MBs which, while memory inefficient, is sufficiently small enough to be worth having for the performance benefits
 		memoryPagePolicy = &SlabMemoryPagePolicy::GetSingleton();
+		patchIVirtualMachineVTable(this);
 	}
 
 	void VMInterface::SetLinkedCallback(ILoader* a_callback)
@@ -189,24 +236,20 @@ namespace Engine::BSScript::Internal
 		OpenVM::GetSingleton()->SetCallableFromTasklets2(a_className, a_fnName, a_callable);
 	}
 
-#if defined(EXCLUSIVE_SKYRIM_VR)
 	void VMInterface::ForEachBoundObjectVR(VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor)
 	{
 		OpenVM::GetSingleton()->ForEachBoundObjectVR(a_handle, std::move(a_functor));
 	}
-#endif
 
 	void VMInterface::ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor)
 	{
 		OpenVM::GetSingleton()->ForEachBoundObject(a_handle, a_functor);
 	}
 
-#if defined(EXCLUSIVE_SKYRIM_VR)
 	bool VMInterface::ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName)
 	{
 		return OpenVM::GetSingleton()->ObjectHasMemberMethod(a_object, a_fnName);
 	}
-#endif
 
 	bool VMInterface::FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const
 	{

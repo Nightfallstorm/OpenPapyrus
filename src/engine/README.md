@@ -8,6 +8,42 @@ This implementation is separate from `reference`: nothing here may call into or 
 historical record of how the vanilla engine works and is **not** kept in sync. A change here is not copied there, and
 there is no requirement to mark or track differences between the two.
 
+## Unified build (SE, AE and VR)
+
+One DLL serves Skyrim SE, AE and VR. CommonLibSSE-NG is built with all three runtimes enabled (`ENABLE_SKYRIM_SE`,
+`ENABLE_SKYRIM_AE`, `ENABLE_SKYRIM_VR`, all on), and nothing in `engine` or `hook` is compiled out for a runtime. Anything that
+depends on the runtime is decided when the game loads, through `REL::Module::IsVR()` and the `REL` relocation helpers..
+
+**The one layout difference: `IVirtualMachine`.** The VR `IVirtualMachine` vtable has two virtuals that SE/AE do not
+(`ForEachBoundObjectVR` at 0x1B and `ObjectHasMemberMethod` at 0x1D), so every slot after 0x1A is shifted by two. The other
+interfaces (`IVMObjectBindInterface`, `IVMSaveLoadInterface`) and `sizeof(VirtualMachine)` (0x9518) are the same on all runtimes.
+- [`IVirtualMachine.h`](BSScript/IVirtualMachine.h) always declares the full VR layout (56 slots, 0x00 to 0x37), and
+  `VMInterface` is built from it.
+- On SE/AE, the `VMInterface` constructor calls `patchIVirtualMachineVTable` ([`VMInterface.cpp`](BSScript/Internal/VMInterface.cpp)),
+  which rewrites the vtable in place so the game finds every function in its own slot: `ForEachBoundObject` is copied from 0x1C
+  to 0x1B, and slots 0x1E to 0x37 move down to 0x1C to 0x35. The vtable lives in `.rdata`, so the patch makes it writable
+  with `VirtualProtect` first, then restores the protection. A failure there stops the game with an error message, because a
+  half-aligned VM table would corrupt calls. It runs once, and not at all on VR.
+- **Never call a `VMInterface` virtual through the compiled `IVirtualMachine` slot index.** The compiled indices are the VR
+  ones, so on SE/AE they are wrong after 0x1A. Only the game calls the table. Open Papyrus reaches the VM through
+  CommonLibSSE-NG's `RE::BSScript::Internal::VirtualMachine` wrappers, which pick the slot with `REL::RelocateVirtual` at runtime
+  (for example `ForEachBoundObject` is 0x1B on SE/AE and 0x1C on VR).
+- `ObjectHasMemberMethod` and `ForEachBoundObjectVR` are always compiled. The game calls them only on VR.
+
+**Runtime checks:** VR-only behavior is gated with `REL::Module::IsVR()`, because the code is always compiled.
+- [VR playroom parking](#vr-playroom-parking): `VR::IsPlayroomActive()` reads VR-only offsets and must **only** be called after
+  an `IsVR()` check. Its callers (`OpenVM.cpp`, `SuspendedStackManager.cpp`) already do that.
+- `ReturnToMainMenuHook::Install()` returns unless the game is VR.
+- Hook relocation IDs are runtime-aware (`RelocationID(se, ae)` and `VariantOffset`), with VR using the SE ID. See [hooks](../hook).
+
+**Adding code:** wrap new VR-only logic in `REL::Module::IsVR()`, never in `ENABLE_SKYRIM_VR`. The macro is always defined, so
+it gates nothing. Never link a library that has a hard import on a VR-only DLL (`openvr_api.dll`), or the plugin fails to load on
+SE and AE. The current build has no such import.
+
+**Not unified:** [`../reference`](../reference) is frozen and still uses `EXCLUSIVE_SKYRIM_VR` for its own `IVirtualMachine`
+layout. In this build the macro is undefined, so `reference` has the SE/AE layout and no VR patch. It is only installed when
+`USE_REFERENCE_VM` is set in [`hooks.h`](../hook/hooks.h), which is off.
+
 ## Improvements/Changes
 
 ### Tasklet decoupling
@@ -538,7 +574,7 @@ Stacks that do thaw keep `freezeState` at `kFrozen`.
 
 ### VR playroom parking
 
-**VR builds only** (`ENABLE_SKYRIM_VR`). Code: `VR::IsPlayroomActive` / `ResetPlayroomEntered` in [`VRPlayroom.cpp`](VRPlayroom.cpp),
+**VR only** (the code is in every build; it is gated by `REL::Module::IsVR()` and does nothing on SE/AE). Code: `VR::IsPlayroomActive` / `ResetPlayroomEntered` in [`VRPlayroom.cpp`](VRPlayroom.cpp),
 the gate at the top of `AttemptFunctionCall` and the stack count in `ProcessResumeQueue` in
 [`VirtualMachine.cpp`](VM/OpenVM.cpp), and `kWaitingPlayroomVR` / `waitingPlayroomVRStacks` in
 [`SuspendedStackManager`](Stack/Suspension/SuspendedStackManager.cpp). The hook that resets the state is in

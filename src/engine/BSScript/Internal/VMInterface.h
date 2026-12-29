@@ -19,12 +19,15 @@ namespace Engine::BSScript::Internal
 	 * matches the original `VirtualMachine` layout
 	 * This interface is simply a stub/data holder. All calls re-direct into the real OpenVM
 	 * OpenVM can access the data as-needed for compatibility purposes.
+	 *
+	 * Open Papyrus must *NEVER* directly call into VMInterface virtual functions! The VTABLE shifts at runtime to conform
+	 * to VR/non-VR builds, and cannot be trusted at compile time
 	 */
 	class VMInterface : public IVirtualMachine,            // 0000
-						   public IVMObjectBindInterface,     // 0010
-						   public IVMSaveLoadInterface,       // 0018
-						   public IVMDebugInterface,          // 0020
-						   public BSTEventSource<StatsEvent>  // 0028
+						public IVMObjectBindInterface,     // 0010
+						public IVMSaveLoadInterface,       // 0018
+						public IVMDebugInterface,          // 0020
+						public BSTEventSource<StatsEvent>  // 0028
 	{
 	public:
 		struct QueuedUnbindRefs
@@ -108,14 +111,10 @@ namespace Engine::BSScript::Internal
 		void SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable) override;
 
 		void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable) override;
-#if defined(EXCLUSIVE_SKYRIM_VR)
 		// NOTE: This is somewhat fragile. std::function matches VR currently, but this is an implementation detail of MSVC, so any other toolsets could be different!
 		void ForEachBoundObjectVR(VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor) override;
-#endif
 		void ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor) override;
-#if defined(EXCLUSIVE_SKYRIM_VR)
 		bool ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName) override;
-#endif
 		bool FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const override;
 
 		void MoveBoundObjects(VMHandle a_from, VMHandle a_to) override;

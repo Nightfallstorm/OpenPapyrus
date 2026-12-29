@@ -146,53 +146,7 @@
       "hidden": true
     },
     {
-      "name": "runtimes-vr",
-      "hidden": true,
-      "cacheVariables": {
-        "ENABLE_SKYRIM_AE": "OFF",
-        "ENABLE_SKYRIM_SE": "OFF",
-        "ENABLE_SKYRIM_VR": "ON"
-      }
-    },
-    {
-      "name": "runtimes-flatrim",
-      "hidden": true,
-      "cacheVariables": {
-        "ENABLE_SKYRIM_VR": "OFF"
-      }
-    },
-    {
-      "name": "runtimes-se",
-      "hidden": true,
-      "cacheVariables": {
-        "ENABLE_SKYRIM_AE": "OFF",
-        "ENABLE_SKYRIM_VR": "OFF"
-      }
-    },
-    {
-      "name": "runtimes-ae",
-      "hidden": true,
-      "cacheVariables": {
-        "ENABLE_SKYRIM_SE": "OFF",
-        "ENABLE_SKYRIM_VR": "OFF"
-      }
-    },
-    {
-      "name": "runtimes-pre-ae",
-      "hidden": true,
-      "cacheVariables": {
-        "ENABLE_SKYRIM_AE": "OFF"
-      }
-    },
-    {
-      "name": "runtimes-current",
-      "hidden": true,
-      "cacheVariables": {
-        "ENABLE_SKYRIM_SE": "OFF"
-      }
-    },
-    {
-      "name": "build-debug-linux-se",
+      "name": "build-debug-linux",
       "inherits": [
         "buildtype-debug",
         "architecture-x64",
@@ -200,13 +154,13 @@
         "generator-ninja",
         "compiler-linux-clangcl",
         "packaging-vcpkg-linux-clangcl",
-        "runtimes-se",
+        "runtimes-all",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/debug-linux-flatrim"
+      "binaryDir": "${sourceDir}/build/debug-linux"
     },
     {
-      "name": "build-relwithdebinfo-linux-flatrim",
+      "name": "build-relwithdebinfo-linux",
       "inherits": [
         "buildtype-relwithdebinfo",
         "architecture-x64",
@@ -214,27 +168,13 @@
         "generator-ninja",
         "compiler-linux-clangcl",
         "packaging-vcpkg-linux-clangcl",
-        "runtimes-flatrim",
+        "runtimes-all",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/relwithdebinfo-linux-flatrim"
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-linux"
     },
     {
-      "name": "build-relwithdebinfo-linux-vr",
-      "inherits": [
-        "buildtype-relwithdebinfo",
-        "architecture-x64",
-        "platform-win32-unicode",
-        "generator-ninja",
-        "compiler-linux-clangcl",
-        "packaging-vcpkg-linux-clangcl",
-        "runtimes-vr",
-        "common"
-      ],
-      "binaryDir": "${sourceDir}/build/relwithdebinfo-linux-vr"
-    },
-    {
-      "name": "build-debug-windows-msvc-flatrim",
+      "name": "build-debug-windows-msvc",
       "inherits": [
         "compiler-windows-msvc",
         "buildtype-debug",
@@ -242,13 +182,13 @@
         "platform-win32-unicode",
         "generator-ninja",
         "packaging-vcpkg-windows",
-        "runtimes-flatrim",
+        "runtimes-all",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/debug-windows-msvc-flatrim"
+      "binaryDir": "${sourceDir}/build/debug-windows-msvc"
     },
     {
-      "name": "build-relwithdebinfo-windows-msvc-flatrim",
+      "name": "build-relwithdebinfo-windows-msvc",
       "inherits": [
         "compiler-windows-msvc",
         "buildtype-relwithdebinfo",
@@ -256,27 +196,13 @@
         "platform-win32-unicode",
         "generator-ninja",
         "packaging-vcpkg-windows",
-        "runtimes-flatrim",
+        "runtimes-all",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-msvc-flatrim"
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-msvc"
     },
     {
-      "name": "build-relwithdebinfo-windows-msvc-vr",
-      "inherits": [
-        "compiler-windows-msvc",
-        "buildtype-relwithdebinfo",
-        "architecture-x64",
-        "platform-win32-unicode",
-        "generator-ninja",
-        "packaging-vcpkg-windows",
-        "runtimes-vr",
-        "common"
-      ],
-      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-msvc-vr"
-    },
-    {
-      "name": "build-debug-windows-clangcl-flatrim",
+      "name": "build-debug-windows-clangcl",
       "inherits": [
         "compiler-windows-clangcl",
         "buildtype-debug",
@@ -284,13 +210,13 @@
         "platform-win32-unicode",
         "generator-ninja",
         "packaging-vcpkg-windows",
-        "runtimes-flatrim",
+        "runtimes-all",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/debug-windows-clangcl-flatrim"
+      "binaryDir": "${sourceDir}/build/debug-windows-clangcl"
     },
     {
-      "name": "build-relwithdebinfo-windows-clangcl-flatrim",
+      "name": "build-relwithdebinfo-windows-clangcl",
       "inherits": [
         "compiler-windows-clangcl",
         "buildtype-relwithdebinfo",
@@ -298,71 +224,42 @@
         "platform-win32-unicode",
         "generator-ninja",
         "packaging-vcpkg-windows",
-        "runtimes-flatrim",
+        "runtimes-all",
         "common"
       ],
-      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-clangcl-flatrim"
-    },
-    {
-      "name": "build-relwithdebinfo-windows-clangcl-vr",
-      "inherits": [
-        "compiler-windows-clangcl",
-        "buildtype-relwithdebinfo",
-        "architecture-x64",
-        "platform-win32-unicode",
-        "generator-ninja",
-        "packaging-vcpkg-windows",
-        "runtimes-vr",
-        "common"
-      ],
-      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-clangcl-vr"
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-clangcl"
     }
   ],
   "buildPresets": [
     {
-      "name": "debug-linux-se",
+      "name": "debug-linux",
       "displayName": "Debug (Linux)",
-      "configurePreset": "build-debug-linux-se"
+      "configurePreset": "build-debug-linux"
     },
     {
-      "name": "relwithdebinfo-linux-flatrim",
+      "name": "relwithdebinfo-linux",
       "displayName": "Release (Linux)",
-      "configurePreset": "build-relwithdebinfo-linux-flatrim"
+      "configurePreset": "build-relwithdebinfo-linux"
     },
     {
-      "name": "relwithdebinfo-linux-vr",
-      "displayName": "Release (Linux)",
-      "configurePreset": "build-relwithdebinfo-linux-vr"
-    },
-    {
-      "name": "debug-windows-msvc-flatrim",
+      "name": "debug-windows-msvc",
       "displayName": "Debug (Windows, MSVC)",
-      "configurePreset": "build-debug-windows-msvc-flatrim"
+      "configurePreset": "build-debug-windows-msvc"
     },
     {
-      "name": "relwithdebinfo-windows-msvc-flatrim",
+      "name": "relwithdebinfo-windows-msvc",
       "displayName": "Release (Windows, MSVC)",
-      "configurePreset": "build-relwithdebinfo-windows-msvc-flatrim"
+      "configurePreset": "build-relwithdebinfo-windows-msvc"
     },
     {
-      "name": "relwithdebinfo-windows-msvc-vr",
-      "displayName": "Release (Windows, MSVC)",
-      "configurePreset": "build-relwithdebinfo-windows-msvc-vr"
-    },
-    {
-      "name": "debug-windows-clangcl-flatrim",
+      "name": "debug-windows-clangcl",
       "displayName": "Debug (Windows, clang-cl)",
-      "configurePreset": "build-debug-windows-clangcl-flatrim"
+      "configurePreset": "build-debug-windows-clangcl"
     },
     {
-      "name": "relwithdebinfo-windows-clangcl-flatrim",
+      "name": "relwithdebinfo-windows-clangcl",
       "displayName": "Release (Windows, clang-cl)",
-      "configurePreset": "build-relwithdebinfo-windows-clangcl-flatrim"
-    },
-    {
-      "name": "relwithdebinfo-windows-clangcl-vr",
-      "displayName": "Release (Windows, clang-cl)",
-      "configurePreset": "build-relwithdebinfo-windows-clangcl-vr"
+      "configurePreset": "build-relwithdebinfo-windows-clangcl"
     }
   ]
 }

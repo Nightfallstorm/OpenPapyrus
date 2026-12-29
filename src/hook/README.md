@@ -49,9 +49,10 @@ the queue destructor returns every node to the pool before it dies (not exercise
 
 ## VR hooks
 
-`ReturnToMainMenuHook` (VR builds only, `ENABLE_SKYRIM_VR`) wraps the call the game makes when it returns to the main menu and
+`ReturnToMainMenuHook` wraps the call the game makes when it returns to the main menu and
 resets the VR Playroom's "has been entered" state first, so the playroom parking starts again for the next session. See
-[VR playroom parking](../engine/README.md#vr-playroom-parking).
+[VR playroom parking](../engine/README.md#vr-playroom-parking). It is always compiled (one DLL serves SE, AE and VR), and
+`Install()` returns immediately unless `REL::Module::IsVR()`, so it does nothing on SE and AE.
 
 ## Future hooks
 

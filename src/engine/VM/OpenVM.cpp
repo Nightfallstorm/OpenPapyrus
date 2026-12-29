@@ -914,13 +914,12 @@ namespace Engine::BSScript::Internal
 		SetCallableFromTasklets1(a_className, nullptr, a_fnName, a_callable);
 	}
 
-#ifdef EXCLUSIVE_SKYRIM_VR
 	void OpenVM::ForEachBoundObjectVR(const VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor)
 	{
-		BSSpinLockGuard guard(attachedScriptsLock);
+		BSSpinLockGuard guard(vmInterface->attachedScriptsLock);
 
-		const auto it = attachedScripts.find(a_handle);
-		if (it == attachedScripts.end()) {
+		const auto it = vmInterface->attachedScripts.find(a_handle);
+		if (it == vmInterface->attachedScripts.end()) {
 			return;
 		}
 
@@ -943,7 +942,6 @@ namespace Engine::BSScript::Internal
 			result = a_functor(object.get(), object.DiskLoaded());
 		}
 	}
-#endif
 
 	void OpenVM::ForEachBoundObject(const VMHandle a_handle, IForEachScriptObjectFunctor* a_functor)
 	{
@@ -974,7 +972,6 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-#ifdef EXCLUSIVE_SKYRIM_VR
 	bool OpenVM::ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName)
 	{
 		const BSTSmartPointer           type(a_object->type);
@@ -983,7 +980,6 @@ namespace Engine::BSScript::Internal
 
 		return GetMemberMethod(type, a_fnName, a_object->currentState, foundType, foundFunc) && foundFunc != nullptr;
 	}
-#endif
 
 	bool OpenVM::FindBoundObject(const VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const
 	{
@@ -2294,11 +2290,10 @@ namespace Engine::BSScript::Internal
 			return failCall();
 		}
 
-#ifdef ENABLE_SKYRIM_VR
 		// DIVERGENCE: Non-playroom scripts do not get to run while the VRPlayroom is loaded
 		// Many mods run as-if the playroom is the actual game world/session, which causes subtle breakages
 		// Those scripts stay paused while the player is in the playroom
-		if (VR::IsPlayroomActive()) {
+		if (REL::Module::IsVR() && VR::IsPlayroomActive()) {
 			if (!IsVRPlayroomQuestInStack(a_stack, a_query)) {
 				// Non-playroom script. Keep it parked
 				a_stack->state = Stack::State::kRetryCall;
@@ -2306,7 +2301,6 @@ namespace Engine::BSScript::Internal
 				return FunctionCallStatus::kStalled;
 			}
 		}
-#endif
 
 		// A retry decodes the call again. Member operands belong to the
 		// caller, whose ownership was released while it was parked.
@@ -2799,13 +2793,11 @@ namespace Engine::BSScript::Internal
 			// DIVERGENCE: Suspended stack manager should be included in this stack count
 			a_suspendedStacksCount = vmInterface->stacksToSuspendOverflow->size() + vmInterface->stacksToSuspend->size() + vmInterface->stacksToResume->size() + vmInterface->stacksToResumeOverflow->size() + suspendedStackManager.GetCurrentSuspendedStackCount();
 
-#ifdef ENABLE_SKYRIM_VR
 			// DIVERGENCE: While in the playroom, non-playroom stacks intentionally park and pause. SuspendedStackCount is `0` to prevent stack dumping or other "large suspended stacks" logic,
 			// as the parking is intentional
-			if (VR::IsPlayroomActive()) {
+			if (REL::Module::IsVR() && VR::IsPlayroomActive()) {
 				a_suspendedStacksCount = 0;
 			}
-#endif
 
 			const auto currentStacksToResume = vmInterface->stacksToSuspend;
 			const auto currentStacksToResumeOverFlow = vmInterface->stacksToSuspendOverflow;
