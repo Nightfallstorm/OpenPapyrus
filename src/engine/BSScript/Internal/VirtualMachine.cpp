@@ -264,9 +264,20 @@ namespace
 		return false;
 	}
 
+	// DIVERGENCE: Tasklet workers run bytecode while the game unbinds objects, and a running function reads and writes its object's variables.
+	// Bytecode only touches `self`'s variables while its stack owns the object, so claim the object the way a pending reset does (owner 0 -> pending
+	// reset bit, which `TryLockToStack` refuses) for the length of the write. Never blocks: an owned or already pending object is left untouched
+	bool TryLockUnownedObject(Object* a_object)
+	{
+		constexpr std::uintptr_t kPendingResetBit = 0x1;  // first bit of `Object::owningStack`
+
+		std::uintptr_t unowned = 0;
+		return a_object->owningStack.compare_exchange_strong(unowned, kPendingResetBit);
+	}
+
 	// Helper method to enforce pinned copy. An object releasing, in theory, could cascade into modifying `attachedScripts`, but this is not
 	// confirmed and requires RE of the handle policy.
-	void ReleaseAttachedScriptsNoLock(BSTHashMap<VMHandle, BSTSmallSharedArray<Internal::AttachedScript>>& a_attachedScripts, VMHandle a_handle, bool a_onlyDiskLoaded)
+	void ReleaseAttachedScriptsNoLock(BSTHashMap<VMHandle, BSTSmallSharedArray<Internal::AttachedScript>>& a_attachedScripts, BSTArray<BSTSmartPointer<Object>>& a_objectsAwaitingCleanup, VMHandle a_handle, bool a_onlyDiskLoaded)
 	{
 		auto it = a_attachedScripts.find(a_handle);
 		if (it == a_attachedScripts.end()) {
@@ -278,7 +289,15 @@ namespace
 
 		for (auto& script : pinnedScripts) {
 			if (script.get() != nullptr && (!a_onlyDiskLoaded || script.DiskLoaded())) {
-				script->ReleaseProperties();
+				// DIVERGENCE: Only release while no stack owns the object (see `TryLockUnownedObject`). An object a running stack still owns keeps its
+				// properties and goes to the cleanup queue, which drops it once unreferenced (its destructor releases the variables) and breaks
+				// its circular references once it is free
+				if (TryLockUnownedObject(script.get())) {
+					script->ReleaseProperties();
+					script->UnlockPendingReset();
+				} else {
+					a_objectsAwaitingCleanup.emplace_back(script.get());
+				}
 			}
 		}
 
@@ -1032,7 +1051,7 @@ namespace Engine::BSScript::Internal
 		BSSpinLockGuard guard(attachedScriptsLock);
 
 		// First, discard a_to's stale contents
-		ReleaseAttachedScriptsNoLock(attachedScripts, a_to, false);
+		ReleaseAttachedScriptsNoLock(attachedScripts, objectsAwaitingCleanup, a_to, false);
 
 		// Second, extract a_from's scripts and move each handle
 		auto it = attachedScripts.find(a_from);
@@ -1631,7 +1650,7 @@ namespace Engine::BSScript::Internal
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk18);
 		BSSpinLockGuard  scriptGuard(attachedScriptsLock);
 
-		ReleaseAttachedScriptsNoLock(attachedScripts, a_handle, false);
+		ReleaseAttachedScriptsNoLock(attachedScripts, objectsAwaitingCleanup, a_handle, false);
 	}
 
 	void VirtualMachine::RemoveAllDiskLoadedBoundObjects(const VMHandle a_handle)
@@ -1644,7 +1663,7 @@ namespace Engine::BSScript::Internal
 
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk18);
 
-		ReleaseAttachedScriptsNoLock(attachedScripts, a_handle, true);
+		ReleaseAttachedScriptsNoLock(attachedScripts, objectsAwaitingCleanup, a_handle, true);
 	}
 
 	void VirtualMachine::HandleCObjectDeletion(const VMHandle a_handle)
@@ -1993,7 +2012,7 @@ namespace Engine::BSScript::Internal
 				handles.push_back(handle);
 			}
 			for (const auto& handle : handles) {
-				ReleaseAttachedScriptsNoLock(attachedScripts, handle, false);
+				ReleaseAttachedScriptsNoLock(attachedScripts, objectsAwaitingCleanup, handle, false);
 			}
 
 			attachedScripts.clear();
@@ -2896,8 +2915,11 @@ namespace Engine::BSScript::Internal
 			if (a_object == nullptr) {
 				return true;
 			}
-			if (a_object->GetOwningStack() == nullptr) {
+			// DIVERGENCE: Claim the object for the write instead of only checking it is free, a worker can lock it in between (see `TryLockUnownedObject`).
+			// A pending reset object is skipped, its reset releases the properties
+			if (TryLockUnownedObject(a_object.get())) {
 				BreakObjectCircularReferences(a_object, handlePolicy->EmptyHandle());
+				a_object->UnlockPendingReset();
 			}
 			return a_object->handleRef.GetRefCount() <= 1;
 		});

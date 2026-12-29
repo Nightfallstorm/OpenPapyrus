@@ -63,6 +63,20 @@ is a pool of worker threads that run slices as soon as they are queued, independ
   returns, normally one waiting on a lock the caller holds). That is fatal: the failure is reported in an error dialog and the process is terminated.
   
   `CleanupSave`, `CleanupObjects` and `MarkSaveInvalid` only touch temporary save data, and do not need it.
+- **Unbinding scripts:** `RemoveAllBoundObjects`, `RemoveAllDiskLoadedBoundObjects` and `MoveBoundObjects` (the stale scripts
+  on the target handle) release each script's properties, and game code calls them while a worker can be running a
+  function on that script. They do not take the barrier: `MoveBoundObjects` is called by the VM's `TESUniqueIDChangeEvent`
+  sink, synchronously from inventory code (`InventoryChanges::SetUniqueID`) with a `SkyrimVM` spinlock held, so it can run
+  on the update thread while workers wait on the [update window](#update-window), and waiting for them there deadlocks.
+  Instead each script is claimed the way a pending reset claims it (`owningStack` from 0 to the pending reset bit, which
+  `TryLockToStack` refuses) for as long as the release runs. This never blocks. A script a stack still owns is not
+  released: it goes to `objectsAwaitingCleanup`, which drops it once nothing references it (its destructor releases the
+  variables) and breaks its circular references once it is free. `ProcessObjectCleanup` claims an object the same way
+  before `BreakObjectCircularReferences` writes to it. `DropAllRunningData` still releases everything under the barrier.
+
+  Limits: a script that was running when it was unbound keeps its properties until it is freed (vanilla sets them to
+  `None` at once). `BreakObjectCircularReferences` still reads other objects' variables without claiming them, and the
+  VM's variable and property functions for native code (`GetVariableValue`, `SetPropertyValue`, ...) do not claim either.
 - **Lifetime:** `Process` holds a reference to its stack and tasklet until the slice ends. A stack handed off mid-slice (queued return or call, suspension) can be
   completed and freed by another thread before the slice unwinds, and a final queued return can free the tasklet itself.
 - **Final returns on the worker:** vanilla queues the return of a stack's last frame as a message that `Update` pops, so the stack's object lock is only

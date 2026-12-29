@@ -33,7 +33,9 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
   to the frame rate. The engine hands tasklets to a small pool of low-priority worker threads
   ([`TaskletManager`](src/engine/Tasklet)) that run them as soon as they are queued, independent of frames. The workers
   never take precedence over other game work, and execution is halted around the operations that need a quiet VM
-  (`DropAllRunningData`, `SaveGame`, `LoadGame`, `ReloadType`, `DumpRunningStacksToLog`). See the
+  (`DropAllRunningData`, `SaveGame`, `LoadGame`, `ReloadType`, `DumpRunningStacksToLog`). When the game unbinds a
+  script (`RemoveAllBoundObjects`, `MoveBoundObjects`), its properties are only released while no script is running on
+  it; a script that is still running keeps them until it is freed. See the
   [engine README](src/engine/README.md#tasklet-decoupling) for how it works and its limits.
 - **Larger dynamic arrays.** The size limit for arrays created in scripts (`new T[n]`, the `ARRAY_CREATE` opcode) is raised
   from 128 to 65,536 elements. Vanilla already allows larger arrays from initialized properties and saves; only the
