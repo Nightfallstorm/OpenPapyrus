@@ -528,6 +528,29 @@ Code: `DispatchStaticCall` and `AttemptFunctionCall` in [`VirtualMachine.cpp`](B
 **Engine:** `DispatchStaticCall` logs "Static function X not found on object Y, call ignored." and returns false. The error messages
 print `<unknown object>` for a missing type, and the call returns `None` like any other failed call.
 
+### Objects of invalid types
+
+Code: `CreateObjectWithProperties` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** a script that fails to link (a property or function that does not convert, for example) is marked invalid but stays in
+the type table with its parent. The type lookup that links it refuses it, and every later lookup returns it, so every object of that
+type is created except one whose lookup did the linking. Such an object gets no variables, because the variable
+count stops at the first invalid type in the chain, so it is only the 0x30-byte object header. Its own functions are never found, but a
+method call walks up to the valid parent and runs the parent's function, and loading a save restores the object's `valid` flag. The
+parent's code then reads and writes its member variables by index, past the end of the object, into whatever the allocator put next to
+it. A quest script is one way to get there: binding it at data load is the first lookup and fails, and loading a save binds it again
+and succeeds.
+
+**Engine:** an object is never created for a type that is not linked valid. Binding a script of that type to a form fails every time,
+like the binding whose lookup linked it already does in vanilla, and an object of that type in a save is not created when the save is loaded (the save
+loader logs its error for it) instead of being loaded into an empty object.
+
+**Limits:**
+- Only creation is refused. The type lookup still returns the invalid type, so typed `None` variables, casts and arrays of a missing type
+  load and behave as before (see [Missing type references](#missing-type-references)).
+- Objects that the vanilla save loader constructs itself, without calling `CreateObjectWithProperties`, are not covered.
+- The saved state of such an object is gone after the next save, as in vanilla for the first object of the type.
+
 ### Stack ID 0 reserved
 
 Code: `CreateStack` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).

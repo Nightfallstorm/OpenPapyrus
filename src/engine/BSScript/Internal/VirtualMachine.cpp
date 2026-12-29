@@ -1749,6 +1749,12 @@ namespace Engine::BSScript::Internal
 			return false;
 		}
 
+		// DIVERGENCE: No objects of a type that failed to link. The object gets no variables (`GetVariableCount` stops at an invalid type),
+		// but functions inherited from a valid parent still run on it and index the parent's variables out of bounds
+		if (type->linkedValid != ObjectTypeInfo::LinkValidState::kLinkedValid) {
+			return false;
+		}
+
 		a_objPtr = Object::Create(type, handlePolicy, a_numProperties);
 		objectBindPolicy->BindObject(a_objPtr, handlePolicy->EmptyHandle());
 		a_objPtr->Initialize();

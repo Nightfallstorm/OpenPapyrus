@@ -89,6 +89,10 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
 - **Missing functions and parents do not crash.** In vanilla, calling a global function that does not exist through
     `DispatchStaticCall` (used by the game and plugins), or a parent call from a script that no longer has a parent, crashes the
     game. The engine logs an error instead. See the [engine README](src/engine/README.md#missing-functions-and-parents).
+- **No objects of scripts that failed to link.** In vanilla, a script that fails to link gets objects with no room for variables
+    on every lookup after the one that linked it (a quest script bound again when a save is loaded, for example), and functions it inherits from a
+    valid parent still run on them and write past the end of the object, corrupting the memory next to it. The engine refuses
+    to create objects of such a script. See the [engine README](src/engine/README.md#objects-of-invalid-types).
 - **Stack ID 0 is never used.** In vanilla, the first stack created after a VM reset or new game gets ID 0. The engine
     skips that ID so that `PapyrusVM.ShallowClone`, which returns 0 to the clone and the clone's stack ID to the original
     stack, can always tell the two apart. See the [engine README](src/engine/README.md#stack-id-0-reserved).
