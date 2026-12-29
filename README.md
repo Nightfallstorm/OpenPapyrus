@@ -95,6 +95,9 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
 - **Frozen stacks are not lost.** In vanilla, a script that was frozen for a save or load is dropped for good when its object is
     locked by another stack at the moment it should resume. The engine keeps it and retries on the next `Update`. See the
     [engine README](src/engine/README.md#thawing-after-a-save-or-load).
+- **Saves with long strings load.** In vanilla, a save that holds a string of 4,096 characters or more crashes the game when it is
+    loaded, every time. The engine gives such a string a page of its own size. See the
+    [engine README](src/engine/README.md#long-saved-strings).
 - **Larger delayed-call pools.** In vanilla, `SkyrimVM` queues delayed native calls (`RemoveItem`, `MoveTo`, `SetPosition`,
     `DropObject`, and others that must run at a render-safe point) in four queues that each take their nodes from a pool of
     only 512 entries, with no overflow. When more than 512 are pending in a frame, the push fails, so a latent call such as

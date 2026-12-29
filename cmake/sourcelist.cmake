@@ -6,6 +6,7 @@ set(sources ${sources}
 	src/engine/BSScript/Internal/ScriptFunction.cpp
 	src/engine/BSScript/Internal/VirtualMachine.cpp
 	src/engine/BSScript/LinkerProcessor.cpp
+	src/engine/BSScript/ReadableStringTable.cpp
 	src/engine/BSScript/Util.cpp
 	src/engine/Compatibility/CompatibilityHelper.cpp
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.cpp
