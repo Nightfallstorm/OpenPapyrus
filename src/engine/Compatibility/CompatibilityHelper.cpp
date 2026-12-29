@@ -35,6 +35,11 @@ namespace
 
 		// This table is not auto-formatted. It looks really weird to read under current formatting rules
 		static const DeferredFunctionTable table{
+			{ "ActorBase", {
+				// Inferred from https://github.com/Nightfallstorm/OpenPapyrus/issues/63
+				"SetOutfit"
+				}
+			},
 			{ "Actor", {
 				// SKSE: task queue (runs in `BSTaskPool::ProcessTasks`, later in the frame)
 				"RegenerateHead",            // Head regeneration is queued
@@ -88,7 +93,10 @@ namespace
 				"StartCombat",
 
 				// Inferred: queued UI message
-				"ShowGiftMenu"
+				"ShowGiftMenu",
+
+				// Inferred from https://github.com/Nightfallstorm/OpenPapyrus/issues/63
+				"SetOutfit",
 			} },
 			{ "Game", {
 				// SKSE: task queue and request flags
@@ -164,7 +172,10 @@ namespace
 				"PushActorAway",
 
 				// Inferred: changes the marker state inline, queues the HUD notification
-				"AddToMap"
+				"AddToMap",
+
+				// Inferred from https://github.com/Nightfallstorm/OpenPapyrus/issues/63
+				"RemoveAllItems",
 			} },
 			{ "EffectShader", {
 				// Verified: queues the effect (task pool), while `Stop` only looks at effects that are already playing. A back-to-back pair leaves the effect on
