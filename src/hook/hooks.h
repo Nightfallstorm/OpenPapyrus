@@ -6,7 +6,8 @@
 #if USE_REFERENCE_VM == true
 #	include "../reference/BSScript/Internal/VirtualMachine.h"
 #else
-#	include "../engine/BSScript/Internal/VirtualMachine.h"
+#	include "../engine/BSScript/Internal/VMInterface.h"
+#	include "../engine/VM/OpenVM.h"
 #endif
 
 namespace hook
@@ -43,7 +44,7 @@ namespace hook
 				a_profilePolicy,
 				a_savePatcherInterface);
 #else
-			const auto vm = new Engine::BSScript::Internal::VirtualMachine(
+			const auto vm = new Engine::BSScript::Internal::VMInterface(
 				a_errorLogger,
 				a_memoryPagePolicy,
 				a_objectHandlePolicy,
@@ -52,6 +53,8 @@ namespace hook
 				a_stackCallbackSaveInterface,
 				a_profilePolicy,
 				a_savePatcherInterface);
+
+			Engine::BSScript::Internal::OpenVM::CreateSingleton(vm);
 #endif
 			*instance = RE::BSTSmartPointer(vm);
 

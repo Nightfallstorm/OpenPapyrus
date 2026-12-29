@@ -1,9 +1,9 @@
 #include "SuspendedStackManager.h"
 
+#include "../../VM/OpenVM.h"
 #include "RE/B/BSTSmartPointer.h"
 #include "RE/O/Object.h"
 #include "RE/S/Stack.h"
-#include "engine/BSScript/Internal/VirtualMachine.h"
 #include "engine/VRPlayroom.h"
 
 namespace
@@ -30,7 +30,7 @@ namespace
 	};
 }
 
-SuspendedStackManager::SuspendedStackManager(Engine::BSScript::Internal::VirtualMachine* a_vm) : vm(a_vm) {}
+SuspendedStackManager::SuspendedStackManager() = default;
 
 void SuspendedStackManager::SuspendStack(const Internal::SuspendedStack& a_stack, const SuspendDetails& a_details)
 {
@@ -126,7 +126,7 @@ void SuspendedStackManager::OnObjectFree(const BSTSmartPointer<Object>& a_object
 
 	const WakeDepthScope depthScope;
 	for (auto& suspendedStack : stacksToResume) {
-		vm->AttemptStackResume(suspendedStack, a_callingFromTasklets);
+		Engine::BSScript::Internal::OpenVM::GetSingleton()->AttemptStackResume(suspendedStack, a_callingFromTasklets);
 	}
 }
 
@@ -197,7 +197,7 @@ void SuspendedStackManager::Update(bool a_callingFromTasklets)
 	}
 
 	for (auto& suspendedStack : stacksToResume) {
-		vm->AttemptStackResume(suspendedStack, a_callingFromTasklets);
+		Engine::BSScript::Internal::OpenVM::GetSingleton()->AttemptStackResume(suspendedStack, a_callingFromTasklets);
 	}
 }
 

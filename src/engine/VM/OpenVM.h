@@ -15,15 +15,15 @@
 
 namespace Engine::BSScript::Internal
 {
+	class VMInterface;
 	using namespace RE;
 	using namespace RE::BSScript;
 	using namespace RE::BSScript::Internal;
 
-	class VirtualMachine : public IVirtualMachine,            // 0000
+	class OpenVM : public IVirtualMachine,            // 0000
 						   public IVMObjectBindInterface,     // 0010
 						   public IVMSaveLoadInterface,       // 0018
-						   public IVMDebugInterface,          // 0020
-						   public BSTEventSource<StatsEvent>  // 0028
+						   public IVMDebugInterface          // 0020
 	{
 	public:
 		struct QueuedUnbindRefs
@@ -50,15 +50,13 @@ namespace Engine::BSScript::Internal
 			kStalled = 2    // Call stalled (TODO: Or call in progress for latent functions?), stop processing until further notice
 		};
 
-		~VirtualMachine() override
-		{
-			VirtualMachine::DropAllRunningData();
-			// TODO: Rest of manual cleanup logic
-			// Should only trigger when quitting the game, no need for any special cleanup logic
-		}
+		static OpenVM* GetSingleton();
 
-		explicit VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
-			IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface);
+		static void CreateSingleton(VMInterface* a_interface);
+
+		explicit OpenVM(VMInterface* a_interface);
+
+		~OpenVM() override;
 
 		// IVirtualMachine VFuncs
 		void SetLinkedCallback(ILoader* a_callback) override;
@@ -243,8 +241,6 @@ namespace Engine::BSScript::Internal
 		// IVMDebugInterface
 		void DumpRunningStacksToLog() override;
 
-		TES_HEAP_REDEFINE_NEW()
-
 		// Address sits far outside other VM functions, unsure where exactly it would be in the original code
 		void PushTask(CodeTasklet* a_tasklet);  // 0x12741D0
 
@@ -280,10 +276,6 @@ namespace Engine::BSScript::Internal
 		void CleanupStack(const BSTSmartPointer<Stack>& a_stack);  // 0x12646F0
 
 	private:
-		// Compile-time layout guards, defined below the class (a member function so offsetof can name the private members).
-		// Never called; it only holds static_asserts.
-		static void CheckVanillaLayout() noexcept;
-
 		void ProcessResetQueue(float a_budget);  // 0x1262BD0
 
 		// DIVERGENCE: Takes the start and the total budget of the owning Update, the update window serving phase at its end measures against them
@@ -328,157 +320,13 @@ namespace Engine::BSScript::Internal
 		static bool GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc);  // address unknown
 
 		// Members
-		ErrorLogger*                                               errorLogger;                                        // 0080
-		IMemoryPagePolicy*                                         memoryPagePolicy;                                   // 0088
-		IObjectHandlePolicy*                                       handlePolicy;                                       // 0090
-		ObjectBindPolicy*                                          objectBindPolicy;                                   // 0098
-		IFreezeQuery*                                              freezeQuery;                                        // 00A0
-		IStackCallbackSaveInterface*                               stackCallbackSaveInterface;                         // 00A8
-		IProfilePolicy*                                            profilePolicy;                                      // 00B0
-		ISavePatcherInterface*                                     savePatcherInterface;                               // 00B8
-		mutable BSSpinLock                                         typeInfoLock{};                                     // 00C0
-		LinkerProcessor                                            linker;                                             // 00C8 -
-		BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo>> objectTypeMap{};                                    // 0158
-		BSTHashMap<VMTypeID, BSFixedString>                        typeIDToObjectType{};                               // 0188
-		BSTHashMap<BSFixedString, VMTypeID>                        objectTypeToTypeID{};                               // 01B8
-		BSTArray<BSTSmartPointer<ObjectTypeInfo>>                  typesToUnload;                                      // 01E8
-		mutable BSSpinLock                                         funcQueueLock;                                      // 0200
-		BSTStaticFreeList<FunctionMessage, 1024>                   funcMsgPool;                                        // 0208
-		BSTCommonLLMessageQueue<FunctionMessage>                   funcMsgQueue;                                       // 8220
-		BSTArray<FunctionMessage>                                  overflowFuncMsgs;                                   // 8248
-		BSTArray<CodeTasklet*>                                     vmTasks;                                            // 8260
-		std::uint32_t                                              uiWaitingFunctionMessages{ 0 };                     // 8278
-		bool                                                       overstressed{ false };                              // 827C
-		bool                                                       initialized{ false };                               // 827D
-		std::uint16_t                                              pad827E{};                                          // 827E
-		BSTCommonStaticMessageQueue<SuspendedStack, 128>           suspendQueue1;                                      // 8280
-		BSTCommonStaticMessageQueue<SuspendedStack, 128>           suspendQueue2;                                      // 8AA0
-		BSTArray<SuspendedStack>                                   overflowSuspendArray1;                              // 92C0
-		BSTArray<SuspendedStack>                                   overflowSuspendArray2;                              // 92D8
-		mutable BSSpinLock                                         suspendQueueLock;                                   // 92F0
-		BSTCommonStaticMessageQueue<SuspendedStack, 128>*          stacksToResume;                                     // 92F8 - ref to suspendQueue1 (NOT 2 in SkyrimSE)
-		BSTArray<SuspendedStack>*                                  stacksToResumeOverflow{ &overflowSuspendArray1 };   // 9300 - ref to overflowSuspendArray1 (NOT 2 in SkyrimSE)
-		BSTCommonStaticMessageQueue<SuspendedStack, 128>*          stacksToSuspend;                                    // 9308 - ref to suspendQueue2 (NOT 1 in SkyrimSE)
-		BSTArray<SuspendedStack>*                                  stacksToSuspendOverflow{ &overflowSuspendArray2 };  // 9310 - ref to overflowSuspendArray2 (NOT 1 in SkyrimSE)
-		mutable BSSpinLock                                         runningStacksLock;                                  // 9318
-		BSTHashMap<VMStackID, BSTSmartPointer<Stack>>              allRunningStacks;                                   // 9320
-		BSTHashMap<VMStackID, BSTSmartPointer<Stack>>              waitingLatentReturns{};                             // 9350
-		VMStackID                                                  nextStackID{ 0 };                                   // 9380
-		mutable BSSpinLock                                         frozenStacksLock;                                   // 9384
-		std::uint32_t                                              pad938C{};                                          // 938C
-		BSTSmartPointer<Stack>                                     frozenStacks{ nullptr };                            // 9390
-		std::uint32_t                                              frozenStacksCount{ 0 };                             // 9398
-		REX::EnumSet<FreezeState, std::uint32_t>                   freezeState;                                        // 939C
-		mutable BSSpinLock                                         attachedScriptsLock;                                // 93A0
-		BSTHashMap<VMHandle, BSTSmallSharedArray<AttachedScript>>  attachedScripts{};                                  // 93A8
-		std::uint32_t                                              nextObjectToClean;                                  // 93D8
-		std::uint32_t                                              unk93DC{};                                          // 93DC - Might be padding?
-		BSTArray<BSTSmartPointer<Object>>                          objectsAwaitingCleanup;                             // 93E0
-		mutable BSSpinLock                                         arraysLock;                                         // 93F8
-		std::uint32_t                                              nextArrayToClean{ 0 };                              // 9400
-		std::uint32_t                                              pad9404{};                                          // 9404
-		BSTArray<BSTSmartPointer<Array>>                           arrays;                                             // 9408
-		mutable BSSpinLock                                         objectResetLock;                                    // 9420
-		BSTArray<BSTSmartPointer<Object>>                          objectsAwaitingReset;                               // 9428
-		mutable BSSpinLock                                         objectLock;                                         // 9440 - Used for objectTable/arrayTable
-		BSTHashMap<VMHandle, BSTSmartPointer<Object>>              objectTable;                                        // 9448 - Used when loading a save
-		BSTHashMap<VMHandle, BSTSmartPointer<Array>>               arrayTable;                                         // 9478 - Used when loading a save
-		mutable BSSpinLock                                         queuedUnbindLock;                                   // 94A8
-		BSTArray<QueuedUnbindRefs>                                 queuedUnbinds;                                      // 94B0
-		std::uint16_t                                              saveGameVersion{ 0 };                               // 94C8 - Set when loading a save
-		std::uint32_t                                              scriptCount{ 0 };                                   // 94CC - number of attached scripts
-		std::uint32_t                                              arrayCount{ 0 };                                    // 94D0 - number of arrays
-		WritableStringTable                                        writableStringTable{};                              // 94D8 - Created/Used only while saving
-		ReadableStringTable                                        readableStringTable{};                              // 94F0 - Created/Used only while loading a save
-		WritableTypeTable                                          writeableTypeTable{};                               // 9508 - Created/Used only while saving
-		ReadableTypeTable                                          readableTypeTable{};                                // 9510 - Created/Used only while loading a save
-		// ---------------------------------------------- New data here ------------------------------------------------ //
+		BSTSmartPointer<VMInterface> vmInterface;
 		TaskletManager        taskletManager;
 		SuspendedStackManager suspendedStackManager;
 		// DIVERGENCE: Update window state, see TaskletUpdateWindow.h
 		std::atomic<UpdateWindow::Request*> updateRequests{ UpdateWindow::Closed() };  // Head of the pushed requests (LIFO), or Closed()
 		CompatibilityHelper compatibilityHelper{};
 	};
-
-	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");
-	// The game and other SKSE plugins read this VM through the vanilla layout, so every vanilla member must stay at its vanilla
-	// offset and new members may only go after readableTypeTable ("New data here"). sizeof is not asserted on purpose (new data
-	// grows it); the end-of-vanilla checks below take its place. Offsets are the member comments above, which match
-	// CommonLibSSE-NG RE/V/VirtualMachine.h (its own sizeof(VirtualMachine) == 0x9518 assert). Members are the same on SE/AE/VR
-	// (only the vtables differ). -Wno-invalid-offsetof is already set by the project flags (VirtualMachine is not standard-layout).
-	inline void VirtualMachine::CheckVanillaLayout() noexcept
-	{
-		static_assert(offsetof(VirtualMachine, errorLogger) == 0x80);
-		static_assert(offsetof(VirtualMachine, memoryPagePolicy) == 0x88);
-		static_assert(offsetof(VirtualMachine, handlePolicy) == 0x90);
-		static_assert(offsetof(VirtualMachine, objectBindPolicy) == 0x98);
-		static_assert(offsetof(VirtualMachine, freezeQuery) == 0xA0);
-		static_assert(offsetof(VirtualMachine, stackCallbackSaveInterface) == 0xA8);
-		static_assert(offsetof(VirtualMachine, profilePolicy) == 0xB0);
-		static_assert(offsetof(VirtualMachine, savePatcherInterface) == 0xB8);
-		static_assert(offsetof(VirtualMachine, typeInfoLock) == 0xC0);
-		static_assert(offsetof(VirtualMachine, linker) == 0xC8);
-		static_assert(offsetof(VirtualMachine, objectTypeMap) == 0x158);
-		static_assert(offsetof(VirtualMachine, typeIDToObjectType) == 0x188);
-		static_assert(offsetof(VirtualMachine, objectTypeToTypeID) == 0x1B8);
-		static_assert(offsetof(VirtualMachine, typesToUnload) == 0x1E8);
-		static_assert(offsetof(VirtualMachine, funcQueueLock) == 0x200);
-		static_assert(offsetof(VirtualMachine, funcMsgPool) == 0x208);
-		static_assert(offsetof(VirtualMachine, funcMsgQueue) == 0x8220);
-		static_assert(offsetof(VirtualMachine, overflowFuncMsgs) == 0x8248);
-		static_assert(offsetof(VirtualMachine, vmTasks) == 0x8260);
-		static_assert(offsetof(VirtualMachine, uiWaitingFunctionMessages) == 0x8278);
-		static_assert(offsetof(VirtualMachine, overstressed) == 0x827C);
-		static_assert(offsetof(VirtualMachine, initialized) == 0x827D);
-		static_assert(offsetof(VirtualMachine, suspendQueue1) == 0x8280);
-		static_assert(offsetof(VirtualMachine, suspendQueue2) == 0x8AA0);
-		static_assert(offsetof(VirtualMachine, overflowSuspendArray1) == 0x92C0);
-		static_assert(offsetof(VirtualMachine, overflowSuspendArray2) == 0x92D8);
-		static_assert(offsetof(VirtualMachine, suspendQueueLock) == 0x92F0);
-		static_assert(offsetof(VirtualMachine, stacksToResume) == 0x92F8);
-		static_assert(offsetof(VirtualMachine, stacksToResumeOverflow) == 0x9300);
-		static_assert(offsetof(VirtualMachine, stacksToSuspend) == 0x9308);
-		static_assert(offsetof(VirtualMachine, stacksToSuspendOverflow) == 0x9310);
-		static_assert(offsetof(VirtualMachine, runningStacksLock) == 0x9318);
-		static_assert(offsetof(VirtualMachine, allRunningStacks) == 0x9320);
-		static_assert(offsetof(VirtualMachine, waitingLatentReturns) == 0x9350);
-		static_assert(offsetof(VirtualMachine, nextStackID) == 0x9380);
-		static_assert(offsetof(VirtualMachine, frozenStacksLock) == 0x9384);
-		static_assert(offsetof(VirtualMachine, frozenStacks) == 0x9390);
-		static_assert(offsetof(VirtualMachine, frozenStacksCount) == 0x9398);
-		static_assert(offsetof(VirtualMachine, freezeState) == 0x939C);
-		static_assert(offsetof(VirtualMachine, attachedScriptsLock) == 0x93A0);
-		static_assert(offsetof(VirtualMachine, attachedScripts) == 0x93A8);
-		static_assert(offsetof(VirtualMachine, nextObjectToClean) == 0x93D8);
-		static_assert(offsetof(VirtualMachine, objectsAwaitingCleanup) == 0x93E0);
-		static_assert(offsetof(VirtualMachine, arraysLock) == 0x93F8);
-		static_assert(offsetof(VirtualMachine, nextArrayToClean) == 0x9400);
-		static_assert(offsetof(VirtualMachine, arrays) == 0x9408);
-		static_assert(offsetof(VirtualMachine, objectResetLock) == 0x9420);
-		static_assert(offsetof(VirtualMachine, objectsAwaitingReset) == 0x9428);
-		static_assert(offsetof(VirtualMachine, objectLock) == 0x9440);
-		static_assert(offsetof(VirtualMachine, objectTable) == 0x9448);
-		static_assert(offsetof(VirtualMachine, arrayTable) == 0x9478);
-		static_assert(offsetof(VirtualMachine, queuedUnbindLock) == 0x94A8);
-		static_assert(offsetof(VirtualMachine, queuedUnbinds) == 0x94B0);
-		static_assert(offsetof(VirtualMachine, saveGameVersion) == 0x94C8);
-		static_assert(offsetof(VirtualMachine, scriptCount) == 0x94CC);
-		static_assert(offsetof(VirtualMachine, arrayCount) == 0x94D0);
-		static_assert(offsetof(VirtualMachine, writableStringTable) == 0x94D8);
-		static_assert(offsetof(VirtualMachine, readableStringTable) == 0x94F0);
-		static_assert(offsetof(VirtualMachine, writeableTypeTable) == 0x9508);
-		static_assert(offsetof(VirtualMachine, readableTypeTable) == 0x9510);
-		// End of the vanilla part, and the first new member starts right there (nothing inserted before it)
-		static_assert(offsetof(VirtualMachine, readableTypeTable) + sizeof(ReadableTypeTable) == 0x9518);
-		static_assert(offsetof(VirtualMachine, taskletManager) == 0x9518);
-	}
 }
 
-inline RE::BSScript::IVMDebugInterface::~IVMDebugInterface() = default;
-
-inline RE::BSScript::IVMSaveLoadInterface::~IVMSaveLoadInterface() = default;
-
-inline RE::BSScript::IVMObjectBindInterface::~IVMObjectBindInterface() = default;
-
-inline RE::BSScript::IVirtualMachine::~IVirtualMachine() = default;
 #pragma clang diagnostic pop

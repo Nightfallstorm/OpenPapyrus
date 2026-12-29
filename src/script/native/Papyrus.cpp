@@ -2,7 +2,7 @@
 
 #include <ranges>
 
-#include "engine/BSScript/Internal/VirtualMachine.h"
+#include "../../engine/VM/OpenVM.h"
 
 // Current API version. Must be incremented *anytime* the below API changes
 static constexpr auto kCurrentPapyrusAPI = 1;
@@ -10,7 +10,7 @@ static constexpr auto kCurrentPapyrusAPI = 1;
 namespace
 {
 	// Clones a stack
-	bool ForkStack(Engine::BSScript::Internal::VirtualMachine* a_vm, RE::BSTSmartPointer<RE::BSScript::Stack>& a_currentStack, bool fullClone, RE::BSTSmartPointer<RE::BSScript::Stack>& a_outStack)
+	bool ForkStack(Papyrus::VM* a_vm, BSTSmartPointer<Stack>& a_currentStack, bool fullClone, BSTSmartPointer<Stack>& a_outStack)
 	{
 		// ----------------------- Guard checks ----------------------------- //
 		if (a_currentStack->frames < 2) {
@@ -45,7 +45,7 @@ namespace
 		// Second, re-create the stack
 		BSTSmartPointer<Stack> childStack;
 		BSTSmartPointer<IStackCallbackFunctor> emptyCallbackFunctor;
-		a_vm->CreateStack(a_currentStack->stackType.get(), emptyCallbackFunctor, childStack);
+		Engine::BSScript::Internal::OpenVM::GetSingleton()->CreateStack(a_currentStack->stackType.get(), emptyCallbackFunctor, childStack);
 		if (childStack == nullptr) {
 			return false;
 		}
@@ -80,7 +80,7 @@ namespace
 		}
 
 		if (!validStack) {
-			a_vm->CleanupStack(childStack);
+			Engine::BSScript::Internal::OpenVM::GetSingleton()->CleanupStack(childStack);
 			return false;
 		}
 
@@ -89,9 +89,9 @@ namespace
 
 		// Finally, set return value and attempt return with manual tasklet pushing
 		childStack->returnValue.SetSInt(0);
-		if (a_vm->AttemptFunctionReturn(childStack, true, true)) {
+		if (Engine::BSScript::Internal::OpenVM::GetSingleton()->AttemptFunctionReturn(childStack, true, true)) {
 			newTasklet->resumeReason = Engine::BSScript::Internal::CodeTasklet::ResumeReason::kFunctionReturn;
-			a_vm->PushTask(newTasklet);
+			Engine::BSScript::Internal::OpenVM::GetSingleton()->PushTask(newTasklet);
 		}
 
 		a_outStack = childStack;
@@ -113,7 +113,7 @@ namespace Papyrus
 
 	StackID ShallowClone(VM* a_vm, StackID a_id, RE::StaticFunctionTag*)
 	{
-		const auto vm = reinterpret_cast<Engine::BSScript::Internal::VirtualMachine*>(a_vm);
+		const auto vm = Engine::BSScript::Internal::OpenVM::GetSingleton();
 		BSTSmartPointer<Stack> stack;
 		vm->GetStackByID(a_id, stack);
 		if (stack == nullptr) {
@@ -121,7 +121,7 @@ namespace Papyrus
 		}
 
 		BSTSmartPointer<Stack> childStack;
-		const bool success = ForkStack(vm, stack, false, childStack);
+		const bool success = ForkStack(a_vm, stack, false, childStack);
 
 		return success ? childStack->stackID : static_cast<StackID>(-1);
 	}

@@ -112,7 +112,7 @@ unchanged.
 
 ### Stack depth cap
 
-Code: `AttemptFunctionCall` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+Code: `AttemptFunctionCall` in [`VirtualMachine.cpp`](VM/OpenVM.cpp).
 
 **Vanilla:** there is no limit on how deep a stack's frames can go. Runaway recursion is bounded only by the stack page
 memory budget (an allocation that is refused suspends the stack until memory is available).
@@ -156,7 +156,7 @@ anything normal).
 ### Event-based stack suspension
 
 Code: [`Stack/Suspension/SuspendedStackManager`](Stack/Suspension), with the `DIVERGENCE:` sites in
-[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp) (`AttemptFunctionCall`, `AttemptFunctionReturn`,
+[`VirtualMachine.cpp`](VM/OpenVM.cpp) (`AttemptFunctionCall`, `AttemptFunctionReturn`,
 `AttemptStackResume`, `ProcessResumeQueue`, `SuspendStack`, `PrepareForSave`, `DropAllRunningData`, `AllStacksFrozen`
 and `DumpRunningStacksToLog`).
 
@@ -220,7 +220,7 @@ sorts them back).
 
 ### Aborted calls on a worker
 
-Code: the end of `AttemptFunctionReturn` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+Code: the end of `AttemptFunctionReturn` in [`VirtualMachine.cpp`](VM/OpenVM.cpp).
 
 **Vanilla:** a call that is aborted before its frame is pushed (method not found, bad arguments, and so on) returns `None` to the
 caller with `a_frameCompleted` false, so that no frame is popped. When the caller's object cannot be locked at that moment and the
@@ -234,7 +234,7 @@ object is free.
 ### Update window
 
 Code: [`Tasklet/TaskletUpdateWindow.h`](Tasklet/TaskletUpdateWindow.h), with the `DIVERGENCE:` sites in
-[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp) (`Update`, `ProcessMessageQueue`, `ProcessUpdateWindow`,
+[`VirtualMachine.cpp`](VM/OpenVM.cpp) (`Update`, `ProcessMessageQueue`, `ProcessUpdateWindow`,
 `AttemptFunctionCall`, `RunNativeOnUpdateThread`).
 
 **Vanilla:** a native that cannot be called from tasklets (most gameplay natives, they are only safe on the update thread)
@@ -276,7 +276,7 @@ worker waiting on a handed-over call counts as running, so the wait would hit th
 
 Code: `Engine::CompatibilityHelper` in [`Compatibility/CompatibilityHelper.cpp`](Compatibility/CompatibilityHelper.cpp) (see its [README](Compatibility/README.md)). The
 decision is made in `ServeUpdateRequests`, calls run directly on the update thread are noted in `AttemptFunctionCall`, and `Update` clears the per-`Update` state
-at its start (`MarkUpdateStart`), all in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+at its start (`MarkUpdateStart`), all in [`VirtualMachine.cpp`](VM/OpenVM.cpp).
 
 **Vanilla:** a stack's non-tasklet natives run in the message loop, one per `Update`, and a member native holds its object's lock while it waits in the queue, so two
 natives on one object never run in the same `Update` either. Scripts depend on the spacing without knowing: they start something the game finishes later and then poll
@@ -354,7 +354,7 @@ Measured with a custom unit test script (one run each, 3 samples per cell; "back
 ### Natives never run on tasklet workers
 
 Code: the `functionCallableFromTasklets` check in `AttemptFunctionCall` in
-[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp), the `DIVERGENCE` comment there.
+[`VirtualMachine.cpp`](VM/OpenVM.cpp), the `DIVERGENCE` comment there.
 
 **Vanilla:** a native registered as callable from tasklets (`CanBeCalledFromTasklets`, the "no wait" flag SKSE plugins set)
 runs on a job thread. Script tasklets are one of several jobs the game runs in parallel during a specific portion of each
@@ -471,7 +471,7 @@ link time. The missing class itself is still logged once when it is processed.
 
 ### Argument validation message
 
-Code: `ValidateSignatureAndFixupNones` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp), helpers
+Code: `ValidateSignatureAndFixupNones` in [`VirtualMachine.cpp`](VM/OpenVM.cpp), helpers
 `ConvertFunctionToString` and `ConvertArgsToTypesAsString` in [`Util.cpp`](BSScript/Util.cpp).
 
 **Vanilla:** a call whose arguments are rejected logs a stack error that does not name the function: "Incorrect number of
@@ -493,7 +493,7 @@ for an object parameter is listed as that parameter's type.
 
 ### Missing functions and parents
 
-Code: `DispatchStaticCall` and `AttemptFunctionCall` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+Code: `DispatchStaticCall` and `AttemptFunctionCall` in [`VirtualMachine.cpp`](VM/OpenVM.cpp).
 
 **Vanilla:** two lookups are used without checking them, and crash the game when they find nothing:
 - `DispatchStaticCall` (how the game and plugins call a global function) calls the function it looked up, even when the class has no
@@ -506,7 +506,7 @@ print `<unknown object>` for a missing type, and the call returns `None` like an
 
 ### Stack ID 0 reserved
 
-Code: `CreateStack` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+Code: `CreateStack` in [`VirtualMachine.cpp`](VM/OpenVM.cpp).
 
 **Vanilla:** `nextStackID` starts at 0 and is reset to 0 when the running data is dropped (load, new game), so the first stack
 created afterwards gets ID 0. A loaded save also restores whatever `nextStackID` it was written with.
@@ -524,7 +524,7 @@ specific IDs other than the save, which records whatever IDs exist.
 
 ### Thawing after a save or load
 
-Code: `AttemptStackThaw` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+Code: `AttemptStackThaw` in [`VirtualMachine.cpp`](VM/OpenVM.cpp).
 
 **Vanilla:** a frozen stack must take its object's lock again before it runs. When another stack holds that lock, the function still
 reports success, so `ProcessResumeQueue` removes the stack from the frozen list without resuming it, and the script never runs again.
@@ -540,7 +540,7 @@ Stacks that do thaw keep `freezeState` at `kFrozen`.
 
 **VR builds only** (`ENABLE_SKYRIM_VR`). Code: `VR::IsPlayroomActive` / `ResetPlayroomEntered` in [`VRPlayroom.cpp`](VRPlayroom.cpp),
 the gate at the top of `AttemptFunctionCall` and the stack count in `ProcessResumeQueue` in
-[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp), and `kWaitingPlayroomVR` / `waitingPlayroomVRStacks` in
+[`VirtualMachine.cpp`](VM/OpenVM.cpp), and `kWaitingPlayroomVR` / `waitingPlayroomVRStacks` in
 [`SuspendedStackManager`](Stack/Suspension/SuspendedStackManager.cpp). The hook that resets the state is in
 [`hooks.h`](../hook/hooks.h) (`ReturnToMainMenuHook`).
 
@@ -582,7 +582,7 @@ which subtly breaks them.
 ### Round-robin cleanup
 
 Code: `RoundRobinCleanup` (anonymous namespace), used by `ProcessObjectCleanup` and `ProcessArrayCleanup`, in
-[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+[`VirtualMachine.cpp`](VM/OpenVM.cpp).
 
 **Vanilla:** each `Update` sweeps `objectsAwaitingCleanup` and `arrays` round robin (5% of the budget each), starting at a saved
 cursor and erasing every entry whose predicate accepts it. The cursor only advances when an entry is *kept*, and the sweep ends when

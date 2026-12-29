@@ -2,6 +2,10 @@
 
 #include "RE/I/IFuncCallQuery.h"
 
+namespace Engine::BSScript
+{
+	class IVirtualMachine;
+}
 namespace Engine::BSScript::Internal
 {
 	class VirtualMachine;
@@ -63,7 +67,7 @@ namespace Engine::BSScript::Internal
 			kARRAY_RFINDELEMENT
 		};
 
-		explicit CodeTasklet(RE::BSScript::Stack* a_stack, VirtualMachine* a_vm, RE::BSScript::ErrorLogger* a_errorLogger);
+		explicit CodeTasklet(RE::BSScript::Stack* a_stack, RE::BSScript::IVirtualMachine* a_vm, RE::BSScript::ErrorLogger* a_errorLogger);
 
 		~CodeTasklet() override = default;
 
@@ -151,20 +155,20 @@ namespace Engine::BSScript::Internal
 		void SetupFromStack(BSBitReader& reader);
 
 		// Members
-		RE::BSScript::Stack*                      stack;                     // 10 - Must be non-owning to prevent CodeTasklet and Stack holding each other alive
-		VirtualMachine*                           vm;                        // 18
-		RE::BSScript::ErrorLogger*                errorLogger;               // 20
-		REX::EnumSet<ResumeReason, std::uint32_t> resumeReason;              // 28
-		[[maybe_unused]] std::uint32_t            pad2C{};                     // 2C
-		RE::BSScript::StackFrame*                 topFrame{ nullptr };       // 30
-		std::uint32_t                             frameMemoryPage{};         // 38
-		std::int8_t                               jumpBitCount{};            // 3C
-		std::int8_t                               localVarBitCount{};        // 3D
-		std::int8_t                               memberVarBitCount{};       // 3E
-		[[maybe_unused]] std::uint8_t             pad3F{};                     // 3F
-		std::uint32_t                             instructionDataBitCount{}; // 40
-		[[maybe_unused]] std::uint32_t            pad44{};                     // 44
-		const void*                               instructionDataStart{};    // 48
+		RE::BSScript::Stack*                      stack;                      // 10 - Must be non-owning to prevent CodeTasklet and Stack holding each other alive
+		RE::BSScript::IVirtualMachine*            stubVM;                     // 18 - Do not use! Stub to preserve data layout
+		RE::BSScript::ErrorLogger*                errorLogger;                // 20
+		REX::EnumSet<ResumeReason, std::uint32_t> resumeReason;               // 28
+		[[maybe_unused]] std::uint32_t            pad2C{};                    // 2C
+		RE::BSScript::StackFrame*                 topFrame{ nullptr };        // 30
+		std::uint32_t                             frameMemoryPage{};          // 38
+		std::int8_t                               jumpBitCount{};             // 3C
+		std::int8_t                               localVarBitCount{};         // 3D
+		std::int8_t                               memberVarBitCount{};        // 3E
+		[[maybe_unused]] std::uint8_t             pad3F{};                    // 3F
+		std::uint32_t                             instructionDataBitCount{};  // 40
+		[[maybe_unused]] std::uint32_t            pad44{};                    // 44
+		const void*                               instructionDataStart{};     // 48
 	};
 
 	static_assert(sizeof(CodeTasklet) == sizeof(RE::BSScript::Internal::CodeTasklet));
