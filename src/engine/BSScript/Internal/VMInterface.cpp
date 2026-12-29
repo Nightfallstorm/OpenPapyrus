@@ -1,10 +1,10 @@
-#include "VirtualMachine.h"
+#include "VMInterface.h"
 
 #include <immintrin.h>
 #include <utility>
 
+#include "../BSScript/Internal/RawFuncCallQuery.h"
 #include "RE/N/NativeFunctionBase.h"
-#include "RawFuncCallQuery.h"
 #include "engine/BSScript/LinkerProcessor.h"
 #include "engine/BSScript/Util.h"
 #include "engine/Stack/Memory/SlabMemoryPagePolicy.h"
@@ -422,7 +422,7 @@ namespace
 
 namespace Engine::BSScript::Internal
 {
-	VirtualMachine::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
+	VMInterface::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
 		IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface) :
 		errorLogger(a_errorLogger), memoryPagePolicy(a_memoryPagePolicy), handlePolicy(a_handlePolicy), objectBindPolicy(a_objectBindPolicy), freezeQuery(a_freezeQuery),
 		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface), linker(LinkerProcessor(errorLogger, &objectTypeMap)), funcMsgQueue(&funcMsgPool),
@@ -477,13 +477,13 @@ namespace Engine::BSScript::Internal
 		memoryPagePolicy = &SlabMemoryPagePolicy::GetSingleton();
 	}
 
-	void VirtualMachine::SetLinkedCallback(ILoader* a_callback)
+	void VMInterface::SetLinkedCallback(ILoader* a_callback)
 	{
 		BSSpinLockGuard guard(typeInfoLock);
 		linker.SetLoader(a_callback);
 	}
 
-	void VirtualMachine::TraceStack(const char* a_str, const VMStackID a_stackID, const Severity a_severity)
+	void VMInterface::TraceStack(const char* a_str, const VMStackID a_stackID, const Severity a_severity)
 	{
 		BSTSmartPointer<Stack> foundStack;
 		{
@@ -498,14 +498,14 @@ namespace Engine::BSScript::Internal
 		FormatAndPostError(errorLogger, foundStack.get(), a_severity, "%s", a_str);
 	}
 
-	void VirtualMachine::FormatAndPostMessage(const char* a_message, Severity a_severity)
+	void VMInterface::FormatAndPostMessage(const char* a_message, Severity a_severity)
 	{
 		char message[0x400];
 		FormatMessage(a_message, a_severity, message, sizeof(message));  // sub_141241020
 		errorLogger->PostMessageBySeverity(message, a_severity);
 	}
 
-	void VirtualMachine::Update(float a_budget)
+	void VMInterface::Update(float a_budget)
 	{
 		// DIVERGENCE: Suspended stack manager greatly frees up CPU for the resume tasks with the vast majority
 		// of suspended stack retry polling gone. The budget is shifted to give more weight to the function messages
@@ -615,7 +615,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::UpdateTasklets([[maybe_unused]] float a_budget)
+	void VMInterface::UpdateTasklets([[maybe_unused]] float a_budget)
 	{
 		if (vmTasks.empty()) {
 			return;
@@ -634,15 +634,15 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::SetOverstressed(bool a_set) { overstressed = a_set; };
+	void VMInterface::SetOverstressed(bool a_set) { overstressed = a_set; };
 
-	bool VirtualMachine::IsCompletelyFrozen() const
+	bool VMInterface::IsCompletelyFrozen() const
 	{
 		BSSpinLockGuard guard(frozenStacksLock);
 		return this->freezeState == FreezeState::kFrozen;
 	}
 
-	bool VirtualMachine::RegisterObjectType(VMTypeID a_typeID, const char* a_className)
+	bool VMInterface::RegisterObjectType(VMTypeID a_typeID, const char* a_className)
 	{
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
@@ -666,7 +666,7 @@ namespace Engine::BSScript::Internal
 		return !alreadyRegistered;
 	}
 
-	bool VirtualMachine::GetScriptObjectType1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
+	bool VMInterface::GetScriptObjectType1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
 	{
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
@@ -675,7 +675,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// Weirdly, this one does not have the taskFlag, should investigate
-	bool VirtualMachine::GetScriptObjectType2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
+	bool VMInterface::GetScriptObjectType2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
 	{
 		a_outTypeInfoPtr = nullptr;
 		BSSpinLockGuard typeInfoGuard(typeInfoLock);
@@ -689,7 +689,7 @@ namespace Engine::BSScript::Internal
 		return a_outTypeInfoPtr != nullptr;
 	}
 
-	bool VirtualMachine::GetScriptObjectTypeNoLoad1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const
+	bool VMInterface::GetScriptObjectTypeNoLoad1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const
 	{
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
@@ -697,7 +697,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// Weirdly, this one does not have the taskFlag, should investigate
-	bool VirtualMachine::GetScriptObjectTypeNoLoad2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const
+	bool VMInterface::GetScriptObjectTypeNoLoad2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const
 	{
 		a_outTypeInfoPtr = nullptr;
 		BSSpinLockGuard typeInfoGuard(typeInfoLock);
@@ -711,7 +711,7 @@ namespace Engine::BSScript::Internal
 		return a_outTypeInfoPtr != nullptr;
 	}
 
-	bool VirtualMachine::GetTypeIDForScriptObject(const BSFixedString& a_className, VMTypeID& a_outTypeID) const
+	bool VMInterface::GetTypeIDForScriptObject(const BSFixedString& a_className, VMTypeID& a_outTypeID) const
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
@@ -725,7 +725,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	void VirtualMachine::GetScriptObjectsWithATypeID(BSScrapArray<BSFixedString>& a_classes) const
+	void VMInterface::GetScriptObjectsWithATypeID(BSScrapArray<BSFixedString>& a_classes) const
 	{
 		BSSpinLockGuard guard(typeInfoLock);
 
@@ -737,7 +737,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool VirtualMachine::GetParentNativeType(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
+	bool VMInterface::GetParentNativeType(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr)
 	{
 		TLSTaskFlagGuard taskFlagGuard(TLSTaskFlagGuard::unk14);
 		a_outTypeInfoPtr = nullptr;
@@ -759,7 +759,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	bool VirtualMachine::TypeIsValid(const BSFixedString& a_className)
+	bool VMInterface::TypeIsValid(const BSFixedString& a_className)
 	{
 		BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typeInfo;
 		bool                                          resolved = GetScriptObjectType1(a_className, typeInfo);
@@ -770,7 +770,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	bool VirtualMachine::ReloadType(const char* a_className)
+	bool VMInterface::ReloadType(const char* a_className)
 	{
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// ReloadType may not need this, it is a pre-caution more than anything
@@ -794,7 +794,7 @@ namespace Engine::BSScript::Internal
 		return reloadSuccessful;
 	}
 
-	void VirtualMachine::TasksToJobs(BSJobs::JobList& a_jobList)
+	void VMInterface::TasksToJobs(BSJobs::JobList& a_jobList)
 	{
 		BSSpinLockGuard guard(funcQueueLock);
 
@@ -809,7 +809,7 @@ namespace Engine::BSScript::Internal
 		vmTasks.clear();
 	}
 
-	void VirtualMachine::CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const
+	void VMInterface::CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
@@ -822,7 +822,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool VirtualMachine::CreateObject1(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result)
+	bool VMInterface::CreateObject1(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result)
 	{
 		bool created = CreateObjectWithProperties(a_className, a_propertyMap.size(), a_result);
 		if (created) {
@@ -832,7 +832,7 @@ namespace Engine::BSScript::Internal
 		return created;
 	}
 
-	bool VirtualMachine::CreateObject2(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result)
+	bool VMInterface::CreateObject2(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result)
 	{
 		const bool created = CreateObjectWithProperties(a_className, 0, a_result);
 		if (created) {
@@ -842,7 +842,7 @@ namespace Engine::BSScript::Internal
 		return created;
 	}
 
-	bool VirtualMachine::CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr)
+	bool VMInterface::CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr)
 	{
 		BSSpinLockGuard guard(arraysLock);
 		TypeInfo        elementType = a_arrayTypeInfo;
@@ -852,7 +852,7 @@ namespace Engine::BSScript::Internal
 		return CreateArrayNoLock(elementType, a_size, a_arrayPtr);
 	}
 
-	bool VirtualMachine::CreateArray2(const TypeInfo::RawType a_elementTypeID, const BSFixedString& a_className, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr)
+	bool VMInterface::CreateArray2(const TypeInfo::RawType a_elementTypeID, const BSFixedString& a_className, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr)
 	{
 		// A class element type is the ObjectTypeInfo pointer itself, every other kind is the raw id.
 		// The type holds no reference of its own: objectTypeMap keeps the class alive, as in the original
@@ -870,7 +870,7 @@ namespace Engine::BSScript::Internal
 		return CreateArrayNoLock(elementType, a_size, a_arrayPtr);
 	}
 
-	bool VirtualMachine::BindNativeMethod(IFunction* a_nativeFunc)
+	bool VMInterface::BindNativeMethod(IFunction* a_nativeFunc)
 	{
 		TLSTaskFlagGuard      taskGuard(TLSTaskFlagGuard::unk17);
 		const BSTSmartPointer nativeFunc(a_nativeFunc);
@@ -891,7 +891,7 @@ namespace Engine::BSScript::Internal
 		return typeInfo->BindNativeFunction(nativeFunc.get(), errorLogger);
 	}
 
-	void VirtualMachine::SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable)
+	void VMInterface::SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable)
 	{
 		const BSFixedString className = a_className ? a_className : "";
 		const BSFixedString stateName = a_stateName ? a_stateName : "";
@@ -940,13 +940,13 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable)
+	void VMInterface::SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable)
 	{
 		SetCallableFromTasklets1(a_className, nullptr, a_fnName, a_callable);
 	}
 
 #ifdef EXCLUSIVE_SKYRIM_VR
-	void VirtualMachine::ForEachBoundObjectVR(const VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor)
+	void VMInterface::ForEachBoundObjectVR(const VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor)
 	{
 		BSSpinLockGuard guard(attachedScriptsLock);
 
@@ -976,7 +976,7 @@ namespace Engine::BSScript::Internal
 	}
 #endif
 
-	void VirtualMachine::ForEachBoundObject(const VMHandle a_handle, IForEachScriptObjectFunctor* a_functor)
+	void VMInterface::ForEachBoundObject(const VMHandle a_handle, IForEachScriptObjectFunctor* a_functor)
 	{
 		BSSpinLockGuard guard(attachedScriptsLock);
 
@@ -1006,7 +1006,7 @@ namespace Engine::BSScript::Internal
 	}
 
 #ifdef EXCLUSIVE_SKYRIM_VR
-	bool VirtualMachine::ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName)
+	bool VMInterface::ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName)
 	{
 		const BSTSmartPointer           type(a_object->type);
 		BSTSmartPointer<ObjectTypeInfo> foundType;
@@ -1016,13 +1016,13 @@ namespace Engine::BSScript::Internal
 	}
 #endif
 
-	bool VirtualMachine::FindBoundObject(const VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const
+	bool VMInterface::FindBoundObject(const VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const
 	{
 		BSSpinLockGuard guard(attachedScriptsLock);
 		return FindBoundObjectNoLock(a_handle, a_className, a_result, false);
 	}
 
-	void VirtualMachine::MoveBoundObjects(const VMHandle a_from, VMHandle a_to)
+	void VMInterface::MoveBoundObjects(const VMHandle a_from, VMHandle a_to)
 	{
 		if (a_from == a_to) {
 			// No work needed
@@ -1048,7 +1048,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::ResetAllBoundObjects(const VMHandle a_handle)
+	void VMInterface::ResetAllBoundObjects(const VMHandle a_handle)
 	{
 		if (a_handle == handlePolicy->EmptyHandle()) {
 			return;
@@ -1068,7 +1068,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool VirtualMachine::CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr)
+	bool VMInterface::CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr)
 	{
 		a_toObjPtr = nullptr;
 
@@ -1108,7 +1108,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	bool VirtualMachine::SetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, Variable& a_setVal)
+	bool VMInterface::SetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, Variable& a_setVal)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
@@ -1172,7 +1172,7 @@ namespace Engine::BSScript::Internal
 		return DispatchPropertyCall(false, a_obj, propertyName, &args, noCallback);
 	}
 
-	bool VirtualMachine::GetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, BSTSmartPointer<IStackCallbackFunctor>& a_callback)
+	bool VMInterface::GetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, BSTSmartPointer<IStackCallbackFunctor>& a_callback)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
@@ -1200,7 +1200,7 @@ namespace Engine::BSScript::Internal
 		return DispatchPropertyCall(true, a_obj, propertyName, &args, a_callback);
 	}
 
-	bool VirtualMachine::GetVariableValue1(const BSTSmartPointer<Object>& a_obj, const std::uint32_t a_index, Variable& a_out) const
+	bool VMInterface::GetVariableValue1(const BSTSmartPointer<Object>& a_obj, const std::uint32_t a_index, Variable& a_out) const
 	{
 		// Set to NONE
 		a_out = Variable();
@@ -1215,7 +1215,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	bool VirtualMachine::GetVariableValue2(VMHandle a_handle, const BSFixedString& a_className, std::int32_t a_variableIndex, Variable& a_out) const
+	bool VMInterface::GetVariableValue2(VMHandle a_handle, const BSFixedString& a_className, std::int32_t a_variableIndex, Variable& a_out) const
 	{
 		// Reset to NONE
 		a_out = Variable();
@@ -1231,7 +1231,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	void VirtualMachine::SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args)
+	void VMInterface::SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
@@ -1255,7 +1255,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::SendEventAll(const BSFixedString& a_eventName, IFunctionArguments* a_args)
+	void VMInterface::SendEventAll(const BSFixedString& a_eventName, IFunctionArguments* a_args)
 	{
 		BSSpinLockGuard guard(attachedScriptsLock);
 
@@ -1264,7 +1264,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool VirtualMachine::DispatchStaticCall(const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
+	bool VMInterface::DispatchStaticCall(const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
 		BSTSmartPointer<ObjectTypeInfo> type = nullptr;
 		if (!GetScriptObjectType1(a_className, type)) {
@@ -1316,7 +1316,7 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::DispatchMethodCall1(BSTSmartPointer<Object>& a_obj, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
+	bool VMInterface::DispatchMethodCall1(BSTSmartPointer<Object>& a_obj, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
 		if (a_obj == nullptr) {
 			return false;
@@ -1371,7 +1371,7 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
+	bool VMInterface::DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
 		BSTSmartPointer<Object> boundObject = nullptr;
 		bool                    found = FindBoundObject(a_handle, a_className.c_str(), boundObject);
@@ -1392,7 +1392,7 @@ namespace Engine::BSScript::Internal
 		std::uint32_t propertyCount: 29;  // 0x10 Unconfirmed 3-31, Skyrim simplify shifts away the first 3 bits
 	};
 
-	bool VirtualMachine::DispatchUnboundMethodCall(VMHandle a_handle, void* unk, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
+	bool VMInterface::DispatchUnboundMethodCall(VMHandle a_handle, void* unk, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result)
 	{
 		const auto unknownUnkType = *reinterpret_cast<UnboundInfo**>(unk);
 		if (!TypeCanBeBound(unknownUnkType->className, a_handle)) {
@@ -1435,13 +1435,13 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::IsWaitingOnLatent(const VMStackID a_stackID) const
+	bool VMInterface::IsWaitingOnLatent(const VMStackID a_stackID) const
 	{
 		BSSpinLockGuard guard(runningStacksLock);
 		return waitingLatentReturns.contains(a_stackID);
 	}
 
-	void VirtualMachine::ReturnFromLatent(VMStackID a_stackID, const Variable& a_val)
+	void VMInterface::ReturnFromLatent(VMStackID a_stackID, const Variable& a_val)
 	{
 		BSSpinLockGuard guard(runningStacksLock);
 
@@ -1484,41 +1484,41 @@ namespace Engine::BSScript::Internal
 		AttemptFunctionReturn(stack, true, false, false);
 	}
 
-	ErrorLogger*           VirtualMachine::GetErrorLogger() { return errorLogger; }
-	IObjectHandlePolicy*   VirtualMachine::GetObjectHandlePolicy1() { return handlePolicy; }
-	IObjectHandlePolicy*   VirtualMachine::GetObjectHandlePolicy2() const { return handlePolicy; }
-	ObjectBindPolicy*      VirtualMachine::GetObjectBindPolicy1() { return objectBindPolicy; }
-	ObjectBindPolicy*      VirtualMachine::GetObjectBindPolicy2() const { return objectBindPolicy; }
-	ISavePatcherInterface* VirtualMachine::GetSavePatcherInterface() { return savePatcherInterface; }
+	ErrorLogger*           VMInterface::GetErrorLogger() { return errorLogger; }
+	IObjectHandlePolicy*   VMInterface::GetObjectHandlePolicy1() { return handlePolicy; }
+	IObjectHandlePolicy*   VMInterface::GetObjectHandlePolicy2() const { return handlePolicy; }
+	ObjectBindPolicy*      VMInterface::GetObjectBindPolicy1() { return objectBindPolicy; }
+	ObjectBindPolicy*      VMInterface::GetObjectBindPolicy2() const { return objectBindPolicy; }
+	ISavePatcherInterface* VMInterface::GetSavePatcherInterface() { return savePatcherInterface; }
 
-	void VirtualMachine::RegisterForLogEvent(BSTEventSink<LogEvent>* logEventSink)
+	void VMInterface::RegisterForLogEvent(BSTEventSink<LogEvent>* logEventSink)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		errorLogger->AddEventSink(logEventSink);
 	}
 
 	// TODO: Uses TLS for some thread-local change. Reverse what this flag even means
-	void VirtualMachine::UnregisterForLogEvent(BSTEventSink<LogEvent>* logEventSink)
+	void VMInterface::UnregisterForLogEvent(BSTEventSink<LogEvent>* logEventSink)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		errorLogger->RemoveEventSink(logEventSink);
 	}
 
 	// TODO: Uses TLS for some thread-local change. Reverse what this flag even means
-	void VirtualMachine::RegisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink)
+	void VMInterface::RegisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		this->AddEventSink(statsEventSink);
 	}
 
 	// TODO: Uses TLS for some thread-local change. Reverse what this flag even means
-	void VirtualMachine::UnregisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink)
+	void VMInterface::UnregisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 		this->RemoveEventSink(statsEventSink);
 	}
 
-	VMHandle VirtualMachine::GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const
+	VMHandle VMInterface::GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const
 	{
 		if (a_objPtr != nullptr) {
 			return a_objPtr->GetHandle();
@@ -1526,7 +1526,7 @@ namespace Engine::BSScript::Internal
 		return handlePolicy->EmptyHandle();
 	}
 
-	bool VirtualMachine::TypeCanBeBound(const BSFixedString& a_className, const VMHandle a_handle)
+	bool VMInterface::TypeCanBeBound(const BSFixedString& a_className, const VMHandle a_handle)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk18);
 
@@ -1552,7 +1552,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	void VirtualMachine::BindObject(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded)
+	void VMInterface::BindObject(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded)
 	{
 		if (a_objPtr == nullptr) {
 			return;
@@ -1585,7 +1585,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::HandleLoadedBinding(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded)
+	void VMInterface::HandleLoadedBinding(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded)
 	{
 		if (a_objPtr == nullptr) {
 			return;
@@ -1626,7 +1626,7 @@ namespace Engine::BSScript::Internal
 		a_objPtr->handleRef.ChangeHandle(a_handle);
 	}
 
-	void VirtualMachine::RemoveAllBoundObjects(const VMHandle a_handle)
+	void VMInterface::RemoveAllBoundObjects(const VMHandle a_handle)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk18);
 		BSSpinLockGuard  scriptGuard(attachedScriptsLock);
@@ -1634,7 +1634,7 @@ namespace Engine::BSScript::Internal
 		ReleaseAttachedScriptsNoLock(attachedScripts, a_handle, false);
 	}
 
-	void VirtualMachine::RemoveAllDiskLoadedBoundObjects(const VMHandle a_handle)
+	void VMInterface::RemoveAllDiskLoadedBoundObjects(const VMHandle a_handle)
 	{
 		BSSpinLockGuard scriptGuard(attachedScriptsLock);
 		const auto&     scripts = attachedScripts.find(a_handle);
@@ -1647,7 +1647,7 @@ namespace Engine::BSScript::Internal
 		ReleaseAttachedScriptsNoLock(attachedScripts, a_handle, true);
 	}
 
-	void VirtualMachine::HandleCObjectDeletion(const VMHandle a_handle)
+	void VMInterface::HandleCObjectDeletion(const VMHandle a_handle)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk16);
 		BSSpinLockGuard  scriptGuard(attachedScriptsLock);
@@ -1674,7 +1674,7 @@ namespace Engine::BSScript::Internal
 		attachedScripts.erase(it);
 	}
 
-	void VirtualMachine::UnbindObject(const BSTSmartPointer<Object>& a_objPtr)
+	void VMInterface::UnbindObject(const BSTSmartPointer<Object>& a_objPtr)
 	{
 		if (a_objPtr == nullptr) {
 			return;
@@ -1736,7 +1736,7 @@ namespace Engine::BSScript::Internal
 		objectsAwaitingCleanup.push_back(a_objPtr);
 	}
 
-	bool VirtualMachine::CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr)
+	bool VMInterface::CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk16);
 
@@ -1756,7 +1756,7 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, std::uint32_t a_numExtraDecrements)
+	bool VMInterface::InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, std::uint32_t a_numExtraDecrements)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk16);
 
@@ -1859,7 +1859,7 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState)
+	bool VMInterface::SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState)
 	{
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// SaveGame normally runs after all stacks are frozen, which effectively halts tasklet execution in both engines.
@@ -1876,7 +1876,7 @@ namespace Engine::BSScript::Internal
 		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_bForceResetState);
 	}
 
-	bool VirtualMachine::LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid)
+	bool VMInterface::LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid)
 	{
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// LoadGame normally loads the freeze state from the save, which in effect has all stacks paused anyway
@@ -1892,7 +1892,7 @@ namespace Engine::BSScript::Internal
 		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_loadOk, a_saveInvalid);
 	}
 
-	void VirtualMachine::MarkSaveInvalid(BSStorage* a_storage)
+	void VMInterface::MarkSaveInvalid(BSStorage* a_storage)
 	{
 		static const auto original = reinterpret_cast<void (*)(IVMSaveLoadInterface*, BSStorage*)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[3]);
@@ -1900,12 +1900,12 @@ namespace Engine::BSScript::Internal
 		original(static_cast<IVMSaveLoadInterface*>(this), a_storage);
 	}
 
-	std::uint16_t VirtualMachine::GetSaveGameVersion()
+	std::uint16_t VMInterface::GetSaveGameVersion()
 	{
 		return saveGameVersion;
 	}
 
-	void VirtualMachine::CleanupSave()
+	void VMInterface::CleanupSave()
 	{
 		static const auto original = reinterpret_cast<void (*)(IVMSaveLoadInterface*)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[5]);
@@ -1914,7 +1914,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// TODO: Maybe named CleanupLoad?
-	void VirtualMachine::CleanupObjects()
+	void VMInterface::CleanupObjects()
 	{
 		static const auto original = reinterpret_cast<void (*)(IVMSaveLoadInterface*)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[6]);
@@ -1922,7 +1922,7 @@ namespace Engine::BSScript::Internal
 		original(static_cast<IVMSaveLoadInterface*>(this));
 	}
 
-	void VirtualMachine::DropAllRunningData()
+	void VMInterface::DropAllRunningData()
 	{
 		// DIVERGENCE: Tasklet manager runs VM tasks independently of framerate or other barriers, so we must manually stop them here
 		TaskletExecutionGuard taskletGuard(taskletManager);
@@ -2042,9 +2042,9 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	std::uint64_t VirtualMachine::GetObjectSaveID(Object* a_obj) { return reinterpret_cast<std::uint64_t>(a_obj); }
-	void          VirtualMachine::Unk_09() {}  // nullsub
-	bool          VirtualMachine::GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out)
+	std::uint64_t VMInterface::GetObjectSaveID(Object* a_obj) { return reinterpret_cast<std::uint64_t>(a_obj); }
+	void          VMInterface::Unk_09() {}  // nullsub
+	bool          VMInterface::GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out)
 	{
 		BSSpinLockGuard guard(objectLock);
 		a_out = nullptr;
@@ -2056,9 +2056,9 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	std::uint64_t VirtualMachine::GetArraySaveID(Array* a_array) { return reinterpret_cast<std::uint64_t>(a_array); }
-	void          VirtualMachine::Unk_0C() {}  // nullsub
-	bool          VirtualMachine::GetSavedArray(const VMHandle a_handle, BSTSmartPointer<Array>& a_out)
+	std::uint64_t VMInterface::GetArraySaveID(Array* a_array) { return reinterpret_cast<std::uint64_t>(a_array); }
+	void          VMInterface::Unk_0C() {}  // nullsub
+	bool          VMInterface::GetSavedArray(const VMHandle a_handle, BSTSmartPointer<Array>& a_out)
 	{
 		BSSpinLockGuard guard(objectLock);
 		a_out = nullptr;
@@ -2070,7 +2070,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	bool VirtualMachine::ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle)
+	bool VMInterface::ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle)
 	{
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, VMHandle&)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[0xE]);
@@ -2078,7 +2078,7 @@ namespace Engine::BSScript::Internal
 		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_outHandle);
 	}
 
-	bool VirtualMachine::GetStackByID(const VMStackID a_stackID, BSTSmartPointer<Stack>& a_out)
+	bool VMInterface::GetStackByID(const VMStackID a_stackID, BSTSmartPointer<Stack>& a_out)
 	{
 		BSSpinLockGuard guard(runningStacksLock);
 		a_out = nullptr;
@@ -2091,14 +2091,14 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	WritableStringTable*       VirtualMachine::GetWritableStringTable() { return &writableStringTable; }
-	const WritableStringTable* VirtualMachine::GetWritableStringTable2() { return GetWritableStringTable(); }
-	ReadableStringTable*       VirtualMachine::GetReadableStringTable() { return &readableStringTable; }
-	WritableTypeTable*         VirtualMachine::GetWritableTypeTable() { return &writeableTypeTable; }
-	const WritableTypeTable*   VirtualMachine::GetWritableTypeTable2() { return &writeableTypeTable; }
-	ReadableTypeTable*         VirtualMachine::GetReadableTypeTable() { return &readableTypeTable; }
+	WritableStringTable*       VMInterface::GetWritableStringTable() { return &writableStringTable; }
+	const WritableStringTable* VMInterface::GetWritableStringTable2() { return GetWritableStringTable(); }
+	ReadableStringTable*       VMInterface::GetReadableStringTable() { return &readableStringTable; }
+	WritableTypeTable*         VMInterface::GetWritableTypeTable() { return &writeableTypeTable; }
+	const WritableTypeTable*   VMInterface::GetWritableTypeTable2() { return &writeableTypeTable; }
+	ReadableTypeTable*         VMInterface::GetReadableTypeTable() { return &readableTypeTable; }
 
-	bool VirtualMachine::CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet)
+	bool VMInterface::CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk15);
 
@@ -2107,7 +2107,7 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	void VirtualMachine::DumpRunningStacksToLog()
+	void VMInterface::DumpRunningStacksToLog()
 	{
 		// DIVERGENCE: Tasklet manager runs VM tasks independently of framerate or other barriers, so we must manually stop them here before printing state
 		TaskletExecutionGuard guard(taskletManager);
@@ -2178,13 +2178,13 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::PushTask(CodeTasklet* a_tasklet)
+	void VMInterface::PushTask(CodeTasklet* a_tasklet)
 	{
 		// DIVERGENCE: The tasklet manager handles all VM tasks now
 		taskletManager.PushTask(a_tasklet);
 	}
 
-	bool VirtualMachine::QueueFunctionCall(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query)
+	bool VMInterface::QueueFunctionCall(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query)
 	{
 		if (profilePolicy != nullptr) {
 			profilePolicy->StackFramePushQueued(a_stack->stackID, a_stack->frames, a_query);
@@ -2210,7 +2210,7 @@ namespace Engine::BSScript::Internal
 		return pushed;
 	}
 
-	void VirtualMachine::QueueReturn(const BSTSmartPointer<Stack>& a_stack)
+	void VMInterface::QueueReturn(const BSTSmartPointer<Stack>& a_stack)
 	{
 		if (profilePolicy != nullptr) {
 			const auto owningFunction = a_stack->top->owningFunction;
@@ -2234,7 +2234,7 @@ namespace Engine::BSScript::Internal
 		uiWaitingFunctionMessages += 1;
 	}
 
-	void VirtualMachine::FreezeStack(const BSTSmartPointer<Stack>& a_stack)
+	void VMInterface::FreezeStack(const BSTSmartPointer<Stack>& a_stack)
 	{
 		a_stack->freezeState = Stack::FreezeState::kFrozen;
 		BSSpinLockGuard guard(frozenStacksLock);
@@ -2245,7 +2245,7 @@ namespace Engine::BSScript::Internal
 		frozenStacksCount++;
 	}
 
-	void VirtualMachine::SetWaitingForLatent(VMStackID a_stackID)
+	void VMInterface::SetWaitingForLatent(VMStackID a_stackID)
 	{
 		BSSpinLockGuard guard(runningStacksLock);
 
@@ -2283,7 +2283,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool VirtualMachine::StartScriptExecution(const BSTSmartPointer<Stack>& a_stack)
+	bool VMInterface::StartScriptExecution(const BSTSmartPointer<Stack>& a_stack)
 	{
 		if (a_stack->owningTasklet != nullptr) {
 			a_stack->owningTasklet->resumeReason = ::Internal::CodeTasklet::ResumeReason::kFunctionCall;
@@ -2297,7 +2297,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// TODO: Finish simplifying this spaghetti code. It works as-is currently
-	VirtualMachine::FunctionCallStatus VirtualMachine::AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets)
+	VMInterface::FunctionCallStatus VMInterface::AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
@@ -2609,7 +2609,7 @@ namespace Engine::BSScript::Internal
 		return FunctionCallStatus::kStalled;
 	}
 
-	bool VirtualMachine::AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets, bool a_wakeWaiters)
+	bool VMInterface::AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets, bool a_wakeWaiters)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
@@ -2699,7 +2699,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	void VirtualMachine::ProcessResetQueue(float a_budgetMS)
+	void VMInterface::ProcessResetQueue(float a_budgetMS)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		BSSpinLockGuard  guard(objectResetLock);
@@ -2726,7 +2726,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount)
+	void VMInterface::ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 		const auto       totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000);  // budget in microseconds
@@ -2781,7 +2781,7 @@ namespace Engine::BSScript::Internal
 		ProcessUpdateWindow(a_updateBudgetMS, a_updateStart);
 	}
 
-	void VirtualMachine::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
+	void VMInterface::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
@@ -2876,7 +2876,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// NOTE: Called by `CleanupObjects` TODO: Should be CleanupLoad
-	void VirtualMachine::ProcessArrayCleanup(float a_budgetMS)
+	void VMInterface::ProcessArrayCleanup(float a_budgetMS)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
 		BSSpinLockGuard  guard(arraysLock);
@@ -2886,7 +2886,7 @@ namespace Engine::BSScript::Internal
 		});
 	}
 
-	void VirtualMachine::ProcessObjectCleanup(float a_budgetMS, uint32_t& a_outDetachObjectCount)
+	void VMInterface::ProcessObjectCleanup(float a_budgetMS, uint32_t& a_outDetachObjectCount)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
 		BSSpinLockGuard  guard(attachedScriptsLock);
@@ -2903,7 +2903,7 @@ namespace Engine::BSScript::Internal
 		});
 	}
 
-	bool VirtualMachine::GetObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo) const
+	bool VMInterface::GetObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo) const
 	{
 		a_outTypeInfo = nullptr;
 
@@ -2919,7 +2919,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	bool VirtualMachine::GetOrLoadObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo)
+	bool VMInterface::GetOrLoadObjectTypeInfoNoLock(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfo)
 	{
 		a_outTypeInfo = nullptr;
 
@@ -2946,7 +2946,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	bool VirtualMachine::AttemptObjectReset(BSTSmartPointer<Object>& a_object)
+	bool VMInterface::AttemptObjectReset(BSTSmartPointer<Object>& a_object)
 	{
 		if (a_object->GetOwningStack() != nullptr) {
 			return false;
@@ -2970,7 +2970,7 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::AttemptStackThaw(const BSTSmartPointer<Stack>& a_frozenStack)
+	bool VMInterface::AttemptStackThaw(const BSTSmartPointer<Stack>& a_frozenStack)
 	{
 		if (a_frozenStack->top == nullptr) {
 			return true;
@@ -3006,13 +3006,13 @@ namespace Engine::BSScript::Internal
 
 	// DIVERGENCE: Stack suspension now goes through the suspended stack manager. All suspend stacks path are expected to provide details of suspension to allow
 	// for more sophisticated unsuspending, instead of the vanilla per-frame retrying of all stacks within a budget
-	void VirtualMachine::SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, const SuspendedStackManager::SuspendDetails& a_details)
+	void VMInterface::SuspendStack(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, const SuspendedStackManager::SuspendDetails& a_details)
 	{
 		auto suspendedStack = SuspendedStack{ .stack = a_stack, .funcCallQuery = a_query };
 		suspendedStackManager.SuspendStack(suspendedStack, a_details);
 	}
 
-	bool VirtualMachine::PopNextStackToResume(SuspendedStack& a_suspendedStack) const
+	bool VMInterface::PopNextStackToResume(SuspendedStack& a_suspendedStack) const
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
@@ -3045,7 +3045,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	void VirtualMachine::CreateStack(Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack)
+	void VMInterface::CreateStack(Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack)
 	{
 		BSSpinLockGuard runningStacksGuard(runningStacksLock);
 
@@ -3072,7 +3072,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::CreateStackImpl(VMStackID a_stackID, Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack)
+	void VMInterface::CreateStackImpl(VMStackID a_stackID, Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack)
 	{
 		BSSpinLockGuard runningStacksLockGuard(runningStacksLock);
 		if (allRunningStacks.contains(a_stackID)) {
@@ -3086,7 +3086,7 @@ namespace Engine::BSScript::Internal
 		allRunningStacks.emplace(a_stackID, stack);
 	}
 
-	void VirtualMachine::CleanupStack(const BSTSmartPointer<Stack>& a_stack)
+	void VMInterface::CleanupStack(const BSTSmartPointer<Stack>& a_stack)
 	{
 		if (a_stack == nullptr) {
 			return;
@@ -3103,7 +3103,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::DispatchObjectInit(const BSTSmartPointer<Object>& a_object)
+	void VMInterface::DispatchObjectInit(const BSTSmartPointer<Object>& a_object)
 	{
 		const auto                      objectTypeInfo = BSTSmartPointer(a_object->type.get());
 		BSTSmartPointer<ObjectTypeInfo> functionTypeInfo = nullptr;
@@ -3136,7 +3136,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	bool VirtualMachine::CreateArrayNoLock(TypeInfo a_elementType, uint32_t a_size, BSTSmartPointer<Array>& a_outArray)
+	bool VMInterface::CreateArrayNoLock(TypeInfo a_elementType, uint32_t a_size, BSTSmartPointer<Array>& a_outArray)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
 		a_outArray = BSTSmartPointer(new (a_size) Array(a_elementType, a_size));
@@ -3144,7 +3144,7 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::AllStacksFrozen() const
+	bool VMInterface::AllStacksFrozen() const
 	{
 		BSSpinLockGuard frozenLockGuard(frozenStacksLock);
 		BSSpinLockGuard runningStacksLockGuard(runningStacksLock);
@@ -3159,7 +3159,7 @@ namespace Engine::BSScript::Internal
 		return suspendedStacks + waitingLatentReturns.size() + frozenStacksCount + uiWaitingFunctionMessages >= runningStacks;
 	}
 
-	bool VirtualMachine::PopNextFunctionMessage(FunctionMessage& a_functionMessage)
+	bool VMInterface::PopNextFunctionMessage(FunctionMessage& a_functionMessage)
 	{
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
@@ -3181,7 +3181,7 @@ namespace Engine::BSScript::Internal
 		return false;
 	}
 
-	bool VirtualMachine::FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const
+	bool VMInterface::FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const
 	{
 		a_result = nullptr;
 		auto it = attachedScripts.find(a_handle);
@@ -3215,7 +3215,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// sub_1412654e0: shared body of GetPropertyValue / SetPropertyValue
-	bool VirtualMachine::DispatchPropertyCall(bool a_isGetter, BSTSmartPointer<Object>& a_obj, const BSFixedString& a_propertyName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_callback)
+	bool VMInterface::DispatchPropertyCall(bool a_isGetter, BSTSmartPointer<Object>& a_obj, const BSFixedString& a_propertyName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_callback)
 	{
 		if (a_obj == nullptr) {
 			return false;
@@ -3250,7 +3250,7 @@ namespace Engine::BSScript::Internal
 		return true;
 	}
 
-	bool VirtualMachine::GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc)
+	bool VMInterface::GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc)
 	{
 		// Locate member method through the parent chain, falling back to empty state if no state-specific variant found
 
@@ -3278,7 +3278,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// DIVERGENCE: Helper method to consolidate stack resume logic across multiple callers
-	void VirtualMachine::AttemptStackResume(SuspendedStack& a_suspendedStack, bool a_callingFromTasklets)
+	void VMInterface::AttemptStackResume(SuspendedStack& a_suspendedStack, bool a_callingFromTasklets)
 	{
 		const auto heldStack = a_suspendedStack.stack;  // original keeps a reference across the dispatch and the next pop
 
@@ -3359,7 +3359,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// DIVERGENCE: Helper method to migrate data as-needed for a vanilla save
-	void VirtualMachine::PrepareForSave()
+	void VMInterface::PrepareForSave()
 	{
 		{
 			BSSpinLockGuard guard(suspendQueueLock);
@@ -3375,7 +3375,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::OpenUpdateWindow()
+	void VMInterface::OpenUpdateWindow()
 	{
 		// Re-entrancy was shown to be possible in https://github.com/Nightfallstorm/OpenPapyrus/issues/26
 		// If the window was already left open by a different call, we will leave it open to avoid
@@ -3385,7 +3385,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// Tasklet worker side. The callee frame is already pushed. Returns false (nothing pushed) when the window is closed
-	bool VirtualMachine::RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, IFunction::CallResult& a_resultOut)
+	bool VMInterface::RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, IFunction::CallResult& a_resultOut)
 	{
 		UpdateWindow::Request request{ .stack = a_stack, .function = a_function.get() };
 
@@ -3421,7 +3421,7 @@ namespace Engine::BSScript::Internal
 	}
 
 	// Update thread side. Runs a list taken from the queue, returns how many calls it ran
-	std::uint32_t VirtualMachine::ServeUpdateRequests(UpdateWindow::Request* a_list)
+	std::uint32_t VMInterface::ServeUpdateRequests(UpdateWindow::Request* a_list)
 	{
 		// The queue is LIFO (pushes prepend), reverse to serve in arrival order
 		UpdateWindow::Request* ordered = nullptr;
@@ -3457,7 +3457,7 @@ namespace Engine::BSScript::Internal
 	// Closes the window and fails every request that was pushed but not served with kFailedRetry, instead of serving them: the budget is already spent, and the worker
 	// handles the result like any native that asks to be retried (pops its frame and parks the stack, the next Update's resume phase runs the call on the update path).
 	// There is at most one request per worker, so this is bounded by the worker count. Every later push sees Closed() and is refused, so no worker is left parked
-	void VirtualMachine::CloseUpdateWindow()
+	void VMInterface::CloseUpdateWindow()
 	{
 		auto request = updateRequests.exchange(UpdateWindow::Closed(), std::memory_order_acq_rel);
 		if (request == UpdateWindow::Closed()) {
@@ -3477,7 +3477,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void VirtualMachine::ProcessUpdateWindow(float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart)
+	void VMInterface::ProcessUpdateWindow(float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart)
 	{
 		using Clock = std::chrono::steady_clock;
 
