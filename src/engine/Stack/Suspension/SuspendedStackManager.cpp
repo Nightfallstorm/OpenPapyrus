@@ -62,13 +62,11 @@ void SuspendedStackManager::SuspendStack(const Internal::SuspendedStack& a_stack
 			}
 			break;
 		}
-#ifdef ENABLE_SKYRIM_VR
 	case SuspendReason::kWaitingPlayroomVR:
 		{
 			waitingPlayroomVRStacks.push(a_stack);
 			break;
 		}
-#endif
 	case SuspendReason::kOther:  // Fall through
 	default:
 		{
@@ -181,9 +179,8 @@ void SuspendedStackManager::Update(bool a_callingFromTasklets)
 			stacksPopped++;
 		}
 
-#ifdef ENABLE_SKYRIM_VR
 		{
-			if (!VR::IsPlayroomActive()) {
+			if (REL::Module::IsVR() && !VR::IsPlayroomActive()) {
 				auto playroomStacksPopped = 0;
 				while (!waitingPlayroomVRStacks.empty() && playroomStacksPopped < MAX_MISCELLANEOUS_STACKS_TO_TRY) {
 					stacksToResume.push_back(waitingPlayroomVRStacks.front());
@@ -193,7 +190,6 @@ void SuspendedStackManager::Update(bool a_callingFromTasklets)
 				}
 			}
 		}
-#endif
 	}
 
 	for (auto& suspendedStack : stacksToResume) {
@@ -231,13 +227,11 @@ std::vector<Internal::SuspendedStack> SuspendedStackManager::ExtractAllSuspended
 		}
 		miscellaneousStacks = {};
 
-#ifdef ENABLE_SKYRIM_VR
 		while (!waitingPlayroomVRStacks.empty()) {
 			allSuspendedStacks.push_back(waitingPlayroomVRStacks.front());
 			waitingPlayroomVRStacks.pop();
 			--totalSuspendedStacks;
 		}
-#endif
 	}
 	return allSuspendedStacks;
 }

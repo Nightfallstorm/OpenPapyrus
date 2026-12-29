@@ -1,6 +1,5 @@
 #include "VRPlayroom.h"
 
-#ifdef ENABLE_SKYRIM_VR
 namespace
 {
 	std::atomic            hasEnteredPlayroom = false;
@@ -12,6 +11,9 @@ namespace VR
 {
 	bool IsPlayroomActive()
 	{
+		if (!REL::Module::IsVR()) {
+			return false;
+		}
 		if (!*bLoadVRPlayroom.get()) {
 			// skip VRPlayroom checks if player has bLoadVRPlayroom disabled
 			return false;
@@ -38,4 +40,3 @@ namespace VR
 		hasEnteredPlayroom = false;
 	}
 }
-#endif

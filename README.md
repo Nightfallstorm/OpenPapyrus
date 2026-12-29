@@ -41,11 +41,15 @@ The branch is temporary, its changes are planned to go upstream
 presets), then run from an *x64 Native Tools Command Prompt*:
 
 ```
-cmake --preset build-relwithdebinfo-windows-msvc-flatrim
-cmake --build --preset relwithdebinfo-windows-msvc-flatrim
+cmake --preset build-relwithdebinfo-windows-msvc
+cmake --build --preset relwithdebinfo-windows-msvc
 ```
 
-`cmake --list-presets` shows the others (VR, debug, clang-cl).
+`cmake --list-presets` shows the others (debug, clang-cl, Linux).
+
+**One DLL for every runtime:** there is a single build for Skyrim SE, AE and VR (`OpenPapyrus.dll`). CommonLibSSE-NG's
+`ENABLE_SKYRIM_SE`, `ENABLE_SKYRIM_AE` and `ENABLE_SKYRIM_VR` are all on (its defaults), so there are no per-runtime presets,
+and the plugin picks the runtime layout when the game loads. See [Unified build](src/engine/README.md#unified-build-se-ae-and-vr).
 
 **Bundle:** every build creates a zip file for Nexus or mod organizers for easy install:
 
@@ -57,8 +61,6 @@ build/<preset>/bundle/Open Papyrus X.Y.Z/
 └── Scripts/Source/PapyrusVM.psc
 build/Open Papyrus X.Y.Z.zip
 ```
-
-The VR build creates `Open Papyrus VR X.Y.Z` instead. The bundle and the zip are rebuilt from scratch every time
 
 The build also zips the [`unit-test`](unit-test) folder as it is, to `build/Open Papyrus Unit Test X.Y.Z.zip`. Whatever is in
 the folder goes in, so files can be added or removed without touching the build

@@ -18,11 +18,7 @@ endif ()
 
 # -------------- Project Setup -----------------------
 
-if (ENABLE_SKYRIM_VR)
-	set(NAME "OpenPapyrusVR")
-else()
-	set(NAME "OpenPapyrus")
-endif ()
+set(NAME "OpenPapyrus")
 set(AUTHOR "nightfallstorm")
 set(VERSION 1.1.4)
 
@@ -222,11 +218,7 @@ endif ()
 #   <build dir>/../<BUNDLE_NAME>.zip  (`build/` with the presets, shared by every preset: the last build of a version and variant overwrites the zip)
 # BUNDLE_NAME holds the mod name and version, e.g. `Open Papyrus 1.1.1`
 # The work is in cmake/bundle.cmake, it rebuilds the bundle and the zip from scratch every time
-if (ENABLE_SKYRIM_VR)
-	set(BUNDLE_NAME "Open Papyrus VR ${PROJECT_VERSION}")
-else ()
-	set(BUNDLE_NAME "Open Papyrus ${PROJECT_VERSION}")
-endif ()
+set(BUNDLE_NAME "Open Papyrus ${PROJECT_VERSION}")
 
 cmake_path(SET BUNDLE_ZIP NORMALIZE "${CMAKE_CURRENT_BINARY_DIR}/../${BUNDLE_NAME}.zip")
 

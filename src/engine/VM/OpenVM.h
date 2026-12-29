@@ -20,10 +20,9 @@ namespace Engine::BSScript::Internal
 	using namespace RE::BSScript;
 	using namespace RE::BSScript::Internal;
 
-	class OpenVM : public IVirtualMachine,            // 0000
-						   public IVMObjectBindInterface,     // 0010
-						   public IVMSaveLoadInterface,       // 0018
-						   public IVMDebugInterface          // 0020
+	using Severity = ErrorLogger::Severity;
+
+	class OpenVM
 	{
 	public:
 		struct QueuedUnbindRefs
@@ -56,190 +55,189 @@ namespace Engine::BSScript::Internal
 
 		explicit OpenVM(VMInterface* a_interface);
 
-		~OpenVM() override;
+		~OpenVM();
 
 		// IVirtualMachine VFuncs
-		void SetLinkedCallback(ILoader* a_callback) override;
+		void SetLinkedCallback(ILoader* a_callback);
 
-		void TraceStack(const char* a_str, VMStackID a_stackID, Severity a_severity) override;
+		void TraceStack(const char* a_str, VMStackID a_stackID, ErrorLogger::Severity a_severity);
 
-		void FormatAndPostMessage(const char* a_message, Severity a_severity) override;
+		void FormatAndPostMessage(const char* a_message, ErrorLogger::Severity a_severity);
 
-		void Update(float a_budget) override;
+		void Update(float a_budget);
 
-		void UpdateTasklets(float a_budget) override;
+		void UpdateTasklets(float a_budget);
 
-		void SetOverstressed(bool a_set) override;
+		void SetOverstressed(bool a_set);
 
-		bool IsCompletelyFrozen() const override;
+		bool IsCompletelyFrozen() const;
 
-		bool RegisterObjectType(VMTypeID a_typeID, const char* a_className) override;
+		bool RegisterObjectType(VMTypeID a_typeID, const char* a_className);
 
-		bool GetScriptObjectType1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) override;
+		bool GetScriptObjectType1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr);
 
-		bool GetScriptObjectType2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) override;
+		bool GetScriptObjectType2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr);
 
-		bool GetScriptObjectTypeNoLoad1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const override;
+		bool GetScriptObjectTypeNoLoad1(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const;
 
-		bool GetScriptObjectTypeNoLoad2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const override;
+		bool GetScriptObjectTypeNoLoad2(VMTypeID a_typeID, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) const;
 
-		bool GetTypeIDForScriptObject(const BSFixedString& a_className, VMTypeID& a_outTypeID) const override;
+		bool GetTypeIDForScriptObject(const BSFixedString& a_className, VMTypeID& a_outTypeID) const;
 
-		void GetScriptObjectsWithATypeID(BSScrapArray<BSFixedString>& a_classes) const override;
+		void GetScriptObjectsWithATypeID(BSScrapArray<BSFixedString>& a_classes) const;
 
-		bool GetParentNativeType(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr) override;
+		bool GetParentNativeType(const BSFixedString& a_className, BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_outTypeInfoPtr);
 
-		bool TypeIsValid(const BSFixedString& a_className) override;
+		bool TypeIsValid(const BSFixedString& a_className);
 
-		bool ReloadType(const char* a_className) override;
+		bool ReloadType(const char* a_className);
 
-		void TasksToJobs(BSJobs::JobList& a_jobList) override;
+		void TasksToJobs(BSJobs::JobList& a_jobList);
 
-		void CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const override;
+		void CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const;
 
-		bool CreateObject1(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result) override;
+		bool CreateObject1(const BSFixedString& a_className, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, BSTSmartPointer<Object>& a_result);
 
-		bool CreateObject2(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result) override;
+		bool CreateObject2(const BSFixedString& a_className, BSTSmartPointer<Object>& a_result);
 
-		bool CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr) override;
+		bool CreateArray1(const TypeInfo& a_arrayTypeInfo, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr);
 
-		bool CreateArray2(TypeInfo::RawType a_elementTypeID, const BSFixedString& a_className, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr) override;
+		bool CreateArray2(TypeInfo::RawType a_elementTypeID, const BSFixedString& a_className, std::uint32_t a_size, BSTSmartPointer<Array>& a_arrayPtr);
 
-		bool BindNativeMethod(IFunction* a_nativeFunc) override;
+		bool BindNativeMethod(IFunction* a_nativeFunc);
 
-		void SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable) override;
+		void SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable);
 
-		void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable) override;
-#if defined(EXCLUSIVE_SKYRIM_VR)
-		// NOTE: This is somewhat fragile. std::function matches VR currently, but this is an implementation detail of MSVC, so any other toolsets could be different!
-		void ForEachBoundObjectVR(VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor) override;
-#endif
-		void ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor) override;
-#if defined(EXCLUSIVE_SKYRIM_VR)
-		bool ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName) override;
-#endif
-		bool FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const override;
+		void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable);
 
-		void MoveBoundObjects(VMHandle a_from, VMHandle a_to) override;
+		void ForEachBoundObjectVR(VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor);
 
-		void ResetAllBoundObjects(VMHandle a_handle) override;
+		void ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor);
 
-		bool CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr) override;
+		bool ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName);
 
-		bool SetPropertyValue([[maybe_unused]] BSTSmartPointer<Object>& a_obj, [[maybe_unused]] const char* a_propertyName, [[maybe_unused]] Variable& a_setVal) override;
+		bool FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const;
 
-		bool GetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, BSTSmartPointer<IStackCallbackFunctor>& a_callback) override;
+		void MoveBoundObjects(VMHandle a_from, VMHandle a_to);
 
-		bool GetVariableValue1(const BSTSmartPointer<Object>& a_obj, std::uint32_t a_index, Variable& a_out) const override;
+		void ResetAllBoundObjects(VMHandle a_handle);
 
-		bool GetVariableValue2(VMHandle a_handle, const BSFixedString& a_className, std::int32_t a_variableIndex, Variable& a_out) const override;
+		bool CastObject(const BSTSmartPointer<Object>& a_fromObjPtr, const BSTSmartPointer<RE::BSScript::ObjectTypeInfo>& a_toTypeInfoPtr, BSTSmartPointer<Object>& a_toObjPtr);
 
-		void SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args) override;
+		bool SetPropertyValue([[maybe_unused]] BSTSmartPointer<Object>& a_obj, [[maybe_unused]] const char* a_propertyName, [[maybe_unused]] Variable& a_setVal);
 
-		void SendEventAll(const BSFixedString& a_eventName, IFunctionArguments* a_args) override;
+		bool GetPropertyValue(BSTSmartPointer<Object>& a_obj, const char* a_propertyName, BSTSmartPointer<IStackCallbackFunctor>& a_callback);
 
-		bool DispatchStaticCall(const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
+		bool GetVariableValue1(const BSTSmartPointer<Object>& a_obj, std::uint32_t a_index, Variable& a_out) const;
 
-		bool DispatchMethodCall1(BSTSmartPointer<Object>& a_obj, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
+		bool GetVariableValue2(VMHandle a_handle, const BSFixedString& a_className, std::int32_t a_variableIndex, Variable& a_out) const;
 
-		bool DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
+		void SendEvent(VMHandle a_handle, const BSFixedString& a_eventName, IFunctionArguments* a_args);
+
+		void SendEventAll(const BSFixedString& a_eventName, IFunctionArguments* a_args);
+
+		bool DispatchStaticCall(const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result);
+
+		bool DispatchMethodCall1(BSTSmartPointer<Object>& a_obj, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result);
+
+		bool DispatchMethodCall2(VMHandle a_handle, const BSFixedString& a_className, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result);
 
 		// TODO: Args need reversing
-		bool DispatchUnboundMethodCall(VMHandle a_handle, void* unk, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result) override;
+		bool DispatchUnboundMethodCall(VMHandle a_handle, void* unk, const BSFixedString& a_fnName, IFunctionArguments* a_args, BSTSmartPointer<IStackCallbackFunctor>& a_result);
 
-		bool IsWaitingOnLatent(VMStackID a_stackID) const override;
+		bool IsWaitingOnLatent(VMStackID a_stackID) const;
 
-		void ReturnFromLatent(VMStackID a_stackID, const Variable& a_val) override;
+		void ReturnFromLatent(VMStackID a_stackID, const Variable& a_val);
 
-		ErrorLogger* GetErrorLogger() override;
+		ErrorLogger* GetErrorLogger();
 
-		IObjectHandlePolicy* GetObjectHandlePolicy1() override;
+		IObjectHandlePolicy* GetObjectHandlePolicy1();
 
-		IObjectHandlePolicy* GetObjectHandlePolicy2() const override;
+		IObjectHandlePolicy* GetObjectHandlePolicy2() const;
 
-		ObjectBindPolicy* GetObjectBindPolicy1() override;
+		ObjectBindPolicy* GetObjectBindPolicy1();
 
-		ObjectBindPolicy* GetObjectBindPolicy2() const override;
+		ObjectBindPolicy* GetObjectBindPolicy2() const;
 
-		ISavePatcherInterface* GetSavePatcherInterface() override;
+		ISavePatcherInterface* GetSavePatcherInterface();
 
-		void RegisterForLogEvent(BSTEventSink<LogEvent>* logEventSink) override;
+		void RegisterForLogEvent(BSTEventSink<LogEvent>* logEventSink);
 
-		void UnregisterForLogEvent(BSTEventSink<LogEvent>* logEventSink) override;
+		void UnregisterForLogEvent(BSTEventSink<LogEvent>* logEventSink);
 
-		void RegisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink) override;
+		void RegisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink);
 
-		void UnregisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink) override;
+		void UnregisterForStatsEvent(BSTEventSink<StatsEvent>* statsEventSink);
 
 		// IVMObjectBindInterface VFuncs
-		VMHandle GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const override;
+		VMHandle GetBoundHandle(const BSTSmartPointer<Object>& a_objPtr) const;
 
-		bool TypeCanBeBound(const BSFixedString& a_className, VMHandle a_handle) override;
+		bool TypeCanBeBound(const BSFixedString& a_className, VMHandle a_handle);
 
-		void BindObject(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded) override;
+		void BindObject(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded);
 
-		void HandleLoadedBinding(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded) override;
+		void HandleLoadedBinding(BSTSmartPointer<Object>& a_objPtr, VMHandle a_handle, bool a_diskLoaded);
 
-		void RemoveAllBoundObjects(VMHandle a_handle) override;
+		void RemoveAllBoundObjects(VMHandle a_handle);
 
-		void RemoveAllDiskLoadedBoundObjects(VMHandle a_handle) override;
+		void RemoveAllDiskLoadedBoundObjects(VMHandle a_handle);
 
-		void HandleCObjectDeletion(VMHandle a_handle) override;
+		void HandleCObjectDeletion(VMHandle a_handle);
 
-		void UnbindObject([[maybe_unused]] const BSTSmartPointer<Object>& a_objPtr) override;
+		void UnbindObject([[maybe_unused]] const BSTSmartPointer<Object>& a_objPtr);
 
-		bool CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr) override;
+		bool CreateObjectWithProperties(const BSFixedString& a_className, std::uint32_t a_numProperties, BSTSmartPointer<Object>& a_objPtr);
 
-		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, std::uint32_t a_numExtraDecrements) override;
+		bool InitObjectProperties(BSTSmartPointer<Object>& a_objPtr, BSTScrapHashMap<BSFixedString, Variable>& a_propertyMap, std::uint32_t a_numExtraDecrements);
 
 		// IVMSaveLoadInterface
-		bool SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState) override;
+		bool SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState);
 
-		bool LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid) override;
+		bool LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid);
 
-		void MarkSaveInvalid(BSStorage* a_storage) override;
+		void MarkSaveInvalid(BSStorage* a_storage);
 
-		std::uint16_t GetSaveGameVersion() override;
+		std::uint16_t GetSaveGameVersion();
 
-		void CleanupSave() override;
+		void CleanupSave();
 
-		void CleanupObjects() override;
+		void CleanupObjects();
 
-		void DropAllRunningData() override;
+		void DropAllRunningData();
 
 		// TODO: not a VMHandle: this is the Object's address, an opaque key that links references inside one save file
-		std::uint64_t GetObjectSaveID(Object* a_obj) override;
+		std::uint64_t GetObjectSaveID(Object* a_obj);
 
-		void Unk_09(void) override;
+		void Unk_09(void);
 
-		bool GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out) override;
+		bool GetSavedObject(VMHandle a_handle, BSTSmartPointer<Object>& a_out);
 
-		std::uint64_t GetArraySaveID(Array* a_array) override;
+		std::uint64_t GetArraySaveID(Array* a_array);
 
-		void Unk_0C(void) override;
+		void Unk_0C(void);
 
-		bool GetSavedArray(VMHandle a_handle, BSTSmartPointer<Array>& a_out) override;
+		bool GetSavedArray(VMHandle a_handle, BSTSmartPointer<Array>& a_out);
 
-		bool ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle) override;
+		bool ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle);
 
-		bool GetStackByID(VMStackID a_stackID, BSTSmartPointer<Stack>& a_out) override;
+		bool GetStackByID(VMStackID a_stackID, BSTSmartPointer<Stack>& a_out);
 
-		WritableStringTable* GetWritableStringTable() override;
+		WritableStringTable* GetWritableStringTable();
 
-		const WritableStringTable* GetWritableStringTable2() override;
+		const WritableStringTable* GetWritableStringTable2();
 
-		ReadableStringTable* GetReadableStringTable() override;
+		ReadableStringTable* GetReadableStringTable();
 
-		WritableTypeTable* GetWritableTypeTable() override;
+		WritableTypeTable* GetWritableTypeTable();
 
-		const WritableTypeTable* GetWritableTypeTable2() override;
+		const WritableTypeTable* GetWritableTypeTable2();
 
-		ReadableTypeTable* GetReadableTypeTable() override;
+		ReadableTypeTable* GetReadableTypeTable();
 
-		bool CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet) override;
+		bool CreateEmptyTasklet(Stack* a_stack, BSTSmartPointer<RE::BSScript::Internal::CodeTasklet>& a_outTasklet);
 
 		// IVMDebugInterface
-		void DumpRunningStacksToLog() override;
+		void DumpRunningStacksToLog();
 
 		// Address sits far outside other VM functions, unsure where exactly it would be in the original code
 		void PushTask(CodeTasklet* a_tasklet);  // 0x12741D0
