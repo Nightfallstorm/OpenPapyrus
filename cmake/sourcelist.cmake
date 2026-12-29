@@ -4,7 +4,7 @@ set(sources ${sources}
 	src/engine/BSScript/Internal/NativeFunctionStub.cpp
 	src/engine/BSScript/Internal/RawFuncCallQuery.cpp
 	src/engine/BSScript/Internal/ScriptFunction.cpp
-	src/engine/BSScript/Internal/VirtualMachine.cpp
+	src/engine/BSScript/Internal/VMInterface.cpp
 	src/engine/BSScript/LinkerProcessor.cpp
 	src/engine/BSScript/Util.cpp
 	src/engine/Compatibility/CompatibilityHelper.cpp
@@ -12,6 +12,7 @@ set(sources ${sources}
 	src/engine/Stack/Suspension/SuspendedStackManager.cpp
 	src/engine/Tasklet/TaskletManager.cpp
 	src/engine/Tasklet/WorkerNatives.cpp
+	src/engine/VM/OpenVM.cpp
 	src/engine/VRPlayroom.cpp
 	src/hook/hooks.cpp
 	src/main.cpp

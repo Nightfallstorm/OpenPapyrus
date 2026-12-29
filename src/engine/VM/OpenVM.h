@@ -2,9 +2,9 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-private-field"
 
-#include "../../Stub.h"
-#include "../../Tasklet/TaskletUpdateWindow.h"
-#include "CodeTasklet.h"
+#include "../BSScript/Internal/CodeTasklet.h"
+#include "../Stub.h"
+#include "../Tasklet/TaskletUpdateWindow.h"
 #include "RE/C/CodeTasklet.h"
 #include "RE/V/VirtualMachine.h"
 #include "engine/BSScript/IVirtualMachine.h"

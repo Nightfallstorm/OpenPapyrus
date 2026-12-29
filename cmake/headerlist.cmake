@@ -6,7 +6,7 @@ set(headers ${headers}
 	src/engine/BSScript/Internal/NativeFunctionStub.h
 	src/engine/BSScript/Internal/RawFuncCallQuery.h
 	src/engine/BSScript/Internal/ScriptFunction.h
-	src/engine/BSScript/Internal/VirtualMachine.h
+	src/engine/BSScript/Internal/VMInterface.h
 	src/engine/BSScript/LinkerProcessor.h
 	src/engine/BSScript/Util.h
 	src/engine/Compatibility/CompatibilityHelper.h
@@ -17,6 +17,7 @@ set(headers ${headers}
 	src/engine/Tasklet/TaskletManager.h
 	src/engine/Tasklet/TaskletUpdateWindow.h
 	src/engine/Tasklet/WorkerNatives.h
+	src/engine/VM/OpenVM.h
 	src/engine/VRPlayroom.h
 	src/hook/hooks.h
 	src/reference/BSScript/IObjectProcessor.h
