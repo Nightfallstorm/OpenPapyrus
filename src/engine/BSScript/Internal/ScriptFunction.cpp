@@ -1,9 +1,11 @@
 #include "ScriptFunction.h"
 
-#include "VirtualMachine.h"
+#include "engine/VM/OpenVM.h"
 
 namespace Engine::BSScript::Internal
 {
+	using namespace RE::BSScript;
+
 	ScriptFunction::ScriptFunction(ScriptFunctionData& data) :
 		name(data.name), objName(data.typeName), stateName(data.stateName),
 		retType(data.retType), descTable(std::move(data.descTable)), userFlags(data.flags), instructions(std::move(data.instructionStream)), functionType(data.functionType), isStatic(data.isStatic),
@@ -71,7 +73,7 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	IFunction::CallResult ScriptFunction::Call(const BSTSmartPointer<Stack>& a_stack, [[maybe_unused]] ErrorLogger* a_logger, RE::BSScript::Internal::VirtualMachine* a_vm, bool a_callingFromTasklets)
+	IFunction::CallResult ScriptFunction::Call(const BSTSmartPointer<Stack>& a_stack, [[maybe_unused]] ErrorLogger* a_logger, [[maybe_unused]] RE::BSScript::Internal::VirtualMachine* a_vm, bool a_callingFromTasklets)
 	{
 		if (a_stack == nullptr || a_stack->frames == 0) {
 			return CallResult::kFailedAbort;
@@ -81,7 +83,7 @@ namespace Engine::BSScript::Internal
 			return CallResult::kSetupForVM;
 		}
 
-		return reinterpret_cast<VirtualMachine*>(a_vm)->StartScriptExecution(a_stack) ? CallResult::kInProgress : CallResult::kFailedRetry;
+		return OpenVM::GetSingleton()->StartScriptExecution(a_stack) ? CallResult::kInProgress : CallResult::kFailedRetry;
 	}
 
 	const BSFixedString& ScriptFunction::GetSourceFilename() const { return sourceFileName; }

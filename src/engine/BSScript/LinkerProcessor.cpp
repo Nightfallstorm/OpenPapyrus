@@ -356,7 +356,7 @@ namespace Engine::BSScript
 	LinkerProcessor::~LinkerProcessor() = default;
 
 	LinkerProcessor::LinkerProcessor(RE::BSScript::ErrorLogger* a_errorLogger, BSTHashMap<BSFixedString, BSTSmartPointer<ObjectTypeInfo> >* a_objectMap) :
-		vm(nullptr), errorHandler(a_errorLogger), loader(nullptr), allowRelinking(false), classMap(a_objectMap)
+		stubVM(nullptr), errorHandler(a_errorLogger), loader(nullptr), allowRelinking(false), classMap(a_objectMap)
 	{
 		loadedParents.clear();
 		objectsToTypecheck.clear();
@@ -483,12 +483,6 @@ namespace Engine::BSScript
 				}
 			}
 			CopyFromLinkedType(objectTypeInfo, linkedType, errorHandler);
-			// `~LinkContext` only gives back the memory of these maps, their entries still hold a reference to every state function
-			for (const auto& [stateName, stateFunctions] : linkedType.stateMap) {
-				if (stateFunctions != nullptr) {
-					std::destroy_at(stateFunctions);
-				}
-			}
 			delete unlinkedObject;
 		}
 	}

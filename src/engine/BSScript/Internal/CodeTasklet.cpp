@@ -1,8 +1,8 @@
 #include "CodeTasklet.h"
 
-#include "VirtualMachine.h"
-#include "engine/TLSTaskFlagGuard.h"
 #include "engine/BSScript/Util.h"
+#include "engine/TLSTaskFlagGuard.h"
+#include "engine/VM/OpenVM.h"
 
 #include <optional>
 
@@ -11,6 +11,7 @@
 namespace
 {
 	using namespace RE;
+	using namespace RE::BSScript;
 
 	// Engine 0x127EFE0. Zero means equal. Ints return the wrapping difference (ordering overflows, vanilla), bools and objects return 0 or -1
 	// DO NOT SUBSTITUTE FOR VARIABLE COMPARISON OPERATORS! The Variable operators use strict pointer equality, while the engine version
@@ -111,8 +112,8 @@ namespace Engine::BSScript::Internal
 {
 	constexpr auto MAX_INSTRUCTIONS_PER_PROCESS = 100;
 
-	CodeTasklet::CodeTasklet(Stack* a_stack, VirtualMachine* a_vm, ErrorLogger* a_errorLogger) :
-		stack(a_stack), vm(a_vm), errorLogger(a_errorLogger)
+	CodeTasklet::CodeTasklet(Stack* a_stack, RE::BSScript::IVirtualMachine* a_vm, ErrorLogger* a_errorLogger) :
+		stack(a_stack), stubVM(a_vm), errorLogger(a_errorLogger)
 	{
 		resumeReason = ResumeReason::kInitialStart;
 		a_stack->owningTasklet = BSTSmartPointer(reinterpret_cast<RE::BSScript::Internal::CodeTasklet*>(this));
@@ -178,7 +179,7 @@ namespace Engine::BSScript::Internal
 				const BSFixedString className = secondArg.IsString() ? secondArg.GetString() : BSFixedString("");
 
 				// The name is only read when the class resolves; a missing class leaves the result false
-				if (vm->GetScriptObjectType1(className, a_objType)) {
+				if (OpenVM::GetSingleton()->GetScriptObjectType1(className, a_objType)) {
 					result = nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
 				}
 			}
@@ -253,7 +254,7 @@ namespace Engine::BSScript::Internal
 
 			if (this->stack->freezeState == Stack::FreezeState::kFreezing) {
 				this->topFrame->instructionPointer = instructionBitPosition;
-				vm->FreezeStack(BSTSmartPointer(stack));
+				OpenVM::GetSingleton()->FreezeStack(BSTSmartPointer(stack));
 				break;
 			}
 
@@ -449,7 +450,7 @@ namespace Engine::BSScript::Internal
 
 				this->resumeReason = ResumeReason::kNotResumingNoIncrement;
 
-				vm->PushTask(this);
+				OpenVM::GetSingleton()->PushTask(this);
 
 				keepProcessing = false;
 			}
@@ -461,7 +462,7 @@ namespace Engine::BSScript::Internal
 		stack->returnValue = returnValue;
 
 		if (stack->frames > 1) {
-			if (vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true)) {
+			if (OpenVM::GetSingleton()->AttemptFunctionReturn(BSTSmartPointer(stack), true, true)) {
 				SetupFromStack(reader);
 				CompleteFunctionCall(reader);
 				return true; // KeepProcessing
@@ -471,9 +472,9 @@ namespace Engine::BSScript::Internal
 			// (no callback, no object init, and no stack at the end). Run the return here and return false, the stack is completely finished
 			// This improve back-to-back stack event queuing, allowing a test case of 10000 simple events back-to-back to finish in 3.3 seconds instead of
 			// 16 seconds for 1000 events
-			vm->AttemptFunctionReturn(BSTSmartPointer(stack), true, true);
+			OpenVM::GetSingleton()->AttemptFunctionReturn(BSTSmartPointer(stack), true, true);
 		} else {
-			vm->QueueReturn(BSTSmartPointer(stack));
+			OpenVM::GetSingleton()->QueueReturn(BSTSmartPointer(stack));
 		}
 
 		return false;
@@ -1149,19 +1150,19 @@ namespace Engine::BSScript::Internal
 		BSTSmartPointer<IFuncCallQuery> a_query = BSTSmartPointer(this);
 		BSTSmartPointer<Stack>          stackPtr = BSTSmartPointer(stack); // TODO: Should stack be BSTSmartPointer over raw ptr?
 
-		switch (vm->AttemptFunctionCall(stackPtr, a_query, true)) {
-		case VirtualMachine::FunctionCallStatus::kRunning:
+		switch (OpenVM::GetSingleton()->AttemptFunctionCall(stackPtr, a_query, true)) {
+		case OpenVM::FunctionCallStatus::kRunning:
 		{
 			SetupFromStack(reader);
 			return true;
 		}
-		case VirtualMachine::FunctionCallStatus::kComplete:
+		case OpenVM::FunctionCallStatus::kComplete:
 		{
 			reader.seek(instructionDataStart, callStartPosition);
 			CompleteFunctionCall(reader);
 			return true;
 		}
-		case VirtualMachine::FunctionCallStatus::kStalled:
+		case OpenVM::FunctionCallStatus::kStalled:
 		{
 			return false;
 		}
@@ -1266,7 +1267,7 @@ namespace Engine::BSScript::Internal
 				} else {
 					if (destinationVarPtr->IsArray()) {
 						BSTSmartPointer<Array> newArray = nullptr;
-						bool                   arrayCreated = vm->CreateArray1(destinationVarPtr->GetType(), size, newArray);
+						bool                   arrayCreated = OpenVM::GetSingleton()->CreateArray1(destinationVarPtr->GetType(), size, newArray);
 
 						if (arrayCreated && newArray != nullptr) {
 							destinationVar.SetArray(newArray);
@@ -1648,7 +1649,7 @@ namespace Engine::BSScript::Internal
 
 			if (sourceType == TypeInfo::RawType::kObject) {
 				BSTSmartPointer<Object> resultPtr = nullptr;
-				bool                    success = vm->CastObject(sourceVar.GetObject(), BSTSmartPointer(targetType.GetTypeInfo()), resultPtr);
+				bool                    success = OpenVM::GetSingleton()->CastObject(sourceVar.GetObject(), BSTSmartPointer(targetType.GetTypeInfo()), resultPtr);
 				if (success && resultPtr != nullptr) {
 					// Must retain target type, *not* result type (e.g. Casting `MyQuest` to `Quest` preserves `Quest` type, even though Object if `MyQuest`)
 					a_result.SetObject(resultPtr, targetType.GetRawType());

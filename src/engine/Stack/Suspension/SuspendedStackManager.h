@@ -51,7 +51,7 @@ public:
 		SuspendReason           reason;
 		BSTSmartPointer<Object> object{};
 	};
-	explicit SuspendedStackManager(Engine::BSScript::Internal::VirtualMachine* a_vm);
+	explicit SuspendedStackManager();
 
 	~SuspendedStackManager() = default;
 
@@ -100,7 +100,6 @@ public:
 	std::uint32_t GetCurrentSuspendedStackCount() const;
 
 private:
-	Engine::BSScript::Internal::VirtualMachine*                                       vm;
 	std::mutex                                                                        objectStacksLock;     // Guards the lists below. Never held while a stack is resumed, so a resume can re-suspend
 	std::unordered_map<BSTSmartPointer<Object>, std::queue<Internal::SuspendedStack>> objectInitStacks;     // Stacks waiting for an object to finish initializing
 	std::unordered_map<BSTSmartPointer<Object>, std::queue<Internal::SuspendedStack>> objectWaitingStacks;  // Stacks waiting for another stack to release an object lock

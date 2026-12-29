@@ -44,7 +44,7 @@ namespace Engine::BSScript
 		bool ConvertVariableType(const BSFixedString& a_typeName, TypeInfo& a_outType);
 
 		// members
-		IVirtualMachine*                                             vm;                 // 08
+		IVirtualMachine*                                             stubVM;             // 08 - STUB for compatibility layout! Do not call directly!
 		ErrorLogger*                                                 errorHandler;       // 10
 		ILoader*                                                     loader;             // 18
 		bool                                                         allowRelinking;     // 20 - whether to allow relinking when calling `Process` on already linked class
