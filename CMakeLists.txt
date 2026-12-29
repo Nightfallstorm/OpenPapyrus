@@ -24,7 +24,7 @@ else()
 	set(NAME "OpenPapyrus")
 endif ()
 set(AUTHOR "nightfallstorm")
-set(VERSION 1.1.3)
+set(VERSION 1.1.4)
 
 
 # For Clang-CL only, ensures IDEs like CLION properly see CLIB-NG headers
