@@ -8,6 +8,7 @@
 #include "RE/V/VirtualMachine.h"
 #include "reference/BSScript/IVirtualMachine.h"
 #include "reference/BSScript/LinkerProcessor.h"
+#include "reference/Storage/Storage.h"
 
 namespace Source::BSScript::Internal
 {
@@ -300,6 +301,20 @@ namespace Source::BSScript::Internal
 
 		// TODO: Integrate into CLIB
 		static bool GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc);  // address unknown
+
+		void PrepareSaveTables();  // 0x12658D0
+
+		Storage::SaveContext MakeSaveContext(SaveStorageWrapper* a_wrapper);
+
+		bool WriteObjectTable(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle);
+		bool WriteArrayTable(SaveStorageWrapper* a_wrapper);
+		bool WriteStackTable(SaveStorageWrapper* a_wrapper);
+		bool WriteObjects(SaveStorageWrapper* a_wrapper);
+		bool WriteArrays(SaveStorageWrapper* a_wrapper);
+		bool WriteStacks(SaveStorageWrapper* a_wrapper);
+		bool WriteFunctionMessages(SaveStorageWrapper* a_wrapper);
+		bool WriteSuspendedStacks(SaveStorageWrapper* a_wrapper);
+		bool WriteQueuedUnbinds(SaveStorageWrapper* a_wrapper);
 
 		// Members
 		ErrorLogger*                                               errorLogger;                                        // 0080

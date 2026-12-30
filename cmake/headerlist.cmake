@@ -12,6 +12,20 @@ set(headers ${headers}
 	src/engine/Compatibility/CompatibilityHelper.h
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.h
 	src/engine/Stack/Suspension/SuspendedStackManager.h
+	src/engine/Storage/BSScript/Array.h
+	src/engine/Storage/BSScript/ByteCode/Argument.h
+	src/engine/Storage/BSScript/Internal/AttachedScript.h
+	src/engine/Storage/BSScript/Internal/FunctionMessage.h
+	src/engine/Storage/BSScript/Internal/IFuncCallQuery.h
+	src/engine/Storage/BSScript/Internal/SuspendedStack.h
+	src/engine/Storage/BSScript/Object.h
+	src/engine/Storage/BSScript/Stack.h
+	src/engine/Storage/BSScript/StackFrame.h
+	src/engine/Storage/BSScript/UnlinkedTypes/Function.h
+	src/engine/Storage/BSScript/Variable.h
+	src/engine/Storage/BSScript/WritableStringTable.h
+	src/engine/Storage/BSScript/WritableTypeTable.h
+	src/engine/Storage/Storage.h
 	src/engine/Stub.h
 	src/engine/TLSTaskFlagGuard.h
 	src/engine/Tasklet/TaskletManager.h
@@ -31,5 +45,19 @@ set(headers ${headers}
 	src/reference/BSScript/Util.h
 	src/reference/Stub.h
 	src/reference/TLSTaskFlagGuard.h
+	src/reference/Storage/BSScript/Array.h
+	src/reference/Storage/BSScript/ByteCode/Argument.h
+	src/reference/Storage/BSScript/Internal/AttachedScript.h
+	src/reference/Storage/BSScript/Internal/FunctionMessage.h
+	src/reference/Storage/BSScript/Internal/IFuncCallQuery.h
+	src/reference/Storage/BSScript/Internal/SuspendedStack.h
+	src/reference/Storage/BSScript/Object.h
+	src/reference/Storage/BSScript/Stack.h
+	src/reference/Storage/BSScript/StackFrame.h
+	src/reference/Storage/BSScript/UnlinkedTypes/Function.h
+	src/reference/Storage/BSScript/Variable.h
+	src/reference/Storage/BSScript/WritableStringTable.h
+	src/reference/Storage/BSScript/WritableTypeTable.h
+	src/reference/Storage/Storage.h
 	src/script/native/Papyrus.h
 )

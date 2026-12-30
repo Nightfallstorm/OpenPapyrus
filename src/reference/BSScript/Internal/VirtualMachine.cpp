@@ -5,6 +5,15 @@
 #include "RawFuncCallQuery.h"
 #include "reference/BSScript/LinkerProcessor.h"
 #include "reference/BSScript/Util.h"
+#include "reference/Storage/BSScript/Array.h"
+#include "reference/Storage/BSScript/Internal/AttachedScript.h"
+#include "reference/Storage/BSScript/Internal/FunctionMessage.h"
+#include "reference/Storage/BSScript/Internal/IFuncCallQuery.h"
+#include "reference/Storage/BSScript/Internal/SuspendedStack.h"
+#include "reference/Storage/BSScript/Object.h"
+#include "reference/Storage/BSScript/Stack.h"
+#include "reference/Storage/BSScript/WritableStringTable.h"
+#include "reference/Storage/BSScript/WritableTypeTable.h"
 #include "reference/TLSTaskFlagGuard.h"
 
 #undef GetObject  // For BSScript::Variable::GetObject
@@ -1780,13 +1789,89 @@ namespace Source::BSScript::Internal
 
 	bool VirtualMachine::SaveGame(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool a_bForceResetState)
 	{
-		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
-		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
-		// The full save/load logic (mostly AI generated) is in commit 1c440093af4d5f9a18b0e997b4870c9def03157c
-		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[1]);
+		constexpr std::uint16_t kSaveVersion = 6;
 
-		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_bForceResetState);
+		// Section 0: header, the original's inlined `Write<u16>` (byte swap, virtual `Write` or the write buffer), which `BSStorage::WriteValue` replicates
+		if (a_wrapper->WriteValue(kSaveVersion) != BSStorageDefs::ErrorCode::kSuccess) {
+			return false;
+		}
+
+		// Section 1: (re)build the writable tables if needed
+		if (a_bForceResetState || scriptCount == 0 || arrayCount == 0 ||
+			writableStringTable.stringArray == nullptr || writableStringTable.stringArray->count == 0 ||
+			writeableTypeTable.typeTable == nullptr || writeableTypeTable.typeTable->empty()) {
+			PrepareSaveTables();
+		}
+
+		// Section 2: string + type tables
+		bool ok = Storage::As<Storage::BSScript::WritableStringTable>(writableStringTable).Write(a_wrapper);
+		if (ok) {
+			if (!Storage::As<Storage::BSScript::WritableTypeTable>(writeableTypeTable).Write(writableStringTable, a_wrapper)) {
+				ok = false;
+				errorLogger->PostErrorImpl("Failed to write type table for internal VM save data", Severity::kError);
+			}
+		} else {
+			errorLogger->PostErrorImpl("Failed to write string table for internal VM save data", Severity::kError);
+		}
+
+		// Section 3: attached scripts, running stacks, arrays (guards release in reverse: arrays, running, attached)
+		{
+			BSSpinLockGuard attachedGuard(attachedScriptsLock);
+			BSSpinLockGuard runningGuard(runningStacksLock);
+			BSSpinLockGuard arraysGuard(arraysLock);
+
+			ok = ok &&
+			     WriteObjectTable(a_wrapper, a_handle) &&
+			     WriteArrayTable(a_wrapper) &&
+			     WriteStackTable(a_wrapper) &&
+			     WriteObjects(a_wrapper) &&
+			     WriteArrays(a_wrapper) &&
+			     WriteStacks(a_wrapper);
+		}
+
+		// Section 4: function message queue
+		{
+			BSSpinLockGuard guard(funcQueueLock);
+			ok = ok && WriteFunctionMessages(a_wrapper);
+		}
+
+		// Section 5: suspended stacks
+		{
+			BSSpinLockGuard guard(suspendQueueLock);
+			ok = ok && WriteSuspendedStacks(a_wrapper);
+		}
+
+		// Section 6: frozen stacks. The original writes the count and then only the head stack's ID (no loop seen in the decompiled code)
+		{
+			BSSpinLockGuard guard(frozenStacksLock);
+			if (ok) {
+				ok = a_wrapper->WriteValue<std::uint32_t>(frozenStacksCount) == BSStorageDefs::ErrorCode::kSuccess;
+				if (ok && frozenStacksCount > 0) {
+					ok = a_wrapper->WriteValue<std::uint32_t>(frozenStacks->stackID) == BSStorageDefs::ErrorCode::kSuccess;
+				}
+			}
+		}
+
+		// Section 7: objects awaiting reset, as a count and then each object's save ID
+		{
+			BSSpinLockGuard guard(objectResetLock);
+			if (ok) {
+				ok = a_wrapper->WriteValue<std::uint32_t>(objectsAwaitingReset.size()) == BSStorageDefs::ErrorCode::kSuccess;
+			}
+			for (std::uint32_t i = 0; ok && i < objectsAwaitingReset.size(); ++i) {
+				ok = a_wrapper->WriteValue<std::uint64_t>(GetObjectSaveID(objectsAwaitingReset[i].get())) == BSStorageDefs::ErrorCode::kSuccess;
+			}
+		}
+
+		// Section 8: queued unbinds, always runs the lock, the write only while everything succeeded
+		{
+			BSSpinLockGuard guard(queuedUnbindLock);
+			if (ok) {
+				ok = WriteQueuedUnbinds(a_wrapper);
+			}
+		}
+
+		return ok;
 	}
 
 	bool VirtualMachine::LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid)
@@ -1802,10 +1887,8 @@ namespace Source::BSScript::Internal
 
 	void VirtualMachine::MarkSaveInvalid(BSStorage* a_storage)
 	{
-		static const auto original = reinterpret_cast<void (*)(IVMSaveLoadInterface*, BSStorage*)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[3]);
-
-		original(static_cast<IVMSaveLoadInterface*>(this), a_storage);
+		// A save version of 0xFFFF is what a load takes as an invalid save. The result of the write is not checked, like the original
+		a_storage->WriteValue<std::uint16_t>(0xFFFF);
 	}
 
 	std::uint16_t VirtualMachine::GetSaveGameVersion()
@@ -1815,10 +1898,12 @@ namespace Source::BSScript::Internal
 
 	void VirtualMachine::CleanupSave()
 	{
-		static const auto original = reinterpret_cast<void (*)(IVMSaveLoadInterface*)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[5]);
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
-		original(static_cast<IVMSaveLoadInterface*>(this));
+		scriptCount = 0;
+		arrayCount = 0;
+		Storage::As<Storage::BSScript::WritableStringTable>(writableStringTable).Clear();
+		Storage::As<Storage::BSScript::WritableTypeTable>(writeableTypeTable).Clear();
 	}
 
 	// TODO: Maybe named CleanupLoad?
@@ -3037,5 +3122,351 @@ namespace Source::BSScript::Internal
 		}
 
 		return false;
+	}
+
+	void VirtualMachine::PrepareSaveTables()
+	{
+		scriptCount = 0;
+		arrayCount = 0;
+		auto& stringTable = Storage::As<Storage::BSScript::WritableStringTable>(writableStringTable);
+		auto& typeTable = Storage::As<Storage::BSScript::WritableTypeTable>(writeableTypeTable);
+
+		stringTable.Clear();
+		typeTable.Clear();
+
+		stringTable.RegisterString(BSFixedString(""));
+
+		{
+			BSSpinLockGuard guard(typeInfoLock);
+			typeTable.GetOrCreate()->reserve(objectTypeMap.size());
+		}
+
+		const auto registerObject = [&](Object* a_object) {
+			Storage::As<Storage::BSScript::Object>(*a_object).RegisterStrings(writableStringTable, writeableTypeTable);
+		};
+
+		const auto registerFuncQuery = [&](const BSTSmartPointer<IFuncCallQuery>& a_query) {
+			if (a_query) {
+				Storage::As<Storage::BSScript::Internal::IFuncCallQuery>(*a_query).RegisterStrings(writableStringTable);
+			}
+		};
+
+		// Guards release in reverse: running stacks, then attached scripts
+		{
+			BSSpinLockGuard attachedGuard(attachedScriptsLock);
+			BSSpinLockGuard runningGuard(runningStacksLock);
+
+			// One count per attached script element, null ones included
+			std::uint32_t attachedScriptCount = 0;
+			for (auto& entry : attachedScripts) {
+				for (auto& script : entry.second) {
+					++attachedScriptCount;
+					if (auto* object = script.get()) {  // get() strips the DiskLoaded flag
+						registerObject(object);
+					}
+				}
+			}
+
+			for (auto& object : objectsAwaitingCleanup) {
+				if (object) {
+					registerObject(object.get());
+				}
+			}
+
+			for (auto& [stackID, stack] : allRunningStacks) {
+				if (stack) {
+					Storage::As<Storage::BSScript::Stack>(*stack).RegisterStrings(writableStringTable, errorLogger);
+				}
+			}
+
+			scriptCount = attachedScriptCount;
+		}
+
+		{
+			BSSpinLockGuard arraysGuard(arraysLock);
+			ProcessArrayCleanup(0.0f);  // Budget 0 is a full lap
+
+			std::uint32_t count = 0;  // Null slots are counted
+			for (auto& array : arrays) {
+				++count;
+				if (array) {
+					Storage::As<Storage::BSScript::Array>(*array).RegisterStrings(writableStringTable);
+				}
+			}
+			arrayCount = count;
+		}
+
+		{
+			BSSpinLockGuard funcGuard(funcQueueLock);
+
+			// Every queued message, no type filter. The queue's own lock is held for the list and released before the overflow array, like the original
+			for (auto& message : funcMsgQueue.Locked()) {
+				registerFuncQuery(message.funcQuery);
+			}
+			for (auto& message : overflowFuncMsgs) {
+				registerFuncQuery(message.funcQuery);
+			}
+		}
+
+		{
+			BSSpinLockGuard suspendGuard(suspendQueueLock);
+
+			// Suspend queue first, then resume
+			for (auto& suspended : stacksToSuspend->Locked()) {
+				registerFuncQuery(suspended.funcCallQuery);
+			}
+			for (auto& suspended : *stacksToSuspendOverflow) {
+				registerFuncQuery(suspended.funcCallQuery);
+			}
+			for (auto& suspended : stacksToResume->Locked()) {
+				registerFuncQuery(suspended.funcCallQuery);
+			}
+			for (auto& suspended : *stacksToResumeOverflow) {
+				registerFuncQuery(suspended.funcCallQuery);
+			}
+		}
+	}
+
+	Storage::SaveContext VirtualMachine::MakeSaveContext(SaveStorageWrapper* a_wrapper)
+	{
+		return { a_wrapper, &writableStringTable, static_cast<IVMSaveLoadInterface*>(this), errorLogger, handlePolicy };
+	}
+
+	// ------------------------------- Save: section 3 -------------------------------
+	// See `Storage` for the items
+	bool VirtualMachine::WriteObjectTable(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle)
+	{
+		const auto fail = [this] {
+			FormatAndPostMessage("Unable to write object table to save game", Severity::kError);
+			return false;
+		};
+
+		if (a_wrapper->WriteValue(scriptCount) != BSStorageDefs::ErrorCode::kSuccess) {
+			return fail();
+		}
+
+		const auto context = MakeSaveContext(a_wrapper);
+
+		// The scripts of every handle, a handle's entry stops at its first failure
+		bool ok = true;
+		for (auto& [handle, scripts] : attachedScripts) {
+			bool entryOk = true;
+			for (auto& script : scripts) {
+				if (!Storage::As<Storage::BSScript::Internal::AttachedScript>(script).Write(context, a_handle, handle)) {
+					entryOk = false;
+					break;
+				}
+			}
+
+			ok = ok && entryOk;
+			if (!ok) {
+				break;
+			}
+		}
+		if (!ok) {
+			return fail();
+		}
+
+		// Then the detached objects
+		if (a_wrapper->WriteValue<std::uint32_t>(objectsAwaitingCleanup.size()) != BSStorageDefs::ErrorCode::kSuccess) {
+			return fail();
+		}
+		for (auto& object : objectsAwaitingCleanup) {
+			if (!Storage::BSScript::Object::WriteDetached(context, object.get())) {
+				return fail();
+			}
+		}
+		return true;
+	}
+
+	bool VirtualMachine::WriteArrayTable(SaveStorageWrapper* a_wrapper)
+	{
+		const auto fail = [this] {
+			FormatAndPostMessage("Unable to write array table to save game", Severity::kError);
+			return false;
+		};
+
+		if (a_wrapper->WriteValue(arrayCount) != BSStorageDefs::ErrorCode::kSuccess) {
+			return fail();
+		}
+
+		const auto context = MakeSaveContext(a_wrapper);
+		for (auto& array : arrays) {
+			if (!Storage::BSScript::Array::WriteInfo(context, array.get())) {
+				return fail();
+			}
+		}
+		return true;
+	}
+
+	bool VirtualMachine::WriteStackTable(SaveStorageWrapper* a_wrapper)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		const auto fail = [this] {
+			FormatAndPostMessage("Unable to write stack table to save game", Severity::kError);
+			return false;
+		};
+
+		if (a_wrapper->WriteValue(nextStackID) != ErrorCode::kSuccess ||
+			a_wrapper->WriteValue<std::uint32_t>(allRunningStacks.size()) != ErrorCode::kSuccess) {
+			return fail();
+		}
+
+		const auto context = MakeSaveContext(a_wrapper);
+		for (const auto& [stackID, stack] : allRunningStacks) {
+			if (!Storage::BSScript::Stack::WriteTableEntry(context, stackID, IsWaitingOnLatent(stackID))) {
+				return fail();  // The entry posted its own message first, like the original
+			}
+		}
+		return true;
+	}
+
+	bool VirtualMachine::WriteObjects(SaveStorageWrapper* a_wrapper)
+	{
+		const auto fail = [this] {
+			FormatAndPostMessage("Unable to write objects to save game", Severity::kError);
+			return false;
+		};
+
+		const auto context = MakeSaveContext(a_wrapper);
+
+		// Every attached script, a handle's entry stops at its first failure
+		bool ok = true;
+		for (auto& [handle, scripts] : attachedScripts) {
+			bool entryOk = true;
+			for (auto& script : scripts) {
+				if (!Storage::BSScript::Object::Write(context, handle, script.get())) {
+					entryOk = false;
+					break;
+				}
+			}
+
+			ok = ok && entryOk;
+			if (!ok) {
+				break;
+			}
+		}
+		if (!ok) {
+			return fail();
+		}
+
+		// Then every detached object, which belongs to no handle
+		const auto emptyHandle = handlePolicy->EmptyHandle();
+		for (auto& object : objectsAwaitingCleanup) {
+			if (!Storage::BSScript::Object::Write(context, emptyHandle, object.get())) {
+				return fail();
+			}
+		}
+		return true;
+	}
+
+	bool VirtualMachine::WriteArrays(SaveStorageWrapper* a_wrapper)
+	{
+		const auto context = MakeSaveContext(a_wrapper);
+		for (auto& array : arrays) {
+			if (!Storage::BSScript::Array::Write(context, array.get())) {
+				FormatAndPostMessage("Unable to write arrays to save game", Severity::kError);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool VirtualMachine::WriteStacks(SaveStorageWrapper* a_wrapper)
+	{
+		const auto context = MakeSaveContext(a_wrapper);
+		for (auto& [stackID, stack] : allRunningStacks) {
+			if (!Storage::BSScript::Stack::Write(context, stackID, stack.get(), stackCallbackSaveInterface)) {
+				FormatAndPostMessage("Unable to write stacks to save game", Severity::kError);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// ------------------------------- Save: sections 4 and 5 -------------------------------
+	// See `Storage` for the items
+	bool VirtualMachine::WriteFunctionMessages(SaveStorageWrapper* a_wrapper)
+	{
+		if (a_wrapper->WriteValue(uiWaitingFunctionMessages) != BSStorageDefs::ErrorCode::kSuccess) {
+			return false;  // No message, like the original
+		}
+
+		const auto context = MakeSaveContext(a_wrapper);
+
+		// The queued messages (the queue's own lock is held for the list and released before the overflow array), stopping at the first failure
+		bool ok = true;
+		for (auto& message : funcMsgQueue.Locked()) {
+			ok = Storage::As<Storage::BSScript::Internal::FunctionMessage>(message).Write(context);
+			if (!ok) {
+				break;
+			}
+		}
+		for (auto& message : overflowFuncMsgs) {
+			if (!ok) {
+				break;
+			}
+			ok = Storage::As<Storage::BSScript::Internal::FunctionMessage>(message).Write(context);
+		}
+
+		if (!ok) {
+			FormatAndPostMessage("Failed to write function call/return message to save game", Severity::kError);
+		}
+		return ok;
+	}
+
+	bool VirtualMachine::WriteSuspendedStacks(SaveStorageWrapper* a_wrapper)
+	{
+		const auto context = MakeSaveContext(a_wrapper);
+
+		// Both lists have the same shape: a u32 count (queue entries and overflow), the queue's entries (under its own lock), then the overflow entries
+		const auto writeList = [&](auto& a_queue, BSTArray<SuspendedStack>& a_overflow) {
+			if (a_wrapper->WriteValue<std::uint32_t>(a_queue.size() + a_overflow.size()) != BSStorageDefs::ErrorCode::kSuccess) {
+				return false;
+			}
+
+			for (auto& entry : a_queue.Locked()) {
+				if (!Storage::As<Storage::BSScript::Internal::SuspendedStack>(entry).Write(context)) {
+					return false;
+				}
+			}
+			for (auto& entry : a_overflow) {
+				if (!Storage::As<Storage::BSScript::Internal::SuspendedStack>(entry).Write(context)) {
+					return false;
+				}
+			}
+			return true;
+		};
+
+		// The stacks waiting to be suspended first, then the ones waiting to be resumed
+		const bool ok = writeList(*stacksToSuspend, *stacksToSuspendOverflow) &&
+		                writeList(*stacksToResume, *stacksToResumeOverflow);
+		if (!ok) {
+			FormatAndPostMessage("Failed to write suspended stack to save game", Severity::kError);
+		}
+		return ok;
+	}
+
+	// ------------------------------- Save: section 8 -------------------------------
+	// See `Storage` for the items
+	bool VirtualMachine::WriteQueuedUnbinds(SaveStorageWrapper* a_wrapper)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		const auto context = MakeSaveContext(a_wrapper);
+
+		bool ok = a_wrapper->WriteValue<std::uint32_t>(queuedUnbinds.size()) == ErrorCode::kSuccess;
+		for (auto& unbind : queuedUnbinds) {
+			if (!ok) {
+				break;
+			}
+			ok = Storage::BSScript::Object::WriteQueuedUnbind(context, unbind.obj.get(), unbind.refCount);
+		}
+
+		if (!ok) {
+			FormatAndPostMessage("Failed to write queued unbind array to save game", Severity::kError);
+		}
+		return ok;
 	}
 }
