@@ -249,15 +249,16 @@ namespace
 		}
 
 		// Re-check the live scripts. If the theory is true, it could be changed by the copy erasing
-		it = a_attachedScripts.find(a_handle);  // the release may have changed the map
-		if (it == a_attachedScripts.end()) return;
+		// A new iterator: the release may have changed the map, and a BSTHashMap iterator asserts that its end stays the same
+		const auto liveIt = a_attachedScripts.find(a_handle);
+		if (liveIt == a_attachedScripts.end()) return;
 
 		if (!a_onlyDiskLoaded) {
 			// Pinned released everything already, no need to loop
-			a_attachedScripts.erase(it); return;
+			a_attachedScripts.erase(liveIt); return;
 		}
 
-		auto& live = it->second;
+		auto& live = liveIt->second;
 		for (const auto& released : pinnedScripts) {
 			if (!released.DiskLoaded()) continue;
 
@@ -268,7 +269,7 @@ namespace
 				}
 			}
 		}
-		if (live.empty()) a_attachedScripts.erase(it);
+		if (live.empty()) a_attachedScripts.erase(liveIt);
 	}
 }
 
@@ -1390,15 +1391,16 @@ namespace Source::BSScript::Internal
 
 		const auto stack = it->second;
 
-		it = waitingLatentReturns.find(a_stackID);
-		if (it == waitingLatentReturns.end()) {
+		// A new iterator, not a reassignment of `it`: the BSTHashMap iterators assert that they stay in one map
+		const auto waitingIt = waitingLatentReturns.find(a_stackID);
+		if (waitingIt == waitingLatentReturns.end()) {
 			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 			FormatAndPostError(errorLogger, stack.get(), Severity::kError, "Received a latent return for stack %d, but stack is not waiting on a latent - ignoring.", a_stackID);
 			return;
 		}
 
-		auto waitingStack = it->second;
-		waitingLatentReturns.erase(it);
+		auto waitingStack = waitingIt->second;
+		waitingLatentReturns.erase(waitingIt);
 
 		const auto topFrame = stack->top;
 		const auto previousFrame = topFrame->previousFrame;
@@ -1545,15 +1547,12 @@ namespace Source::BSScript::Internal
 			}
 		}
 
-		// Second, get or create the new VMHandle script array
-		it = attachedScripts.find(a_handle);
-		if (it == attachedScripts.end()) {
-			auto newScripts = BSTSmallSharedArray<AttachedScript>();
-			it = attachedScripts.emplace(a_handle, newScripts).first;
-		}
+		// Second, get or create the new VMHandle script array. Not a reassignment of `it`: the emplace can rehash, and a BSTHashMap iterator asserts that its end stays the same
+		const auto existingIt = attachedScripts.find(a_handle);
+		const auto handleIt = existingIt != attachedScripts.end() ? existingIt : attachedScripts.emplace(a_handle, BSTSmallSharedArray<AttachedScript>()).first;
 
 		// Third, push the new object and move handles
-		auto& handleScripts = it->second;
+		auto& handleScripts = handleIt->second;
 
 		const auto newScript = AttachedScript(a_objPtr, a_diskLoaded);
 		handleScripts.push_back(newScript);
