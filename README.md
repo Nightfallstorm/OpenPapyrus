@@ -56,7 +56,7 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     [engine README](src/engine/README.md#event-based-stack-suspension).
 - **Aborted calls no longer end the caller.** In vanilla, when a script's call fails (a missing function, for example) while another
     stack holds the lock of the script's object, the queued return can pop the caller's frame instead, and the rest of the calling
-    function silently never runs. The engine keeps the two cases apart and the caller continues. See the
+    function silently never runs. The engine parks blocked returns and preserves the caller frame on an aborted call. See the
     [engine README](src/engine/README.md#aborted-calls-on-a-worker).
 - **Update window.** In vanilla, a script that calls a native which cannot run on a tasklet worker (most gameplay natives, such
     as `Game.GetPlayer` or `ObjectReference.GetItemCount`) is parked and gets one such call per `Update`, about one per frame.
