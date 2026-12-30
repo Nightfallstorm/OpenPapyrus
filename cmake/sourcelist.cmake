@@ -10,6 +10,20 @@ set(sources ${sources}
 	src/engine/Compatibility/CompatibilityHelper.cpp
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.cpp
 	src/engine/Stack/Suspension/SuspendedStackManager.cpp
+	src/engine/Storage/BSScript/Array.cpp
+	src/engine/Storage/BSScript/ByteCode/Argument.cpp
+	src/engine/Storage/BSScript/Internal/AttachedScript.cpp
+	src/engine/Storage/BSScript/Internal/FunctionMessage.cpp
+	src/engine/Storage/BSScript/Internal/IFuncCallQuery.cpp
+	src/engine/Storage/BSScript/Internal/SuspendedStack.cpp
+	src/engine/Storage/BSScript/Object.cpp
+	src/engine/Storage/BSScript/Stack.cpp
+	src/engine/Storage/BSScript/StackFrame.cpp
+	src/engine/Storage/BSScript/UnlinkedTypes/Function.cpp
+	src/engine/Storage/BSScript/Variable.cpp
+	src/engine/Storage/BSScript/WritableStringTable.cpp
+	src/engine/Storage/BSScript/WritableTypeTable.cpp
+	src/engine/Storage/Storage.cpp
 	src/engine/Tasklet/TaskletManager.cpp
 	src/engine/Tasklet/WorkerNatives.cpp
 	src/engine/VM/OpenVM.cpp
@@ -23,5 +37,19 @@ set(sources ${sources}
 	src/reference/BSScript/Internal/VirtualMachine.cpp
 	src/reference/BSScript/LinkerProcessor.cpp
 	src/reference/BSScript/Util.cpp
+	src/reference/Storage/BSScript/Array.cpp
+	src/reference/Storage/BSScript/ByteCode/Argument.cpp
+	src/reference/Storage/BSScript/Internal/AttachedScript.cpp
+	src/reference/Storage/BSScript/Internal/FunctionMessage.cpp
+	src/reference/Storage/BSScript/Internal/IFuncCallQuery.cpp
+	src/reference/Storage/BSScript/Internal/SuspendedStack.cpp
+	src/reference/Storage/BSScript/Object.cpp
+	src/reference/Storage/BSScript/Stack.cpp
+	src/reference/Storage/BSScript/StackFrame.cpp
+	src/reference/Storage/BSScript/UnlinkedTypes/Function.cpp
+	src/reference/Storage/BSScript/Variable.cpp
+	src/reference/Storage/BSScript/WritableStringTable.cpp
+	src/reference/Storage/BSScript/WritableTypeTable.cpp
+	src/reference/Storage/Storage.cpp
 	src/script/native/Papyrus.cpp
 )

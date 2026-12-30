@@ -271,7 +271,7 @@ namespace Engine::BSScript::Internal
 
 		// DIVERGENCE: Stack creation is publicly accessible for Papyrus API
 		void CreateStack(Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack);  // 0x12641F0
-		void CleanupStack(const BSTSmartPointer<Stack>& a_stack);  // 0x12646F0
+		void CleanupStack(const BSTSmartPointer<Stack>& a_stack);                                                                                  // 0x12646F0
 
 	private:
 		void ProcessResetQueue(float a_budget);  // 0x1262BD0
@@ -300,8 +300,6 @@ namespace Engine::BSScript::Internal
 
 		void CreateStackImpl(VMStackID a_stackID, Stack::StackType a_type, BSTSmartPointer<IStackCallbackFunctor>& a_callbackFunctor, BSTSmartPointer<Stack>& a_outStack);  // 0x12643D0
 
-
-
 		void DispatchObjectInit(const BSTSmartPointer<Object>& a_object);  // 0x12648F0
 
 		bool CreateArrayNoLock(TypeInfo a_elementType, uint32_t a_size, BSTSmartPointer<Array>& a_outArray);  // 0x1264EB0
@@ -317,13 +315,25 @@ namespace Engine::BSScript::Internal
 		// TODO: Integrate into CLIB
 		static bool GetMemberMethod(const BSTSmartPointer<ObjectTypeInfo>& a_objectType, const BSFixedString& a_fnName, const BSFixedString& a_stateName, BSTSmartPointer<ObjectTypeInfo>& a_outType, BSTSmartPointer<IFunction>& a_outFunc);  // address unknown
 
+		void PrepareSaveTables();  // 0x12658D0
+
+		bool WriteObjectTable(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle);
+		bool WriteArrayTable(SaveStorageWrapper* a_wrapper);
+		bool WriteStackTable(SaveStorageWrapper* a_wrapper);
+		bool WriteObjects(SaveStorageWrapper* a_wrapper);
+		bool WriteArrays(SaveStorageWrapper* a_wrapper);
+		bool WriteStacks(SaveStorageWrapper* a_wrapper);
+		bool WriteFunctionMessages(SaveStorageWrapper* a_wrapper);
+		bool WriteSuspendedStacks(SaveStorageWrapper* a_wrapper);
+		bool WriteQueuedUnbinds(SaveStorageWrapper* a_wrapper);
+
 		// Members
 		BSTSmartPointer<VMInterface> vmInterface;
-		TaskletManager        taskletManager;
-		SuspendedStackManager suspendedStackManager;
+		TaskletManager               taskletManager;
+		SuspendedStackManager        suspendedStackManager;
 		// DIVERGENCE: Update window state, see TaskletUpdateWindow.h
 		std::atomic<UpdateWindow::Request*> updateRequests{ UpdateWindow::Closed() };  // Head of the pushed requests (LIFO), or Closed()
-		CompatibilityHelper compatibilityHelper{};
+		CompatibilityHelper                 compatibilityHelper{};
 	};
 }
 

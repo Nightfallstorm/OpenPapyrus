@@ -1,5 +1,16 @@
 #include "OpenVM.h"
 
+#include "../Storage/Storage.h"
+#include "engine/Storage/BSScript/Array.h"
+#include "engine/Storage/BSScript/Internal/AttachedScript.h"
+#include "engine/Storage/BSScript/Internal/FunctionMessage.h"
+#include "engine/Storage/BSScript/Internal/IFuncCallQuery.h"
+#include "engine/Storage/BSScript/Internal/SuspendedStack.h"
+#include "engine/Storage/BSScript/Object.h"
+#include "engine/Storage/BSScript/Stack.h"
+#include "engine/Storage/BSScript/WritableStringTable.h"
+#include "engine/Storage/BSScript/WritableTypeTable.h"
+
 #include <utility>
 
 #include "../BSScript/Internal/RawFuncCallQuery.h"
@@ -288,16 +299,19 @@ namespace
 
 		// Re-check the live scripts. If the theory is true, it could be changed by the copy erasing
 		it = a_attachedScripts.find(a_handle);  // the release may have changed the map
-		if (it == a_attachedScripts.end()) return;
+		if (it == a_attachedScripts.end())
+			return;
 
 		if (!a_onlyDiskLoaded) {
 			// Pinned released everything already, no need to loop
-			a_attachedScripts.erase(it); return;
+			a_attachedScripts.erase(it);
+			return;
 		}
 
 		auto& live = it->second;
 		for (const auto& released : pinnedScripts) {
-			if (!released.DiskLoaded()) continue;
+			if (!released.DiskLoaded())
+				continue;
 
 			for (auto& entry : live) {
 				if (entry.get() == released.get()) {
@@ -306,7 +320,8 @@ namespace
 				}
 			}
 		}
-		if (live.empty()) a_attachedScripts.erase(it);
+		if (live.empty())
+			a_attachedScripts.erase(it);
 	}
 }
 
@@ -495,7 +510,6 @@ namespace Engine::BSScript::Internal
 
 		StatsEvent event{};
 
-
 		// DIVERGENCE: For compatibility, a helper is added that slows specific functions that are known to mistime when ran back-to-back
 		// The long term direction is to patch the individual functions to play nice with the speedups so scripts still have the expected end state
 		// See the `Compatibility` README
@@ -520,7 +534,6 @@ namespace Engine::BSScript::Internal
 
 					vmInterface->freezeState = VMInterface::FreezeState::kNotFrozen;
 				}
-
 
 				// DIVERGENCE: Update window. Opens before any process loop runs, tasklet workers can hand natives over from here on. The message queue runs last
 				// and its tail serves them (see ProcessUpdateWindow). Nothing else waits on the workers, so the loops in between simply leave hand-overs pending
@@ -1829,16 +1842,94 @@ namespace Engine::BSScript::Internal
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// SaveGame normally runs after all stacks are frozen, which effectively halts tasklet execution in both engines.
 		// This guard is more of a fail-safe just in case
-		TaskletExecutionGuard guard(taskletManager);
+		TaskletExecutionGuard taskletGuard(taskletManager);
 		PrepareForSave();
 
-		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
-		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
-		// The full save/load logic (mostly AI generated) is in commit 1c440093af4d5f9a18b0e997b4870c9def03157c
-		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, SaveStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[1]);
+		const auto errorLogger = vmInterface->errorLogger;
 
-		return original(static_cast<IVMSaveLoadInterface*>(vmInterface.get()), a_wrapper, a_handle, a_bForceResetState);
+		constexpr std::uint16_t kSaveVersion = 6;
+
+		// Section 0: header, the original's inlined `Write<u16>` (byte swap, virtual `Write` or the write buffer), which `BSStorage::WriteValue` replicates
+		if (a_wrapper->WriteValue(kSaveVersion) != BSStorageDefs::ErrorCode::kSuccess) {
+			return false;
+		}
+
+		// Section 1: (re)build the writable tables if needed
+		if (a_bForceResetState || vmInterface->scriptCount == 0 || vmInterface->arrayCount == 0 ||
+			vmInterface->writableStringTable.stringArray == nullptr || vmInterface->writableStringTable.stringArray->count == 0 ||
+			vmInterface->writeableTypeTable.typeTable == nullptr || vmInterface->writeableTypeTable.typeTable->empty()) {
+			PrepareSaveTables();
+		}
+
+		// Section 2: string + type tables
+		bool ok = Storage::As<Storage::BSScript::WritableStringTable>(vmInterface->writableStringTable).Write(a_wrapper);
+		if (ok) {
+			if (!Storage::As<Storage::BSScript::WritableTypeTable>(vmInterface->writeableTypeTable).Write(vmInterface->writableStringTable, a_wrapper)) {
+				ok = false;
+				errorLogger->PostErrorImpl("Failed to write type table for internal VM save data", Severity::kError);
+			}
+		} else {
+			errorLogger->PostErrorImpl("Failed to write string table for internal VM save data", Severity::kError);
+		}
+
+		// Section 3: attached scripts, running stacks, arrays (guards release in reverse: arrays, running, attached)
+		{
+			BSSpinLockGuard attachedGuard(vmInterface->attachedScriptsLock);
+			BSSpinLockGuard runningGuard(vmInterface->runningStacksLock);
+			BSSpinLockGuard arraysGuard(vmInterface->arraysLock);
+
+			ok = ok &&
+			     WriteObjectTable(a_wrapper, a_handle) &&
+			     WriteArrayTable(a_wrapper) &&
+			     WriteStackTable(a_wrapper) &&
+			     WriteObjects(a_wrapper) &&
+			     WriteArrays(a_wrapper) &&
+			     WriteStacks(a_wrapper);
+		}
+
+		// Section 4: function message queue
+		{
+			BSSpinLockGuard guard(vmInterface->funcQueueLock);
+			ok = ok && WriteFunctionMessages(a_wrapper);
+		}
+
+		// Section 5: suspended stacks
+		{
+			BSSpinLockGuard guard(vmInterface->suspendQueueLock);
+			ok = ok && WriteSuspendedStacks(a_wrapper);
+		}
+
+		// Section 6: frozen stacks. The original writes the count and then only the head stack's ID (no loop seen in the decompiled code)
+		{
+			BSSpinLockGuard guard(vmInterface->frozenStacksLock);
+			if (ok) {
+				ok = a_wrapper->WriteValue<std::uint32_t>(vmInterface->frozenStacksCount) == BSStorageDefs::ErrorCode::kSuccess;
+				if (ok && vmInterface->frozenStacksCount > 0) {
+					ok = a_wrapper->WriteValue<std::uint32_t>(vmInterface->frozenStacks->stackID) == BSStorageDefs::ErrorCode::kSuccess;
+				}
+			}
+		}
+
+		// Section 7: objects awaiting reset, as a count and then each object's save ID
+		{
+			BSSpinLockGuard guard(vmInterface->objectResetLock);
+			if (ok) {
+				ok = a_wrapper->WriteValue<std::uint32_t>(vmInterface->objectsAwaitingReset.size()) == BSStorageDefs::ErrorCode::kSuccess;
+			}
+			for (std::uint32_t i = 0; ok && i < vmInterface->objectsAwaitingReset.size(); ++i) {
+				ok = a_wrapper->WriteValue<std::uint64_t>(GetObjectSaveID(vmInterface->objectsAwaitingReset[i].get())) == BSStorageDefs::ErrorCode::kSuccess;
+			}
+		}
+
+		// Section 8: queued unbinds, always runs the lock, the write only while everything succeeded
+		{
+			BSSpinLockGuard guard(vmInterface->queuedUnbindLock);
+			if (ok) {
+				ok = WriteQueuedUnbinds(a_wrapper);
+			}
+		}
+
+		return ok;
 	}
 
 	bool OpenVM::LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid)
@@ -1859,10 +1950,8 @@ namespace Engine::BSScript::Internal
 
 	void OpenVM::MarkSaveInvalid(BSStorage* a_storage)
 	{
-		static const auto original = reinterpret_cast<void (*)(IVMSaveLoadInterface*, BSStorage*)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[3]);
-
-		original(static_cast<IVMSaveLoadInterface*>(vmInterface.get()), a_storage);
+		// A save version of 0xFFFF is what a load takes as an invalid save. The result of the write is not checked, like the original
+		a_storage->WriteValue<std::uint16_t>(0xFFFF);
 	}
 
 	std::uint16_t OpenVM::GetSaveGameVersion()
@@ -1872,10 +1961,12 @@ namespace Engine::BSScript::Internal
 
 	void OpenVM::CleanupSave()
 	{
-		static const auto original = reinterpret_cast<void (*)(IVMSaveLoadInterface*)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[5]);
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
 
-		original(static_cast<IVMSaveLoadInterface*>(vmInterface.get()));
+		vmInterface->scriptCount = 0;
+		vmInterface->arrayCount = 0;
+		Storage::As<Storage::BSScript::WritableStringTable>(vmInterface->writableStringTable).Clear();
+		Storage::As<Storage::BSScript::WritableTypeTable>(vmInterface->writeableTypeTable).Clear();
 	}
 
 	// TODO: Maybe named CleanupLoad?
@@ -1952,7 +2043,7 @@ namespace Engine::BSScript::Internal
 		}
 
 		{
-			BSSpinLockGuard guard(vmInterface->attachedScriptsLock);
+			BSSpinLockGuard       guard(vmInterface->attachedScriptsLock);
 			std::vector<VMHandle> handles;
 			for (auto& [handle, _] : vmInterface->attachedScripts) {
 				handles.push_back(handle);
@@ -2468,7 +2559,7 @@ namespace Engine::BSScript::Internal
 		// Auto-property accessors report native but only copy a variable of the locked object, so they stay on the tasklet like vanilla
 		// DIVERGENCE: The few natives in `WorkerNatives` are known to be safe and stay on the worker
 		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets() &&
-			(!function->GetIsNative() || isAutoPropertyAccessor || WorkerNatives::CanRunOnWorker(function.get()));
+		                                          (!function->GetIsNative() || isAutoPropertyAccessor || WorkerNatives::CanRunOnWorker(function.get()));
 
 		// DIVERGENCE: Update window. While the window is open, a tasklet hands its non-tasklet native to the update thread instead of queueing it for the next Update.
 		// `a_callingFromTasklets` can also be true on the update thread (`PapyrusVM.ShallowClone`), which would then wait for itself, so check for a real worker
@@ -3483,5 +3574,354 @@ namespace Engine::BSScript::Internal
 		}
 
 		CloseUpdateWindow();
+	}
+
+	void OpenVM::PrepareSaveTables()
+	{
+		vmInterface->scriptCount = 0;
+		vmInterface->arrayCount = 0;
+		auto& stringTable = Storage::As<Storage::BSScript::WritableStringTable>(vmInterface->writableStringTable);
+		auto& typeTable = Storage::As<Storage::BSScript::WritableTypeTable>(vmInterface->writeableTypeTable);
+
+		stringTable.Clear();
+		typeTable.Clear();
+
+		stringTable.RegisterString(BSFixedString(""));
+
+		{
+			BSSpinLockGuard guard(vmInterface->typeInfoLock);
+			typeTable.GetOrCreate()->reserve(vmInterface->objectTypeMap.size());
+		}
+
+		const auto registerObject = [&](Object* a_object) {
+			Storage::As<Storage::BSScript::Object>(*a_object).RegisterStrings(vmInterface->writableStringTable, vmInterface->writeableTypeTable);
+		};
+
+		const auto registerFuncQuery = [&](const BSTSmartPointer<IFuncCallQuery>& a_query) {
+			if (a_query) {
+				Storage::As<Storage::BSScript::Internal::IFuncCallQuery>(*a_query).RegisterStrings(vmInterface->writableStringTable);
+			}
+		};
+
+		// Guards release in reverse: running stacks, then attached scripts
+		{
+			BSSpinLockGuard attachedGuard(vmInterface->attachedScriptsLock);
+			BSSpinLockGuard runningGuard(vmInterface->runningStacksLock);
+
+			// One count per attached script element, null ones included
+			std::uint32_t attachedScriptCount = 0;
+			for (auto& entry : vmInterface->attachedScripts) {
+				for (auto& script : entry.second) {
+					++attachedScriptCount;
+					if (auto* object = script.get()) {  // get() strips the DiskLoaded flag
+						registerObject(object);
+					}
+				}
+			}
+
+			for (auto& object : vmInterface->objectsAwaitingCleanup) {
+				if (object) {
+					registerObject(object.get());
+				}
+			}
+
+			for (auto& [stackID, stack] : vmInterface->allRunningStacks) {
+				if (stack) {
+					Storage::As<Storage::BSScript::Stack>(*stack).RegisterStrings(vmInterface->writableStringTable, vmInterface->errorLogger);
+				}
+			}
+
+			vmInterface->scriptCount = attachedScriptCount;
+		}
+
+		{
+			BSSpinLockGuard arraysGuard(vmInterface->arraysLock);
+			ProcessArrayCleanup(0.0f);  // Budget 0 is a full lap
+
+			std::uint32_t count = 0;  // Null slots are counted
+			for (auto& array : vmInterface->arrays) {
+				++count;
+				if (array) {
+					Storage::As<Storage::BSScript::Array>(*array).RegisterStrings(vmInterface->writableStringTable);
+				}
+			}
+			vmInterface->arrayCount = count;
+		}
+
+		{
+			BSSpinLockGuard funcGuard(vmInterface->funcQueueLock);
+
+			// Every queued message, no type filter. The queue's own lock is held for the list and released before the overflow array, like the original
+			for (auto& message : vmInterface->funcMsgQueue.Locked()) {
+				registerFuncQuery(message.funcQuery);
+			}
+			for (auto& message : vmInterface->overflowFuncMsgs) {
+				registerFuncQuery(message.funcQuery);
+			}
+		}
+
+		{
+			BSSpinLockGuard suspendGuard(vmInterface->suspendQueueLock);
+
+			// Suspend queue first, then resume
+			for (auto& suspended : vmInterface->stacksToSuspend->Locked()) {
+				registerFuncQuery(suspended.funcCallQuery);
+			}
+			for (auto& suspended : *vmInterface->stacksToSuspendOverflow) {
+				registerFuncQuery(suspended.funcCallQuery);
+			}
+			for (auto& suspended : vmInterface->stacksToResume->Locked()) {
+				registerFuncQuery(suspended.funcCallQuery);
+			}
+			for (auto& suspended : *vmInterface->stacksToResumeOverflow) {
+				registerFuncQuery(suspended.funcCallQuery);
+			}
+		}
+	}
+
+	// ------------------------------- Save: section 3 -------------------------------
+	namespace
+	{
+		Storage::SaveContext MakeSaveContext(VMInterface& a_vmInterface, SaveStorageWrapper* a_wrapper)
+		{
+			return { a_wrapper, &a_vmInterface.writableStringTable, static_cast<IVMSaveLoadInterface*>(&a_vmInterface), a_vmInterface.errorLogger, a_vmInterface.handlePolicy };
+		}
+	}
+
+	// See `Storage` for the items
+	bool OpenVM::WriteObjectTable(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle)
+	{
+		const auto fail = [this] {
+			FormatAndPostMessage("Unable to write object table to save game", Severity::kError);
+			return false;
+		};
+
+		if (a_wrapper->WriteValue(vmInterface->scriptCount) != BSStorageDefs::ErrorCode::kSuccess) {
+			return fail();
+		}
+
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+
+		// The scripts of every handle, a handle's entry stops at its first failure
+		bool ok = true;
+		for (auto& [handle, scripts] : vmInterface->attachedScripts) {
+			bool entryOk = true;
+			for (auto& script : scripts) {
+				if (!Storage::As<Storage::BSScript::Internal::AttachedScript>(script).Write(context, a_handle, handle)) {
+					entryOk = false;
+					break;
+				}
+			}
+
+			ok = ok && entryOk;
+			if (!ok) {
+				break;
+			}
+		}
+		if (!ok) {
+			return fail();
+		}
+
+		// Then the detached objects
+		if (a_wrapper->WriteValue<std::uint32_t>(vmInterface->objectsAwaitingCleanup.size()) != BSStorageDefs::ErrorCode::kSuccess) {
+			return fail();
+		}
+		for (auto& object : vmInterface->objectsAwaitingCleanup) {
+			if (!Storage::BSScript::Object::WriteDetached(context, object.get())) {
+				return fail();
+			}
+		}
+		return true;
+	}
+
+	bool OpenVM::WriteArrayTable(SaveStorageWrapper* a_wrapper)
+	{
+		const auto fail = [this] {
+			FormatAndPostMessage("Unable to write array table to save game", Severity::kError);
+			return false;
+		};
+
+		if (a_wrapper->WriteValue(vmInterface->arrayCount) != BSStorageDefs::ErrorCode::kSuccess) {
+			return fail();
+		}
+
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+		for (auto& array : vmInterface->arrays) {
+			if (!Storage::BSScript::Array::WriteInfo(context, array.get())) {
+				return fail();
+			}
+		}
+		return true;
+	}
+
+	bool OpenVM::WriteStackTable(SaveStorageWrapper* a_wrapper)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		const auto fail = [this] {
+			FormatAndPostMessage("Unable to write stack table to save game", Severity::kError);
+			return false;
+		};
+
+		if (a_wrapper->WriteValue(vmInterface->nextStackID) != ErrorCode::kSuccess ||
+			a_wrapper->WriteValue<std::uint32_t>(vmInterface->allRunningStacks.size()) != ErrorCode::kSuccess) {
+			return fail();
+		}
+
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+		for (const auto& [stackID, stack] : vmInterface->allRunningStacks) {
+			if (!Storage::BSScript::Stack::WriteTableEntry(context, stackID, IsWaitingOnLatent(stackID))) {
+				return fail();  // The entry posted its own message first, like the original
+			}
+		}
+		return true;
+	}
+
+	bool OpenVM::WriteObjects(SaveStorageWrapper* a_wrapper)
+	{
+		const auto fail = [this] {
+			FormatAndPostMessage("Unable to write objects to save game", Severity::kError);
+			return false;
+		};
+
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+
+		// Every attached script, a handle's entry stops at its first failure
+		bool ok = true;
+		for (auto& [handle, scripts] : vmInterface->attachedScripts) {
+			bool entryOk = true;
+			for (auto& script : scripts) {
+				if (!Storage::BSScript::Object::Write(context, handle, script.get())) {
+					entryOk = false;
+					break;
+				}
+			}
+
+			ok = ok && entryOk;
+			if (!ok) {
+				break;
+			}
+		}
+		if (!ok) {
+			return fail();
+		}
+
+		// Then every detached object, which belongs to no handle
+		const auto emptyHandle = vmInterface->handlePolicy->EmptyHandle();
+		for (auto& object : vmInterface->objectsAwaitingCleanup) {
+			if (!Storage::BSScript::Object::Write(context, emptyHandle, object.get())) {
+				return fail();
+			}
+		}
+		return true;
+	}
+
+	bool OpenVM::WriteArrays(SaveStorageWrapper* a_wrapper)
+	{
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+		for (auto& array : vmInterface->arrays) {
+			if (!Storage::BSScript::Array::Write(context, array.get())) {
+				FormatAndPostMessage("Unable to write arrays to save game", Severity::kError);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool OpenVM::WriteStacks(SaveStorageWrapper* a_wrapper)
+	{
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+		for (auto& [stackID, stack] : vmInterface->allRunningStacks) {
+			if (!Storage::BSScript::Stack::Write(context, stackID, stack.get(), vmInterface->stackCallbackSaveInterface)) {
+				FormatAndPostMessage("Unable to write stacks to save game", Severity::kError);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// ------------------------------- Save: sections 4 and 5 -------------------------------
+	// See `Storage` for the items
+	bool OpenVM::WriteFunctionMessages(SaveStorageWrapper* a_wrapper)
+	{
+		if (a_wrapper->WriteValue(vmInterface->uiWaitingFunctionMessages) != BSStorageDefs::ErrorCode::kSuccess) {
+			return false;  // No message, like the original
+		}
+
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+
+		// The queued messages (the queue's own lock is held for the list and released before the overflow array), stopping at the first failure
+		bool ok = true;
+		for (auto& message : vmInterface->funcMsgQueue.Locked()) {
+			ok = Storage::As<Storage::BSScript::Internal::FunctionMessage>(message).Write(context);
+			if (!ok) {
+				break;
+			}
+		}
+		for (auto& message : vmInterface->overflowFuncMsgs) {
+			if (!ok) {
+				break;
+			}
+			ok = Storage::As<Storage::BSScript::Internal::FunctionMessage>(message).Write(context);
+		}
+
+		if (!ok) {
+			FormatAndPostMessage("Failed to write function call/return message to save game", Severity::kError);
+		}
+		return ok;
+	}
+
+	bool OpenVM::WriteSuspendedStacks(SaveStorageWrapper* a_wrapper)
+	{
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+
+		// Both lists have the same shape: a u32 count (queue entries and overflow), the queue's entries (under its own lock), then the overflow entries
+		const auto writeList = [&](auto& a_queue, BSTArray<SuspendedStack>& a_overflow) {
+			if (a_wrapper->WriteValue<std::uint32_t>(a_queue.size() + a_overflow.size()) != BSStorageDefs::ErrorCode::kSuccess) {
+				return false;
+			}
+
+			for (auto& entry : a_queue.Locked()) {
+				if (!Storage::As<Storage::BSScript::Internal::SuspendedStack>(entry).Write(context)) {
+					return false;
+				}
+			}
+			for (auto& entry : a_overflow) {
+				if (!Storage::As<Storage::BSScript::Internal::SuspendedStack>(entry).Write(context)) {
+					return false;
+				}
+			}
+			return true;
+		};
+
+		// The stacks waiting to be suspended first, then the ones waiting to be resumed
+		const bool ok = writeList(*vmInterface->stacksToSuspend, *vmInterface->stacksToSuspendOverflow) &&
+		                writeList(*vmInterface->stacksToResume, *vmInterface->stacksToResumeOverflow);
+		if (!ok) {
+			FormatAndPostMessage("Failed to write suspended stack to save game", Severity::kError);
+		}
+		return ok;
+	}
+
+	// ------------------------------- Save: section 8 -------------------------------
+	// See `Storage` for the items
+	bool OpenVM::WriteQueuedUnbinds(SaveStorageWrapper* a_wrapper)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
+
+		bool ok = a_wrapper->WriteValue<std::uint32_t>(vmInterface->queuedUnbinds.size()) == ErrorCode::kSuccess;
+		for (auto& unbind : vmInterface->queuedUnbinds) {
+			if (!ok) {
+				break;
+			}
+			ok = Storage::BSScript::Object::WriteQueuedUnbind(context, unbind.obj.get(), unbind.refCount);
+		}
+
+		if (!ok) {
+			FormatAndPostMessage("Failed to write queued unbind array to save game", Severity::kError);
+		}
+		return ok;
 	}
 }
