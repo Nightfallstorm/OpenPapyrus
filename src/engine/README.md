@@ -49,7 +49,7 @@ is a pool of worker threads that run slices as soon as they are queued, independ
 
 - **Workers:** half the machine's hardware threads, between 1 and 6, at `THREAD_PRIORITY_BELOW_NORMAL`, so other game work
   takes precedence. The pool is created with the VM. The VM's destructor first runs `DropAllRunningData` (barrier, queue
-  emptied), and the workers are joined when `taskletManager` is destroyed: after `compatibilityHelper`, `updateRequests` and
+  emptied), and the workers are joined when `taskletManager` is destroyed: after `newStackCalls`, `compatibilityHelper`, `updateRequests` and
   `suspendedStackManager` (members go in reverse order), before the vanilla members.
 - **Fairness:** a slice that uses its whole instruction budget re-queues itself at the back of the queue.
 - **Execution barrier:** `TaskletManager::StopExecution` (usually through `TaskletExecutionGuard`) stops workers from
@@ -296,6 +296,39 @@ still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`Taskle
 worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
 `Update` is not running alongside them.
 
+### First native of a new stack
+
+Code: [`Stack/NewStackCallQueue`](Stack/NewStackCallQueue.h), with the `DIVERGENCE:` sites in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp)
+(`Update`, `QueueFunctionCall`, `PopNextFunctionMessage`, `AttemptFunctionCall`, `CreateStack`, `PrepareForSave`, `DropAllRunningData`).
+
+**Vanilla:** `Update` takes an event out of the message queue and only sets its script function up. The code runs in the tasklet jobs after `Update`, so
+the first native it queues runs in the next `Update` at the earliest. By then the game is done with the rest of the frame in which it sent the event.
+
+**Before:** the [update window](#update-window) let a worker start the function and hand its first native over in the same `Update`. When the game starts a
+dialogue, one function sends the begin event of the first line and queues the message that opens the Dialogue Menu, which is handled after `Update`. The first native of the
+fragment then ran before the menu was open, and what a script or plugin resets when the menu opens was lost ([#59](https://github.com/Nightfallstorm/OpenPapyrus/issues/59)).
+
+**Engine:** a stack is new when it was created since the last `Update` ended. A native its script calls is not handed over, it takes vanilla's way: the function
+message queue. Workers fill that queue while `Update` still empties it, so the calls of new stacks are kept apart and join it when the next `Update` starts.
+- **Only the start waits.** The waiting call is released when the next `Update` starts, and the stack is not new anymore by then. All later natives use the update window.
+- **What does not wait:** a native the game starts directly (no script frame), script functions, and natives that vanilla runs on tasklets. The last two do wait if they
+  have to be queued anyway, because their object is locked or not initialized. Vanilla queues them for the next `Update` as well.
+- **Bursts.** The waiting calls are served in order, before the rest of the message queue and within its budget. There is no limit per `Update` other than the budget.
+- **New stacks** are recognized by the range of stack IDs handed out since the last `Update` ended. A waiting call is released by the start of an `Update` and never by
+  its ID, so a stack from a save with an unusual ID cannot get stuck.
+- **Counts and saves.** The calls are counted as function messages (freeze check and statistics), and are moved to the vanilla queue before a save.
+
+**Limits:**
+- An event whose handler calls natives finishes up to one `Update` later than before.
+- What counts is when the stack was created, not when its script starts. A stack created before the last `Update` ended (sent during its update window, left over by the
+  budget, or parked on an object lock) does not wait again: its first native can run in the `Update` that starts it, where vanilla needs one more. The rest of the frame
+  in which the event was sent is over in these cases too.
+- The waiting calls go before messages that the budget left over from the last `Update`. Vanilla has one queue and serves those first.
+- Stacks restored by a load can count as new until the first `Update` after it has ended, and then wait once.
+- A clone from `PapyrusVM.ShallowClone` is a new stack too, so its first native waits as well.
+- A re-entrant `Update` during a freeze (the known case, see [Update window](#update-window)) does not touch this queue. One without a freeze would count as an `Update`
+  of its own and could release a first native while the outer one still runs.
+
 ### Compatibility helper
 
 Code: `Engine::CompatibilityHelper` in [`Compatibility/CompatibilityHelper.cpp`](Compatibility/CompatibilityHelper.cpp) (see its [README](Compatibility/README.md)). The
@@ -402,7 +435,8 @@ Besides those, the only exceptions are the natives listed in [`Tasklet/WorkerNat
 
 Any other native now only ever runs in a context vanilla already
 used for natives that are not tasklet-callable (the update thread, in update mode), so a plugin native that is safe in
-vanilla is not exposed to anything new. The tasklet-callable flag is no longer used for natives.
+vanilla is not exposed to anything new. The tasklet-callable flag no longer lets a native run on a worker (except the ones listed below). It still decides
+whether the [first native of a new stack](#first-native-of-a-new-stack) waits, and the compatibility helper never blocks a flagged native.
 
 **Why:** NiOverride (RaceMenu/skee) was the canary. In a Skyrim VR run, `NiOverride.UpdateNodeTransform` ran on a worker, 39
 seconds after the process started and while the update thread was running a burst of `Is3DLoaded` and `Actor.IsEquipped`

@@ -11,6 +11,7 @@ set(headers ${headers}
 	src/engine/BSScript/Util.h
 	src/engine/Compatibility/CompatibilityHelper.h
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.h
+	src/engine/Stack/NewStackCallQueue.h
 	src/engine/Stack/Suspension/SuspendedStackManager.h
 	src/engine/Stub.h
 	src/engine/TLSTaskFlagGuard.h

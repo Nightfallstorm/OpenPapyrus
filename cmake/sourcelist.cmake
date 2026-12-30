@@ -9,6 +9,7 @@ set(sources ${sources}
 	src/engine/BSScript/Util.cpp
 	src/engine/Compatibility/CompatibilityHelper.cpp
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.cpp
+	src/engine/Stack/NewStackCallQueue.cpp
 	src/engine/Stack/Suspension/SuspendedStackManager.cpp
 	src/engine/Tasklet/TaskletManager.cpp
 	src/engine/Tasklet/WorkerNatives.cpp
