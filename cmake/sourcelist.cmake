@@ -17,6 +17,8 @@ set(sources ${sources}
 	src/engine/Storage/BSScript/Internal/IFuncCallQuery.cpp
 	src/engine/Storage/BSScript/Internal/SuspendedStack.cpp
 	src/engine/Storage/BSScript/Object.cpp
+	src/engine/Storage/BSScript/ReadableStringTable.cpp
+	src/engine/Storage/BSScript/ReadableTypeTable.cpp
 	src/engine/Storage/BSScript/Stack.cpp
 	src/engine/Storage/BSScript/StackFrame.cpp
 	src/engine/Storage/BSScript/UnlinkedTypes/Function.cpp
@@ -44,6 +46,8 @@ set(sources ${sources}
 	src/reference/Storage/BSScript/Internal/IFuncCallQuery.cpp
 	src/reference/Storage/BSScript/Internal/SuspendedStack.cpp
 	src/reference/Storage/BSScript/Object.cpp
+	src/reference/Storage/BSScript/ReadableStringTable.cpp
+	src/reference/Storage/BSScript/ReadableTypeTable.cpp
 	src/reference/Storage/BSScript/Stack.cpp
 	src/reference/Storage/BSScript/StackFrame.cpp
 	src/reference/Storage/BSScript/UnlinkedTypes/Function.cpp

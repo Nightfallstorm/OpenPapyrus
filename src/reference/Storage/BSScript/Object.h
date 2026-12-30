@@ -20,6 +20,17 @@ namespace Source::Storage::BSScript
 		// Writes a queued unbind: the object's save ID and the number of references to release. One iteration of the original's loop
 		static bool WriteQueuedUnbind(const SaveContext& a_context, RE::BSScript::Object* a_object, std::uint32_t a_refCount);
 
+		// Reads an entry of the detached objects: the object's ID in the save and its script. Posts a message and returns false when it could not be read
+		[[nodiscard]] static bool ReadDetachedEntry(const LoadContext& a_context, RE::VMHandle& a_id, RE::BSFixedString& a_className);
+
+		// Reads a queued unbind: the object's ID in the save and the number of references to release
+		[[nodiscard]] static bool ReadQueuedUnbind(const LoadContext& a_context, RE::VMHandle& a_id, std::uint32_t& a_refCount);
+
+		// Reads the body of an object record written by `Write` (its ID is read before) into the object: flags, state, the properties left to initialize, the owning stack, then the
+		// member variables, each to the slot the type table maps it to. A null object reads the record and keeps nothing. `a_objectOk` is cleared by what leaves the object
+		// incomplete, `a_ownerStackID` is the ID of the stack that owns it (0 when none). False when the stream could not be read
+		[[nodiscard]] static bool Read(const LoadContext& a_context, RE::BSScript::Object* a_object, bool* a_objectOk, RE::VMStackID* a_ownerStackID);
+
 	private:
 		// Writes the body: flags, state name, remaining property count, the owning stack's ID (when it has one), then the member variables
 		bool WriteBody(const SaveContext& a_context);

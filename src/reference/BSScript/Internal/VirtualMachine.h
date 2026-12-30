@@ -10,6 +10,8 @@
 #include "reference/BSScript/LinkerProcessor.h"
 #include "reference/Storage/Storage.h"
 
+#include <unordered_set>
+
 namespace Source::BSScript::Internal
 {
 	using namespace RE;
@@ -305,6 +307,7 @@ namespace Source::BSScript::Internal
 		void PrepareSaveTables();  // 0x12658D0
 
 		Storage::SaveContext MakeSaveContext(SaveStorageWrapper* a_wrapper);
+		Storage::LoadContext MakeLoadContext(LoadStorageWrapper* a_wrapper);
 
 		bool WriteObjectTable(SaveStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle);
 		bool WriteArrayTable(SaveStorageWrapper* a_wrapper);
@@ -315,6 +318,20 @@ namespace Source::BSScript::Internal
 		bool WriteFunctionMessages(SaveStorageWrapper* a_wrapper);
 		bool WriteSuspendedStacks(SaveStorageWrapper* a_wrapper);
 		bool WriteQueuedUnbinds(SaveStorageWrapper* a_wrapper);
+
+		void DiscardRunningStack(const BSTSmartPointer<Stack>& a_stack);
+		bool CreateDetachedObject(const BSFixedString& a_className, BSTSmartPointer<Object>& a_objPtr);
+
+		bool ReadObjectTable(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, std::uint32_t* a_objectCount, bool* a_loadOk);
+		bool ReadArrayTable(LoadStorageWrapper* a_wrapper, std::uint32_t* a_arrayCount, bool* a_loadOk);
+		bool ReadStackTable(LoadStorageWrapper* a_wrapper, std::uint32_t* a_stackCount, bool* a_loadOk);
+		bool ReadObjects(LoadStorageWrapper* a_wrapper, std::uint32_t a_objectCount, bool* a_loadOk, std::unordered_set<VMStackID>& a_pendingResetOwners);
+		bool ReadArrays(LoadStorageWrapper* a_wrapper, std::uint32_t a_arrayCount, bool* a_loadOk);
+		bool ReadStacks(LoadStorageWrapper* a_wrapper, std::uint32_t a_stackCount, bool* a_loadOk);
+		bool ReadFunctionMessages(LoadStorageWrapper* a_wrapper, bool* a_loadOk);
+		bool ReadSuspendedStacks(LoadStorageWrapper* a_wrapper, BSTCommonStaticMessageQueue<SuspendedStack, 128>* a_queue, BSTArray<SuspendedStack>* a_overflow, bool* a_loadOk);
+		bool ReadQueuedUnbinds(LoadStorageWrapper* a_wrapper, bool* a_loadOk);
+		void SuspendPendingResetOwners(const std::unordered_set<VMStackID>& a_owners);
 
 		// Members
 		ErrorLogger*                                               errorLogger;                                        // 0080

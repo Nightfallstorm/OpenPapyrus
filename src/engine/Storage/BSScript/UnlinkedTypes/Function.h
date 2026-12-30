@@ -19,6 +19,10 @@ namespace Engine::Storage::BSScript::UnlinkedTypes
 		// Writes the description: return type, doc string, flags, parameters, locals and instructions
 		bool Write(const SaveContext& a_context) const;
 
+		// Reads a description written by `Write` into this function: return type, flags, parameters, locals and instructions (the doc string is read or skipped).
+		// `a_relPath` names the file in the messages
+		[[nodiscard]] bool Read(const LoadContext& a_context, bool a_readDocString, const char* a_relPath);
+
 	private:
 		// Fills `a_out` from a loaded function: its header, parameters, locals and the decompiled instruction stream
 		static void Build(RE::BSScript::UnlinkedTypes::Function& a_out, RE::BSTSmartPointer<RE::BSScript::IFunction>* a_function,

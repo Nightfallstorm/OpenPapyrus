@@ -1,8 +1,12 @@
 #include "StackFrame.h"
 
+#include "ReadableStringTable.h"
 #include "Variable.h"
 #include "WritableStringTable.h"
+#include "engine/BSScript/LinkerProcessor.h"
 #include "engine/Storage/BSScript/UnlinkedTypes/Function.h"
+#include "engine/TLSTaskFlagGuard.h"
+#include "engine/VM/OpenVM.h"
 
 namespace Engine::Storage::BSScript
 {
@@ -94,5 +98,333 @@ namespace Engine::Storage::BSScript
 			PostSaveMessage(a_context, message, RE::BSScript::ErrorLogger::Severity::kError);
 		}
 		return ok;
+	}
+
+	namespace
+	{
+		// Resolves the type names of a saved function through the VM instead of the linker
+		class VMTypeResolveFunctor final : public RE::BSScript::UnlinkedTypes::ConvertTypeFunctor
+		{
+		public:
+			explicit VMTypeResolveFunctor(Engine::BSScript::Internal::OpenVM* a_vm) :
+				vm(a_vm) {}
+
+			bool ConvertVariableType(RE::BSFixedString* a_typeAsString, RE::BSScript::TypeInfo& a_typeOut) override
+			{
+				using RawType = RE::BSScript::TypeInfo::RawType;
+
+				static const RE::BSFixedString kNone("NONE");
+				static const RE::BSFixedString kString("STRING");
+				static const RE::BSFixedString kInt("INT");
+				static const RE::BSFixedString kFloat("FLOAT");
+				static const RE::BSFixedString kBool("BOOL");
+
+				RE::BSFixedString baseName = *a_typeAsString;
+				bool              isArray = false;
+				const std::string_view text(a_typeAsString->c_str(), a_typeAsString->length());
+				if (text.ends_with("[]")) {
+					isArray = true;
+					baseName = RE::BSFixedString(std::string(text.substr(0, text.size() - 2)).c_str());
+				}
+
+				if (baseName == kNone) {
+					a_typeOut = RE::BSScript::TypeInfo();  // The array flag is ignored for NONE
+					return true;
+				}
+				if (baseName == kString) {
+					a_typeOut = RE::BSScript::TypeInfo(isArray ? RawType::kStringArray : RawType::kString);
+					return true;
+				}
+				if (baseName == kInt) {
+					a_typeOut = RE::BSScript::TypeInfo(isArray ? RawType::kIntArray : RawType::kInt);
+					return true;
+				}
+				if (baseName == kFloat) {
+					a_typeOut = RE::BSScript::TypeInfo(isArray ? RawType::kFloatArray : RawType::kFloat);
+					return true;
+				}
+				if (baseName == kBool) {
+					a_typeOut = RE::BSScript::TypeInfo(isArray ? RawType::kBoolArray : RawType::kBool);
+					return true;
+				}
+
+				RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typeInfo;
+				if (!vm->GetScriptObjectType1(baseName, typeInfo) || !typeInfo) {
+					a_typeOut = RE::BSScript::TypeInfo();
+					return false;
+				}
+
+				auto raw = static_cast<std::uintptr_t>(typeInfo->GetRawType());  // The type ID of a class is its pointer
+				if (isArray) {
+					raw |= 1;
+				}
+				a_typeOut = RE::BSScript::TypeInfo(static_cast<RawType>(raw));
+				return true;  // The VM's type map keeps the type alive after the local reference is dropped
+			}
+
+			Engine::BSScript::Internal::OpenVM* vm;
+		};
+
+		// The checksum of the packed instruction data (rounded up to whole 32 bit words), 0 for an empty stream
+		std::uint32_t GetInstructionStreamChecksum(const RE::BSScript::ByteCode::PackedInstructionStream& a_stream)
+		{
+			if (!a_stream.instructions || a_stream.numInstructionBits == 0) {
+				return 0;
+			}
+			const std::size_t byteCount = ((a_stream.numInstructionBits + 0x1F) >> 3) & 0x1FFFFFFC;
+			return RE::detail::GenerateCRC32({ static_cast<const std::uint8_t*>(a_stream.instructions), byteCount });
+		}
+
+		// Whether the game's and the saved function are the same: signature, local variables and instruction count (not the opcodes)
+		bool FunctionsMatch(const RE::BSTSmartPointer<RE::BSScript::IFunction>& a_lhs, const RE::BSTSmartPointer<RE::BSScript::IFunction>& a_rhs)
+		{
+			auto* lhs = a_lhs.get();
+			auto* rhs = a_rhs.get();
+			if (!lhs || !rhs) {
+				return !lhs && !rhs;
+			}
+
+			if (rhs->GetReturnType() != lhs->GetReturnType() ||
+				lhs->GetParamCount() != rhs->GetParamCount() ||
+				lhs->GetIsNative() != rhs->GetIsNative() ||
+				lhs->GetIsStatic() != rhs->GetIsStatic()) {
+				return false;
+			}
+
+			for (std::uint32_t i = 0; i < lhs->GetParamCount(); ++i) {
+				RE::BSFixedString      lhsName("");
+				RE::BSFixedString      rhsName("");
+				RE::BSScript::TypeInfo lhsType;
+				RE::BSScript::TypeInfo rhsType;
+				lhs->GetParam(i, lhsName, lhsType);
+				rhs->GetParam(i, rhsName, rhsType);
+				if (!(lhsName == rhsName) || rhsType != lhsType) {
+					return false;
+				}
+			}
+
+			if (lhs->GetIsNative()) {
+				return true;
+			}
+
+			// Both are script functions: the original reads their descriptor tables and instruction streams directly
+			auto* lhsScript = static_cast<RE::BSScript::Internal::ScriptFunction*>(lhs);
+			auto* rhsScript = static_cast<RE::BSScript::Internal::ScriptFunction*>(rhs);
+
+			const std::uint32_t localCount = lhsScript->descTable.totalEntries - lhsScript->descTable.paramCount;
+			if (localCount != static_cast<std::uint32_t>(rhsScript->descTable.totalEntries - rhsScript->descTable.paramCount)) {
+				return false;
+			}
+
+			// An index past the table reads an empty entry
+			using DescEntry = RE::BSTTuple<RE::BSFixedString, RE::BSScript::TypeInfo>;
+			static const DescEntry emptyEntry{ RE::BSFixedString(""), RE::BSScript::TypeInfo() };
+			const auto             entryAt = [](const RE::BSScript::Internal::VDescTable& a_table, std::uint32_t a_index) -> const DescEntry& {
+				return a_index >= a_table.totalEntries ? emptyEntry : a_table.entries[a_index];
+			};
+
+			for (std::uint32_t i = 0; i < localCount; ++i) {
+				const auto& lhsEntry = entryAt(lhsScript->descTable, lhsScript->descTable.paramCount + i);
+				const auto& rhsEntry = entryAt(rhsScript->descTable, rhsScript->descTable.paramCount + i);
+				if (!(lhsEntry.first == rhsEntry.first) || lhsEntry.second != rhsEntry.second) {
+					return false;
+				}
+			}
+
+			return GetInstructionStreamChecksum(rhsScript->instructions) == GetInstructionStreamChecksum(lhsScript->instructions);
+		}
+	}
+
+	bool StackFrame::Read(const LoadContext& a_context, std::uint32_t a_index, bool* a_frameOk)
+	{
+		using ErrorCode = RE::BSStorageDefs::ErrorCode;
+		using Severity = RE::BSScript::ErrorLogger::Severity;
+
+		const Engine::TLSTaskFlagGuard taskGuard(Engine::TLSTaskFlagGuard::unk14);
+
+		auto&      strings = As<ReadableStringTable>(*a_context.stringTable);
+		const auto stackID = static_cast<std::uint32_t>(parent->stackID);
+
+		instructionsValid = true;  // The saved flag is read but ignored
+
+		std::uint8_t flags = 0;
+		bool         ok = a_context.storage->ReadValue(flags) == ErrorCode::kSuccess;
+		bool         frameOk = true;  // Also the object flag of every variable read
+
+		std::uint8_t functionType = 0;
+		{
+			std::uint8_t savedType = 0;
+			ok = ok && a_context.storage->ReadValue(savedType) == ErrorCode::kSuccess;
+			if (ok) {
+				if (savedType < 3) {
+					functionType = savedType;
+				} else {
+					PostLoadMessageF(a_context, Severity::kWarning, "Function type is out of range. Stack frame %u in stack %u will not be resumed", a_index, stackID);
+					frameOk = false;
+				}
+			}
+		}
+
+		RE::BSFixedString typeName("");
+		ok = ok && strings.ReadString(a_context.storage, typeName);
+		// An assignment in the original: it overwrites the flag, an earlier failure is lost
+		frameOk = a_context.vm->GetScriptObjectType1(typeName, owningObjectType) && owningObjectType != nullptr;
+
+		RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> functionObjectType;
+		ok = ok && strings.ReadString(a_context.storage, typeName);  // The same string again: the object type of the function itself
+		frameOk = a_context.vm->GetScriptObjectType1(typeName, functionObjectType) && functionObjectType && frameOk;
+
+		RE::BSTSmartPointer<RE::BSScript::IFunction> gameFunction;
+		RE::BSFixedString                            functionName("");
+		const RE::BSFixedString                      emptyStateName("");
+		RE::BSFixedString                            stateName = emptyStateName;
+		ok = ok && strings.ReadString(a_context.storage, functionName);
+
+		if (functionType != 0) {
+			if (ok && functionObjectType && functionObjectType->HasProperty(functionName, true)) {
+				if (auto* property = functionObjectType->GetProperty(functionName, true)) {
+					if (functionType != 1) {
+						property->GetSetFunction(gameFunction);
+					} else {
+						property->GetGetFunction(gameFunction);
+					}
+				}
+			}
+		} else if ((flags & 1) == 0) {
+			ok = ok && strings.ReadString(a_context.storage, stateName);
+			if (ok && functionObjectType) {
+				functionObjectType->LookupDeclaredMemberFunction(stateName, functionName, gameFunction, true);
+			}
+		} else if (ok) {
+			if (functionObjectType) {
+				functionObjectType->LookupDeclaredStaticFunction(functionName, gameFunction, true);
+			}
+		}
+
+		// The function as it was saved, made into one that can run
+		RE::BSTSmartPointer<RE::BSScript::IFunction> savedFunction;
+		if (ok) {
+			std::uint8_t majorVersion = 0;
+			std::uint8_t minorVersion = 0;
+			const bool   versionsOk = a_context.storage->ReadValue(majorVersion) == ErrorCode::kSuccess && a_context.storage->ReadValue(minorVersion) == ErrorCode::kSuccess;
+
+			static const RE::BSFixedString        sourceFileName("<savegame>");
+			RE::BSScript::UnlinkedTypes::Function unlinked;
+
+			if (!versionsOk || !As<UnlinkedTypes::Function>(unlinked).Read(a_context, false, sourceFileName.c_str())) {
+				ok = false;
+			} else {
+				VMTypeResolveFunctor functor{ a_context.vm };
+
+				if (!unlinked.isGlobal) {
+					if (functionObjectType) {
+						if (functionObjectType->linkedValid != RE::BSScript::ObjectTypeInfo::LinkValidState::kLinkedValid) {
+							frameOk = false;
+							PostLoadMessageF(a_context, Severity::kWarning, "Object %s is flagged as invalid. Stack frame %u in stack %u will not be resumed", typeName.c_str(), a_index, stackID);
+						} else {
+							std::unordered_map<RE::BSFixedString, std::uint32_t> slotMap;
+							Engine::BSScript::LinkerProcessor::PopulateVariableSlotMap(functionObjectType, slotMap, true);
+							frameOk = Engine::BSScript::LinkerProcessor::ConvertFunction(&unlinked, sourceFileName, typeName, stateName, functionName, &slotMap, &functor, nullptr, a_context.errorLogger, savedFunction);
+						}
+					}
+				} else {
+					frameOk = Engine::BSScript::LinkerProcessor::ConvertFunction(&unlinked, sourceFileName, typeName, stateName, functionName, nullptr, &functor, nullptr, a_context.errorLogger, savedFunction);
+				}
+			}
+		}
+
+		if (!gameFunction) {
+			if (!savedFunction) {
+				owningFunction = nullptr;
+			} else {
+				PostLoadMessageF(a_context, Severity::kWarning, "Function %s.%s.%s in stack frame %u in stack %u doesn't exist in the in-game resource files - using version from save",
+					typeName.c_str(), stateName.c_str(), functionName.c_str(), a_index, stackID);
+				owningFunction = savedFunction;
+			}
+		} else if (savedFunction) {
+			if (FunctionsMatch(gameFunction, savedFunction)) {
+				owningFunction = gameFunction;
+			} else {
+				const bool gameNative = gameFunction->GetIsNative();
+				const bool savedNative = !gameNative && savedFunction->GetIsNative();
+				if (gameNative || !savedNative) {
+					PostLoadMessageF(a_context, Severity::kWarning, "Function %s.%s.%s in stack frame %u in stack %u differs from the in-game resource files - using version from save",
+						typeName.c_str(), stateName.c_str(), functionName.c_str(), a_index, stackID);
+					owningFunction = savedFunction;
+				} else {
+					PostLoadMessageF(a_context, Severity::kError, "Function %s.%s.%s in stack frame %u in stack %u is native in the save, but non-native in game. Cannot restore function.",
+						typeName.c_str(), stateName.c_str(), functionName.c_str(), a_index, stackID);
+					instructionsValid = false;
+					owningFunction = nullptr;
+				}
+			}
+		} else {
+			owningFunction = gameFunction;
+		}
+
+		bool frameRead = false;
+		if (ok && a_context.storage->ReadValue(instructionPointer) == ErrorCode::kSuccess) {
+			if (auto* function = owningFunction.get(); function && !function->GetIsNative()) {
+				// The save holds the number of the instruction, the frame the bit offset it is stored at
+				instructionPointer = static_cast<RE::BSScript::Internal::ScriptFunction*>(function)->instructions.GetBitOffsetForInstructionNumber(instructionPointer);
+			}
+			frameRead = As<Variable>(self).Read(a_context, &frameOk);
+		}
+
+		const std::uint32_t pageHint = parent->GetPageForFrame(this);
+
+		bool sizeOk = true;
+		if (frameRead) {
+			if (auto* function = owningFunction.get()) {
+				sizeOk = size == function->GetStackFrameSize();
+				if (sizeOk) {
+					RE::BSFixedString      paramName("");
+					RE::BSScript::TypeInfo paramType;
+					const auto             paramCount = function->GetParamCount();
+					for (std::uint32_t i = 0; i < paramCount; ++i) {
+						function->GetParam(i, paramName, paramType);
+						parent->GetStackFrameVariable(this, i, pageHint) = RE::BSScript::Variable(paramType);  // The parameters start as their type's default
+					}
+					function->InsertLocals(this);
+				}
+			}
+		}
+
+		for (std::uint32_t i = 0; i < size && frameRead; ++i) {
+			RE::BSScript::Variable loaded;
+			frameRead = As<Variable>(loaded).Read(a_context, &frameOk);
+			if (frameRead && sizeOk) {
+				auto& slot = parent->GetStackFrameVariable(this, i, pageHint);
+				sizeOk = loaded.GetType() == slot.GetType();
+				if (!sizeOk) {
+					PostLoadMessageF(a_context, Severity::kWarning, "Variable %u in stack frame %u in stack %u loaded from save doesn't match compiled type - this function will be prevented from running", i, a_index, stackID);
+				} else {
+					slot = loaded;
+				}
+			}
+		}
+
+		if (!frameRead || !frameOk) {
+			PostLoadMessageF(a_context, Severity::kError, "Failed to read stack frame %u in stack %u from save", a_index, stackID);
+		}
+
+		if (!instructionsValid || !sizeOk) {
+			char stateText[0x400];
+			std::snprintf(stateText, sizeof(stateText), "the empty state");
+			if (!(stateName == emptyStateName)) {
+				std::snprintf(stateText, sizeof(stateText), "the \"%s\" state", stateName.c_str());
+			}
+			PostLoadMessageF(a_context, Severity::kWarning, "Function %s.%s in %s differs since this save game was made - function will not be resumed", typeName.c_str(), functionName.c_str(), stateText);
+		}
+
+		if (!*a_frameOk || !frameOk || !sizeOk || !instructionsValid) {
+			*a_frameOk = false;
+		} else {
+			*a_frameOk = true;
+			if (frameRead) {
+				a_context.vm->GetSavePatcherInterface()->PatchStackFrame(this, a_context.vanillaVM);
+			}
+		}
+		return frameRead;
 	}
 }

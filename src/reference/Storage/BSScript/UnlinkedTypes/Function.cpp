@@ -2,7 +2,9 @@
 
 #include "reference/BSScript/Util.h"
 #include "reference/Storage/BSScript/ByteCode/Argument.h"
+#include "reference/Storage/BSScript/ReadableStringTable.h"
 #include "reference/Storage/BSScript/WritableStringTable.h"
+#include "reference/TLSTaskFlagGuard.h"
 
 namespace Source::Storage::BSScript::UnlinkedTypes
 {
@@ -284,5 +286,386 @@ namespace Source::Storage::BSScript::UnlinkedTypes
 
 		instructionStream.ForEachInstruction(functor);
 		return functor.ok;
+	}
+
+	namespace
+	{
+		// The instructions the unlinked streams hold, in opcode order: the name and the kind of each operand
+		//   S identifier, I int or identifier, F float or identifier, A any, L label, N type, property or function name, Q string or identifier, u unsigned int, * the variable arguments (a count and then that many)
+		// DIVERGENCE: the original keeps these in the game's data with the file version each opcode appeared in, and rejects an opcode newer than the file. Not read from there
+		// (the address is SE 1.5.97 only), so that check is not made
+		struct OpcodeDefinition
+		{
+			const char* name;
+			const char* operands;
+		};
+
+		constexpr std::array<OpcodeDefinition, 0x24> kOpcodeDefinitions{ {
+			{ "nop", "" },
+			{ "iadd", "SII" },
+			{ "fadd", "SFF" },
+			{ "isub", "SII" },
+			{ "fsub", "SFF" },
+			{ "imul", "SII" },
+			{ "fmul", "SFF" },
+			{ "idiv", "SII" },
+			{ "fdiv", "SFF" },
+			{ "imod", "SII" },
+			{ "not", "SA" },
+			{ "ineg", "SI" },
+			{ "fneg", "SF" },
+			{ "assign", "SA" },
+			{ "cast", "SA" },
+			{ "cmp_eq", "SAA" },
+			{ "cmp_lt", "SAA" },
+			{ "cmp_le", "SAA" },
+			{ "cmp_gt", "SAA" },
+			{ "cmp_ge", "SAA" },
+			{ "jmp", "L" },
+			{ "jmpt", "AL" },
+			{ "jmpf", "AL" },
+			{ "callmethod", "NSS*" },
+			{ "callparent", "NS*" },
+			{ "callstatic", "NNS*" },
+			{ "return", "A" },
+			{ "strcat", "SQQ" },
+			{ "propget", "NSS" },
+			{ "propset", "NSA" },
+			{ "array_create", "Su" },
+			{ "array_length", "SS" },
+			{ "array_getelement", "SSI" },
+			{ "array_setelement", "SIA" },
+			{ "array_findelement", "SSAI" },
+			{ "array_rfindelement", "SSAI" },
+		} };
+
+		// The instruction being read. It adds its arguments to the stream as they are read, and takes them back when it turns out to be broken
+		struct PendingInstruction
+		{
+			RE::BSScript::UnlinkedTypes::InstructionStream*                    stream{ nullptr };
+			std::uint32_t                                                      opcode{ 0 };
+			std::uint32_t                                                      argCount{ 0 };
+			RE::BSScript::UnlinkedTypes::InstructionStream::InstructionRecord* recordSlot{ nullptr };
+			bool                                                               valid{ true };
+
+			void AddArgument(const RE::BSScript::ByteCode::Argument& a_argument)
+			{
+				stream->AddArgument(a_argument);
+				++argCount;
+			}
+
+			// Takes back the arguments this instruction added to the stream, which are always the last ones of the node list
+			void DiscardArguments()
+			{
+				auto* node = stream->tailNode;
+				if (!node) {
+					return;
+				}
+
+				stream->argumentCount -= argCount;
+
+				RE::BSScript::UnlinkedTypes::InstructionNode* emptied = nullptr;  // A node that gave all its arguments back, unlinked at the start of the next round
+				while (argCount != 0) {
+					if (emptied) {
+						node = emptied->prev;
+						node->next = nullptr;
+						stream->tailNextLink = &node->next;
+						stream->threadScrapHeap->Deallocate(emptied);
+						stream->tailNode = node;
+						emptied = nullptr;
+					}
+
+					const std::uint32_t nodeCount = node->argCount;
+					std::uint32_t       take = argCount;
+					if (take >= nodeCount) {
+						emptied = node;
+						take = nodeCount;
+					}
+					node->argCount = nodeCount - take;
+					argCount -= take;
+
+					for (std::uint32_t i = 0; i < take; ++i) {
+						node->args[nodeCount - 1 - i].~Argument();
+					}
+				}
+			}
+
+			// Drops the arguments of a broken instruction and writes the record
+			void Finish()
+			{
+				if (!valid) {
+					opcode = 0;
+					DiscardArguments();
+				}
+
+				recordSlot->opcode = opcode;
+				recordSlot->info = static_cast<std::uint16_t>(argCount);  // The low 16 bits are the argument count
+			}
+		};
+
+		// The identifier an argument holds, the empty string for any other argument
+		RE::BSFixedString GetIdentifierName(const RE::BSScript::ByteCode::Argument& a_argument)
+		{
+			return a_argument.GetType() == RE::BSScript::ByteCode::Argument::Type::kIdentifier ? a_argument.GetString() : RE::BSFixedString("");
+		}
+
+		// Reads the opcodes and their arguments (mirror of the writer in `Function::Write`) into a stream sized for `functionCodeSize` instructions
+		bool ReadInstructions(const LoadContext& a_context, RE::BSScript::UnlinkedTypes::InstructionStream& a_stream, const char* a_relPath)
+		{
+			using ErrorCode = RE::BSStorageDefs::ErrorCode;
+			using Severity = RE::BSScript::ErrorLogger::Severity;
+			using ArgType = RE::BSScript::ByteCode::Argument::Type;
+
+			const Source::TLSTaskFlagGuard taskGuard(Source::TLSTaskFlagGuard::unk17);
+
+			const auto post = [&](Severity a_severity, const char* a_format, auto... a_args) {
+				char message[0x400];
+				std::snprintf(message, sizeof(message), a_format, a_args...);
+				Source::BSScript::FormatAndPostErrorNoStack(a_context.errorLogger, a_severity, "%s : %s", a_relPath, message);
+			};
+
+			bool ok = true;
+			for (std::uint32_t index = 0; index < a_stream.functionCodeSize && ok; ++index) {
+				std::uint8_t opcode = 0;
+				if (a_context.storage->ReadValue(opcode) != ErrorCode::kSuccess) {
+					Source::BSScript::FormatAndPostErrorNoStack(a_context.errorLogger, Severity::kFatal, "%s : %s", a_relPath, "Error reading instruction opcode from store.");
+					ok = false;
+					break;
+				}
+				if (opcode >= kOpcodeDefinitions.size()) {
+					post(Severity::kError, "Unknown opcode: 0x%Xh", static_cast<unsigned>(opcode));
+					ok = false;
+					break;
+				}
+
+				const auto& definition = kOpcodeDefinitions[opcode];
+				const auto  operandCount = static_cast<std::uint32_t>(std::strlen(definition.operands));
+
+				PendingInstruction pending{};
+				pending.stream = &a_stream;
+				pending.opcode = opcode;
+				pending.recordSlot = a_stream.recordWriteCursor;
+				pending.valid = true;
+				++a_stream.recordWriteCursor;  // One 0xC byte record
+
+				std::uint32_t slot = 0;
+				std::int32_t  variableArgsLeft = 0;  // The arguments of the current '*' operand that are still to come
+				while (slot < operandCount) {
+					RE::BSScript::ByteCode::Argument argument;
+					if (!As<ByteCode::Argument>(argument).Read(a_context)) {
+						post(Severity::kError, "Failed to read argument %u on instruction %u (%s)", slot, index, definition.name);
+						pending.valid = false;
+						ok = false;
+					}
+
+					if (ok) {
+						bool        argumentOk = true;
+						bool        isCount = false;   // This argument only announces the variable ones
+						bool        reported = false;  // The error was already posted
+						const char* expected = "";
+
+						const auto type = argument.GetType();
+						switch (definition.operands[slot]) {
+						case '*':
+							if (variableArgsLeft == 0) {
+								isCount = true;
+								std::int32_t count = 0;
+								if (type == ArgType::kInt) {
+									count = argument.GetInt();
+								}
+								if (type != ArgType::kInt || count < 0) {
+									argumentOk = false;
+									expected = "an BSUInt32 count for variable length arguments";
+								} else {
+									variableArgsLeft = count;
+									if (static_cast<std::uint32_t>(count) >= 0x200) {
+										post(Severity::kError, "Function call has %u parameters, and we only support up to %d", static_cast<unsigned>(count), 0x1ff);
+										pending.valid = false;
+										ok = false;
+										reported = true;
+									}
+								}
+							} else {
+								--variableArgsLeft;
+							}
+							break;
+						case 'F':
+							if (type != ArgType::kIdentifier && type != ArgType::kFloat) {
+								argumentOk = false;
+								expected = "a float literal or an identifier";
+							}
+							break;
+						case 'I':
+							if (type != ArgType::kIdentifier && type != ArgType::kInt) {
+								argumentOk = false;
+								expected = "an integer literal or an identifier";
+							}
+							break;
+						case 'L':
+							if (type != ArgType::kInt) {
+								argumentOk = false;
+								expected = "a label";
+							}
+							break;
+						case 'N':
+							if (type == ArgType::kIdentifier) {
+								argument.SetString(GetIdentifierName(argument));  // The identifier becomes a string argument holding its name
+							} else if (type != ArgType::kString) {
+								argumentOk = false;
+								expected = "a type, property, or function name";
+							}
+							break;
+						case 'Q':
+							if (type != ArgType::kIdentifier && type != ArgType::kString) {
+								argumentOk = false;
+								expected = "a string literal or an identifier";
+							}
+							break;
+						case 'S':
+							if (type != ArgType::kIdentifier) {
+								argumentOk = false;
+								expected = "an identifier";
+							}
+							break;
+						case 'u':
+							if (type != ArgType::kInt || argument.GetInt() < 0) {
+								argumentOk = false;
+								expected = "an unsigned integer literal";
+							}
+							break;
+						default:
+							break;  // Any argument
+						}
+
+						if (!argumentOk) {
+							post(Severity::kError, "Argument %u on instruction %s must be %s", slot, definition.name, expected);
+							pending.valid = false;
+							ok = false;
+						} else if (!reported && !isCount) {
+							pending.AddArgument(argument);
+						}
+					}
+
+					if (variableArgsLeft == 0) {
+						++slot;
+					}
+					if (!ok) {
+						break;
+					}
+				}
+
+				pending.Finish();
+			}
+			return ok;
+		}
+	}
+
+	bool Function::Read(const LoadContext& a_context, bool a_readDocString, const char* a_relPath)
+	{
+		using ErrorCode = RE::BSStorageDefs::ErrorCode;
+		using Severity = RE::BSScript::ErrorLogger::Severity;
+
+		auto& strings = As<ReadableStringTable>(*a_context.stringTable);
+
+		bool       ok = true;
+		const auto fail = [&](const char* a_message) {
+			Source::BSScript::FormatAndPostErrorNoStack(a_context.errorLogger, Severity::kError, "%s : %s", a_relPath, a_message);
+			ok = false;
+		};
+
+		RE::BSFixedString returnType("");
+		if (strings.ReadString(a_context.storage, returnType)) {
+			returnTypeName = returnType;
+		} else {
+			fail("Error reading function return type from store.");
+		}
+
+		if (ok) {
+			RE::BSFixedString doc;  // Starts without data, not as '', and is assigned as such when the doc string is skipped
+			const bool        docOk = a_readDocString ? strings.ReadString(a_context.storage, doc) : strings.SkipString(a_context.storage);
+			if (docOk) {
+				docString = doc;
+			} else {
+				fail("Error reading function docstring from store.");
+			}
+		}
+
+		std::uint32_t savedUserFlags = 0;  // Only assigned by a successful read
+		if (ok && a_context.storage->ReadValue(savedUserFlags) != ErrorCode::kSuccess) {
+			fail("Error reading function user-flags from store.");
+		}
+		userFlags = savedUserFlags;
+
+		std::uint8_t flags = 0;
+		if (ok && a_context.storage->ReadValue(flags) != ErrorCode::kSuccess) {
+			fail("Error reading function flags from store.");
+		}
+		isNative = (flags >> 1) & 1;  // Stored after a failed read as well
+		isGlobal = flags & 1;
+
+		std::uint16_t paramCount = 0;
+		if (ok && a_context.storage->ReadValue(paramCount) != ErrorCode::kSuccess) {
+			fail("Error reading function param count from store.");
+		}
+
+		{
+			const Source::TLSTaskFlagGuard taskGuard(Source::TLSTaskFlagGuard::unk17);
+			paramNameArray.resize(paramCount);
+			paramTypeArray.resize(paramCount);
+		}
+
+		for (std::uint16_t i = 0; ok && i < paramCount; ++i) {
+			RE::BSFixedString name("");
+			RE::BSFixedString type("");
+			if (!strings.ReadString(a_context.storage, name)) {
+				fail("Error reading function parameter name from store.");
+			} else if (strings.ReadString(a_context.storage, type)) {
+				const Source::TLSTaskFlagGuard taskGuard(Source::TLSTaskFlagGuard::unk17);
+				paramNameArray[i] = name;
+				paramTypeArray[i] = type;
+			} else {
+				fail("Error reading function parameter type from store.");
+			}
+		}
+
+		std::uint16_t localCount = 0;
+		if (ok && a_context.storage->ReadValue(localCount) != ErrorCode::kSuccess) {
+			fail("Error reading function locals count from store.");
+			return false;  // Before the local arrays are sized
+		}
+
+		{
+			const Source::TLSTaskFlagGuard taskGuard(Source::TLSTaskFlagGuard::unk17);
+			localNameArray.resize(localCount);
+			localTypeArray.resize(localCount);
+		}
+
+		for (std::uint16_t i = 0; ok && i < localCount; ++i) {
+			RE::BSFixedString name("");
+			RE::BSFixedString type("");
+			if (!strings.ReadString(a_context.storage, name)) {
+				fail("Error reading function local name from store.");
+			} else if (strings.ReadString(a_context.storage, type)) {
+				const Source::TLSTaskFlagGuard taskGuard(Source::TLSTaskFlagGuard::unk17);
+				localNameArray[i] = name;
+				localTypeArray[i] = type;
+			} else {
+				fail("Error reading function type name from store.");  // Sic: the message of the locals' type
+			}
+		}
+
+		if (ok) {
+			std::uint16_t codeSize = 0;
+			if (a_context.storage->ReadValue(codeSize) != ErrorCode::kSuccess) {
+				fail("Error reading function code size from store.");
+			} else if (codeSize != 0) {
+				RE::BSScript::UnlinkedTypes::InstructionStream stream(codeSize);
+				ok = ReadInstructions(a_context, stream, a_relPath);
+				if (ok) {
+					instructionStream = std::move(stream);  // `stream` now holds the previous, empty, stream
+				}
+			}
+		}
+		return ok;
 	}
 }

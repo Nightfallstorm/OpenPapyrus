@@ -1,7 +1,9 @@
 #include "AttachedScript.h"
 
 #include "reference/Storage/BSScript/WritableStringTable.h"
+#include "reference/Storage/BSScript/ReadableStringTable.h"
 #include "reference/TLSTaskFlagGuard.h"
+#include "reference/BSScript/Internal/VirtualMachine.h"
 
 namespace Source::Storage::BSScript::Internal
 {
@@ -33,6 +35,23 @@ namespace Source::Storage::BSScript::Internal
 			char message[0x400];
 			std::snprintf(message, sizeof(message), "Failed to write object table entry for script %s attached to %s to save game", scriptName.c_str(), handleName.c_str());
 			PostSaveMessage(a_context, message, RE::BSScript::ErrorLogger::Severity::kError);
+		}
+		return ok;
+	}
+
+	bool AttachedScript::ReadTableEntry(const LoadContext& a_context, RE::SkyrimScript::SaveFileHandleReaderWriter* a_handleReader, TableEntry& a_out)
+	{
+		using ErrorCode = RE::BSStorageDefs::ErrorCode;
+
+		a_out = TableEntry{};
+		a_out.gameHandle = a_context.handlePolicy->EmptyHandle();
+
+		const bool ok = a_context.vm->ReadVMHandle(a_context.storage, a_out.id) &&
+		                As<ReadableStringTable>(*a_context.stringTable).ReadString(a_context.storage, a_out.className) &&
+		                a_handleReader->LoadHandle(a_context.storage, &a_out.gameHandle) &&
+		                a_context.storage->ReadValue(a_out.diskLoaded) == ErrorCode::kSuccess;
+		if (!ok) {
+			PostLoadMessage(a_context, "Unable to load object table entry from save game", RE::BSScript::ErrorLogger::Severity::kError);
 		}
 		return ok;
 	}
