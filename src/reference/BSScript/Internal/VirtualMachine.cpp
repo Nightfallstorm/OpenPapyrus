@@ -1,6 +1,10 @@
 #include "VirtualMachine.h"
 
+#include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "RawFuncCallQuery.h"
 #include "reference/BSScript/LinkerProcessor.h"
@@ -11,7 +15,10 @@
 #include "reference/Storage/BSScript/Internal/IFuncCallQuery.h"
 #include "reference/Storage/BSScript/Internal/SuspendedStack.h"
 #include "reference/Storage/BSScript/Object.h"
+#include "reference/Storage/BSScript/ReadableStringTable.h"
+#include "reference/Storage/BSScript/ReadableTypeTable.h"
 #include "reference/Storage/BSScript/Stack.h"
+#include "reference/Storage/BSScript/StackFrame.h"
 #include "reference/Storage/BSScript/WritableStringTable.h"
 #include "reference/Storage/BSScript/WritableTypeTable.h"
 #include "reference/TLSTaskFlagGuard.h"
@@ -1876,13 +1883,156 @@ namespace Source::BSScript::Internal
 
 	bool VirtualMachine::LoadGame(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, bool* a_loadOk, bool* a_saveInvalid)
 	{
-		// Saving and Loading is very large logic-wise. Porting it here greatly pollutes the code without significant meaningful benefit, as
-		// we must remain fully save-agnostic (users can install or uninstall the mod without impacting saves)
-		// The full save/load logic (mostly AI generated) is in commit 1c440093af4d5f9a18b0e997b4870c9def03157c
-		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool*, bool*)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[2]);
+		using ErrorCode = BSStorageDefs::ErrorCode;
 
-		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_loadOk, a_saveInvalid);
+		// Only this version loads, the one SE, AE and VR write. The original also loads older ones, through readers that handle the layouts of the versions
+		// before 6 (32 bit handles before 5, no queued unbinds before 4, no arrays before 3, 16 bit string indices before 6)
+		constexpr std::uint16_t kSaveVersion = 6;
+
+		const auto context = MakeLoadContext(a_wrapper);
+
+		// The readable tables are cleared on every way out, the invalid and unsupported saves included
+		struct ReadableTablesCleanup
+		{
+			VirtualMachine& target;
+
+			~ReadableTablesCleanup()
+			{
+				Storage::As<Storage::BSScript::ReadableStringTable>(target.readableStringTable).Clear();
+				Storage::As<Storage::BSScript::ReadableTypeTable>(target.readableTypeTable).Destroy();
+			}
+		};
+		const ReadableTablesCleanup tablesCleanup{ *this };
+
+		// Header: the version of the VM save. A failed read leaves it at 0
+		saveGameVersion = 0;
+		std::uint16_t version = 0;
+		const bool    headerRead = a_wrapper->ReadValue(version) == ErrorCode::kSuccess;
+		if (headerRead) {
+			saveGameVersion = version;
+		}
+
+		if (!headerRead || saveGameVersion == 0xFFFF) {
+			*a_saveInvalid = true;
+			errorLogger->PostErrorImpl("VM tried to load save flagged as invalid. Ignoring load request.", Severity::kError);
+			return false;
+		}
+		*a_saveInvalid = false;
+
+		const std::uint16_t saveVersion = saveGameVersion;
+		if (saveVersion > kSaveVersion) {
+			char message[0x400];
+			std::snprintf(message, sizeof(message), "VM Save file version number is too new. Expected %u or lower, found %u", static_cast<unsigned>(kSaveVersion), static_cast<unsigned>(saveVersion));
+			errorLogger->PostErrorImpl(message, Severity::kError);
+			return false;
+		}
+		if (saveVersion < kSaveVersion) {
+			char message[0x400];
+			std::snprintf(message, sizeof(message), "VM Save file version number is too old. Expected %u, found %u", static_cast<unsigned>(kSaveVersion), static_cast<unsigned>(saveVersion));
+			errorLogger->PostErrorImpl(message, Severity::kError);
+			return false;
+		}
+
+		// Section 1 and 2: string table, then type table. A failure does not end the load, it only keeps the sections below from being read
+		bool ok = Storage::As<Storage::BSScript::ReadableStringTable>(readableStringTable).Init(a_wrapper, StringIndexSize::kLarge);
+		if (ok) {
+			if (!Storage::As<Storage::BSScript::ReadableTypeTable>(readableTypeTable).Read(context)) {
+				ok = false;
+				errorLogger->PostErrorImpl("Failed to load type table for internal VM save data", Severity::kError);
+			}
+		} else {
+			errorLogger->PostErrorImpl("Failed to load string table for internal VM save data", Severity::kError);
+		}
+
+		// The stacks that owned an object awaiting reset when the game was saved, found by `ReadObjects`. Vanilla keeps them in a scrap set
+		std::unordered_set<VMStackID> pendingResetOwners;
+
+		// Section 3: attached scripts, running stacks, arrays (guards release in reverse: arrays, running, attached). The tables first, then the data of what they list
+		{
+			BSSpinLockGuard attachedGuard(attachedScriptsLock);
+			BSSpinLockGuard runningGuard(runningStacksLock);
+			BSSpinLockGuard arraysGuard(arraysLock);
+
+			std::uint32_t objectCount = 0;
+			std::uint32_t arraysCount = 0;
+			std::uint32_t stackCount = 0;
+
+			ok = ok &&
+			     ReadObjectTable(a_wrapper, a_handle, &objectCount, a_loadOk) &&
+			     ReadArrayTable(a_wrapper, &arraysCount, a_loadOk) &&
+			     ReadStackTable(a_wrapper, &stackCount, a_loadOk) &&
+			     ReadObjects(a_wrapper, objectCount, a_loadOk, pendingResetOwners) &&
+			     ReadArrays(a_wrapper, arraysCount, a_loadOk) &&
+			     ReadStacks(a_wrapper, stackCount, a_loadOk);
+		}
+
+		// Section 4: function message queue
+		{
+			BSSpinLockGuard guard(funcQueueLock);
+			ok = ok && ReadFunctionMessages(a_wrapper, a_loadOk);
+		}
+
+		// Section 5: suspended stacks, the ones waiting to be suspended and then the ones waiting to be resumed
+		{
+			BSSpinLockGuard guard(suspendQueueLock);
+			ok = ok &&
+			     ReadSuspendedStacks(a_wrapper, stacksToSuspend, stacksToSuspendOverflow, a_loadOk) &&
+			     ReadSuspendedStacks(a_wrapper, stacksToResume, stacksToResumeOverflow, a_loadOk);
+		}
+
+		// Section 6: frozen stacks. The count and the ID of the head stack only (the others are linked by the stacks themselves)
+		{
+			BSSpinLockGuard guard(frozenStacksLock);
+
+			std::uint32_t count = 0;
+			ok = ok && a_wrapper->ReadValue(count) == ErrorCode::kSuccess;
+			if (ok) {
+				frozenStacksCount = count;
+				if (count > 0) {
+					std::uint32_t headID = 0;
+					if (a_wrapper->ReadValue(headID) != ErrorCode::kSuccess) {
+						ok = false;
+					} else {
+						const bool found = GetStackByID(headID, frozenStacks);
+						*a_loadOk = found && *a_loadOk;
+					}
+				}
+			}
+		}
+
+		// Section 7: objects awaiting reset, as a count and then each object's handle
+		{
+			BSSpinLockGuard guard(objectResetLock);
+
+			std::uint32_t count = 0;
+			ok = ok && a_wrapper->ReadValue(count) == ErrorCode::kSuccess;
+			for (std::uint32_t index = 0; ok && index < count; ++index) {
+				VMHandle handle = 0;
+				if (!ReadVMHandle(a_wrapper, handle)) {
+					ok = false;
+					break;
+				}
+
+				BSTSmartPointer<Object> object;
+				const bool              found = GetSavedObject(handle, object);
+				*a_loadOk = found && *a_loadOk;
+				if (object) {
+					objectsAwaitingReset.push_back(object);
+				}
+			}
+		}
+
+		// Section 8: queued unbinds
+		{
+			BSSpinLockGuard guard(queuedUnbindLock);
+			ok = ok && ReadQueuedUnbinds(a_wrapper, a_loadOk);
+		}
+
+		if (!pendingResetOwners.empty()) {
+			SuspendPendingResetOwners(pendingResetOwners);
+		}
+
+		return ok;
 	}
 
 	void VirtualMachine::MarkSaveInvalid(BSStorage* a_storage)
@@ -1909,10 +2059,13 @@ namespace Source::BSScript::Internal
 	// TODO: Maybe named CleanupLoad?
 	void VirtualMachine::CleanupObjects()
 	{
-		static const auto original = reinterpret_cast<void (*)(IVMSaveLoadInterface*)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[6]);
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
+		BSSpinLockGuard  guard(objectLock);
 
-		original(static_cast<IVMSaveLoadInterface*>(this));
+		objectTable.clear();
+		arrayTable.clear();
+
+		ProcessArrayCleanup(0.0f);
 	}
 
 	void VirtualMachine::DropAllRunningData()
@@ -2058,10 +2211,15 @@ namespace Source::BSScript::Internal
 
 	bool VirtualMachine::ReadVMHandle(LoadStorageWrapper* a_wrapper, VMHandle& a_outHandle)
 	{
-		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, VMHandle&)>(
-			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[0xE]);
+		// Only the 64 bit handles of version 5 and up saves are read. The original reads a 32 bit handle from older saves
+		a_outHandle = 0;
 
-		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_outHandle);
+		std::uint64_t handle = 0;
+		if (a_wrapper->ReadValue(handle) != BSStorageDefs::ErrorCode::kSuccess) {
+			return false;
+		}
+		a_outHandle = handle;
+		return true;
 	}
 
 	bool VirtualMachine::GetStackByID(const VMStackID a_stackID, BSTSmartPointer<Stack>& a_out)
@@ -3468,5 +3626,659 @@ namespace Source::BSScript::Internal
 			FormatAndPostMessage("Failed to write queued unbind array to save game", Severity::kError);
 		}
 		return ok;
+	}
+
+	// ------------------------------- Load -------------------------------
+	Storage::LoadContext VirtualMachine::MakeLoadContext(LoadStorageWrapper* a_wrapper)
+	{
+		return { a_wrapper, &readableStringTable, &readableTypeTable, this, reinterpret_cast<RE::BSScript::IVirtualMachine*>(this), errorLogger, handlePolicy };
+	}
+
+	// Takes the stack out of the running stacks: unlocks the objects its frames hold, pops the frames and forgets the stack. For a stack that must not run
+	void VirtualMachine::DiscardRunningStack(const BSTSmartPointer<Stack>& a_stack)
+	{
+		if (!a_stack) {
+			return;
+		}
+		for (auto* frame = a_stack->top; frame != nullptr;) {
+			if (frame->self.IsObject() && frame->self.GetObject() != nullptr) {
+				frame->self.GetObject()->UnlockFromStack(a_stack.get());
+			}
+			frame = frame->previousFrame;  // Read before the pop frees the frame
+			a_stack->PopFrame();
+		}
+		allRunningStacks.erase(a_stack->stackID);
+	}
+
+	// Makes the object of a detached object record: not bound to anything, queued for cleanup like every detached object
+	bool VirtualMachine::CreateDetachedObject(const BSFixedString& a_className, BSTSmartPointer<Object>& a_objPtr)
+	{
+		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk16);
+
+		a_objPtr = nullptr;
+
+		BSTSmartPointer<ObjectTypeInfo> type = nullptr;
+		if (!GetScriptObjectType1(a_className, type)) {
+			return false;
+		}
+
+		a_objPtr = Object::Create(type, handlePolicy, 0);
+		objectsAwaitingCleanup.push_back(a_objPtr);
+		a_objPtr->Initialize();
+		return true;
+	}
+
+	// The attached objects, then the detached ones, then the function messages queued while they were made
+	bool VirtualMachine::ReadObjectTable(LoadStorageWrapper* a_wrapper, SkyrimScript::SaveFileHandleReaderWriter* a_handle, std::uint32_t* a_objectCount, bool* a_loadOk)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+		using CallType = IFuncCallQuery::CallType;
+
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
+
+		const auto context = MakeLoadContext(a_wrapper);
+		const auto post = [this](Severity a_severity, const char* a_format, auto... a_args) {
+			char message[0x400];
+			std::snprintf(message, sizeof(message), a_format, a_args...);
+			FormatAndPostMessage(message, a_severity);
+		};
+
+		// Vanilla keeps these in a scrap set: the objects the records resolved to that already existed. Holds a reference to each
+		std::unordered_map<Object*, BSTSmartPointer<Object>> reusedObjects;
+
+		// Phase A: the attached objects
+		bool ok = a_wrapper->ReadValue(*a_objectCount) == ErrorCode::kSuccess;
+
+		{
+			BSSpinLockGuard objectGuard(objectLock);
+			if (objectTable.empty()) {
+				objectTable.reserve(*a_objectCount);
+			}
+		}
+
+		for (std::uint32_t i = 0; ok && i < *a_objectCount; ++i) {
+			Storage::BSScript::Internal::AttachedScript::TableEntry entry;
+			if (!Storage::BSScript::Internal::AttachedScript::ReadTableEntry(context, a_handle, entry)) {
+				ok = false;
+				break;
+			}
+
+			BSTSmartPointer<Object> object;
+			bool                    needsBinding = false;
+
+			if (FindBoundObjectNoLock(entry.gameHandle, entry.className.c_str(), object, true)) {
+				reusedObjects.emplace(object.get(), object);
+			} else {
+				const VMHandle movedFrom = handlePolicy->GetHandleScriptsMovedFrom(entry.gameHandle);
+				if (movedFrom != handlePolicy->EmptyHandle() && FindBoundObjectNoLock(movedFrom, entry.className.c_str(), object, true)) {
+					reusedObjects.emplace(object.get(), object);
+					needsBinding = true;
+				} else if (CreateObjectWithProperties(entry.className, 0, object) && object) {
+					needsBinding = true;  // A new object is not part of the reused set
+				}
+			}
+
+			if (needsBinding) {
+				TLSTaskFlagGuard bindGuard(TLSTaskFlagGuard::unk18);  // `ObjectBindPolicy::HandleLoadedBinding`, folded
+				HandleLoadedBinding(object, entry.gameHandle, entry.diskLoaded != 0);
+			}
+
+			if (!object) {
+				post(Severity::kError, "Unable to re-create a %s object attached to", entry.className.c_str());  // The original's format has no handle argument
+				*a_loadOk = false;
+				continue;
+			}
+
+			BSSpinLockGuard objectGuard(objectLock);
+			const auto      it = objectTable.find(entry.id);
+			if (it != objectTable.end() && it->second != nullptr) {
+				post(Severity::kError, "Duplicate object handle 0x%X loaded from object handle table - second object ignored", static_cast<std::uint32_t>(entry.id));
+				*a_loadOk = false;
+			} else {
+				objectTable.insert_or_assign(entry.id, object);  // Also replaces a stored null
+			}
+		}
+
+		// Phase B: the detached objects. Their count is added to the total the object data reader loops over
+		if (ok) {
+			std::uint32_t detachedCount = 0;
+			ok = a_wrapper->ReadValue(detachedCount) == ErrorCode::kSuccess;
+			*a_objectCount += detachedCount;
+
+			for (std::uint32_t i = 0; ok && i < detachedCount; ++i) {
+				VMHandle      id = 0;
+				BSFixedString className("");
+				if (!Storage::BSScript::Object::ReadDetachedEntry(context, id, className)) {
+					ok = false;
+					break;
+				}
+
+				BSTSmartPointer<Object> object;
+				if (!CreateDetachedObject(className, object) || !object) {
+					post(Severity::kError, "Unable to re-create a %s object which is detached", className.c_str());
+					*a_loadOk = false;
+					continue;
+				}
+
+				BSSpinLockGuard objectGuard(objectLock);
+				const auto      it = objectTable.find(id);
+				if (it == objectTable.end() || it->second == nullptr) {
+					objectTable.insert_or_assign(id, object);
+					continue;
+				}
+
+				// The ID was registered already: when that object is attached to a game object it is taken out of the attached scripts
+				const BSTSmartPointer<Object> existing = it->second;
+				bool                          forciblyDetached = false;
+				if (existing->GetHandle() != handlePolicy->EmptyHandle()) {
+					const VMHandle attachedHandle = existing->GetHandle();
+					if (const auto scriptsIt = attachedScripts.find(attachedHandle); scriptsIt != attachedScripts.end()) {
+						auto& scripts = scriptsIt->second;
+						for (auto& script : scripts) {
+							if (script.get() == existing.get()) {
+								scripts.erase(&script);
+								if (scripts.empty()) {
+									attachedScripts.erase(attachedHandle);
+								}
+								forciblyDetached = true;  // The original has no handle reset and no cleanup push here
+								break;
+							}
+						}
+					}
+				}
+
+				if (forciblyDetached) {
+					objectTable.insert_or_assign(id, object);  // The new detached object replaces the old attached one
+					post(Severity::kWarning, "Object handle 0x%X is in the detached array but is already attached to a C object. Object has been forcibly detached.", static_cast<std::uint32_t>(id));
+				} else {
+					post(Severity::kError, "Duplicate object handle 0x%X loaded from object handle table (detached section) - second object ignored", static_cast<std::uint32_t>(id));
+					*a_loadOk = false;
+				}
+			}
+		}
+
+		// Phase C (always runs): making and binding objects queued function messages. Messages for objects that already existed are dropped (their saved state replaces them),
+		// the rest are kept and queued again
+		BSSpinLockGuard funcQueueGuard(funcQueueLock);
+
+		std::vector<std::pair<BSTSmartPointer<Stack>, BSTSmartPointer<IFuncCallQuery>>> keptMessages;
+
+		FunctionMessage message{};
+		while (PopNextFunctionMessage(message)) {
+			bool keep = false;
+			if (message.funcQuery) {
+				CallType                        callType = CallType::kMember;
+				BSTSmartPointer<ObjectTypeInfo> typeInfo;
+				BSFixedString                   name("");
+				Variable                        self;
+				BSScrapArray<Variable>          args;
+				if (message.funcQuery->GetFunctionCallInfo(callType, typeInfo, name, self, args)) {
+					BSTSmartPointer<Object> selfObject;
+					if (self.IsObject()) {
+						selfObject = self.GetObject();
+					}
+					keep = selfObject && !reusedObjects.contains(selfObject.get());
+				}
+			}
+
+			if (keep) {
+				keptMessages.emplace_back(message.stack, message.funcQuery);
+			} else {
+				DiscardRunningStack(message.stack);
+			}
+		}
+
+		for (const auto& [stack, query] : keptMessages) {
+			if (!QueueFunctionCall(stack, query)) {
+				FormatAndPostMessage("Unable to restore a function call request - an object may fail to be initialized", Severity::kError);
+				*a_loadOk = false;
+			}
+		}
+
+		return ok;
+	}
+
+	// The array table: every saved array is made again, empty at its saved length (`ReadArrays` fills the elements)
+	bool VirtualMachine::ReadArrayTable(LoadStorageWrapper* a_wrapper, std::uint32_t* a_arrayCount, bool* a_loadOk)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
+
+		const auto context = MakeLoadContext(a_wrapper);
+		const auto post = [this](const char* a_format, auto... a_args) {
+			char message[0x400];
+			std::snprintf(message, sizeof(message), a_format, a_args...);
+			FormatAndPostMessage(message, Severity::kError);
+		};
+
+		bool ok = a_wrapper->ReadValue(*a_arrayCount) == ErrorCode::kSuccess;
+
+		std::uint8_t kind = 0;  // Kept from entry to entry as in the original: a failed read leaves the previous entry's value
+
+		for (std::uint32_t i = 0; ok && i < *a_arrayCount; ++i) {
+			Storage::BSScript::Array::TableEntry entry;
+			if (!Storage::BSScript::Array::ReadTableEntry(context, kind, entry, a_loadOk)) {
+				ok = false;
+				break;
+			}
+
+			TypeInfo elementType(static_cast<TypeInfo::RawType>(entry.elementKind));
+			bool     classKnown = true;
+			if (entry.elementKind == 1) {
+				BSTSmartPointer<ObjectTypeInfo> classType;
+				classKnown = GetScriptObjectType1(entry.className, classType) && classType;
+				if (classKnown) {
+					elementType = TypeInfo(classType->GetRawType());
+				}
+			}
+
+			BSTSmartPointer<Array> array;
+			if (!classKnown || !CreateArrayNoLock(elementType, entry.length, array) || !array) {
+				post("Unable to re-create array 0x%08X", static_cast<std::uint32_t>(entry.id));
+				*a_loadOk = false;
+				continue;
+			}
+
+			BSSpinLockGuard objectGuard(objectLock);
+			const auto      it = arrayTable.find(entry.id);
+			if (it != arrayTable.end() && it->second != nullptr) {
+				post("Duplicate array handle 0x%X loaded from object handle table - second object ignored", static_cast<std::uint32_t>(entry.id));
+				*a_loadOk = false;
+			} else {
+				arrayTable.insert_or_assign(entry.id, array);
+			}
+		}
+
+		return ok;
+	}
+
+	// The stack table: the stacks are made empty (`ReadStacks` fills them) and the stacks that were running before the load are put back
+	bool VirtualMachine::ReadStackTable(LoadStorageWrapper* a_wrapper, std::uint32_t* a_stackCount, bool* a_loadOk)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		const auto context = MakeLoadContext(a_wrapper);
+
+		// The stacks running before the load: copied, then the running table is emptied
+		BSTHashMap<VMStackID, BSTSmartPointer<Stack>> existingStacks;
+		existingStacks.reserve(allRunningStacks.size());
+		for (const auto& [id, existingStack] : allRunningStacks) {
+			existingStacks.emplace(id, existingStack);
+		}
+		allRunningStacks.clear();
+
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
+
+		// `nextStackID` is replaced even when the count read after it fails
+		bool ok = a_wrapper->ReadValue(nextStackID) == ErrorCode::kSuccess &&
+		          a_wrapper->ReadValue(*a_stackCount) == ErrorCode::kSuccess;
+		if (!ok) {
+			FormatAndPostMessage("Unable to load basic stack information from save game", Severity::kError);
+		}
+
+		BSTSmartPointer<Stack>                 stack;  // Kept from entry to entry like the original: `CreateStackImpl` leaves it alone for an ID that is in use
+		BSTSmartPointer<IStackCallbackFunctor> noCallback;
+
+		for (std::uint32_t i = 0; ok && i < *a_stackCount; ++i) {
+			VMStackID stackID = 0;
+			bool      waitingOnLatent = false;
+			if (!Storage::BSScript::Stack::ReadTableEntry(context, stackID, waitingOnLatent)) {
+				ok = false;
+				break;
+			}
+
+			CreateStackImpl(stackID, Stack::StackType::kNormal, noCallback, stack);
+			if (!stack) {
+				char message[0x400];
+				std::snprintf(message, sizeof(message), "Unable to recreate stack %u from save game", static_cast<unsigned>(stackID));
+				FormatAndPostMessage(message, Severity::kError);
+				*a_loadOk = false;
+			} else if (waitingOnLatent) {
+				waitingLatentReturns.insert_or_assign(stack->stackID, stack);
+			}
+		}
+
+		// The stacks that were running: kept under their ID, or renumbered when a loaded stack took it
+		for (const auto& [existingID, existingStack] : existingStacks) {
+			const BSTSmartPointer<Stack> oldStack = existingStack;
+
+			const auto it = allRunningStacks.find(existingID);
+			if (it == allRunningStacks.end() || it->second == nullptr) {
+				allRunningStacks.insert_or_assign(existingID, oldStack);
+				continue;
+			}
+
+			oldStack->stackID = nextStackID;
+			allRunningStacks.insert_or_assign(nextStackID, oldStack);
+
+			for (;;) {
+				++nextStackID;
+				const auto used = allRunningStacks.find(nextStackID);
+				if (used == allRunningStacks.end() || used->second == nullptr) {
+					break;
+				}
+
+				char message[0x400];
+				std::snprintf(message, sizeof(message), "warning: stack id %d already used - checking next one", static_cast<int>(nextStackID));
+				errorLogger->PostErrorImpl(message, Severity::kWarning);
+			}
+		}
+
+		return ok;
+	}
+
+	// The object data of section 3: every object in the table, in the order the object table listed them
+	bool VirtualMachine::ReadObjects(LoadStorageWrapper* a_wrapper, std::uint32_t a_objectCount, bool* a_loadOk, std::unordered_set<VMStackID>& a_pendingResetOwners)
+	{
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
+		BSSpinLockGuard  objectGuard(objectLock);  // Held for the whole loop
+
+		const auto context = MakeLoadContext(a_wrapper);
+		const auto post = [this](const char* a_format, VMHandle a_handle) {
+			char message[0x400];
+			std::snprintf(message, sizeof(message), a_format, static_cast<std::uint32_t>(a_handle));
+			FormatAndPostMessage(message, Severity::kError);
+		};
+
+		bool ok = true;
+		for (std::uint32_t index = 0; ok && index < a_objectCount; ++index) {
+			VMHandle handle = 0;
+			ok = ReadVMHandle(a_wrapper, handle);
+			if (!ok) {
+				FormatAndPostMessage("Unable to load object handle from save game", Severity::kError);
+				break;
+			}
+
+			// The object was made by the object table. An entry without an object is read anyway, to get past its record
+			BSTSmartPointer<Object> object;
+			if (const auto it = objectTable.find(handle); it != objectTable.end()) {
+				object = it->second;
+			}
+
+			bool      objectOk = true;
+			VMStackID ownerStackID = 0;
+			ok = Storage::BSScript::Object::Read(context, object.get(), &objectOk, &ownerStackID);
+
+			if (!object) {
+				post("Object 0x%X not found on load", handle);
+				*a_loadOk = false;
+			} else if (!ok || !objectOk) {
+				post("Unable to load object 0x%X from save game", handle);
+				*a_loadOk = false;
+			} else if (object->GetOwningStack() != nullptr && object->IsPendingReset()) {
+				a_pendingResetOwners.insert(ownerStackID);
+			}
+		}
+
+		return ok;
+	}
+
+	// The elements of every saved array
+	bool VirtualMachine::ReadArrays(LoadStorageWrapper* a_wrapper, std::uint32_t a_arrayCount, bool* a_loadOk)
+	{
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk16);
+		BSSpinLockGuard  objectGuard(objectLock);  // Held for the whole loop
+
+		const auto context = MakeLoadContext(a_wrapper);
+		const auto post = [this](const char* a_format, VMHandle a_id) {
+			char message[0x400];
+			std::snprintf(message, sizeof(message), a_format, static_cast<std::uint32_t>(a_id));
+			FormatAndPostMessage(message, Severity::kError);
+		};
+
+		bool ok = true;
+		for (std::uint32_t i = 0; ok && i < a_arrayCount; ++i) {
+			VMHandle id = 0;
+			if (!ReadVMHandle(a_wrapper, id)) {
+				ok = false;
+				FormatAndPostMessage("Unable to load array handle from save game", Severity::kError);
+				break;
+			}
+
+			BSTSmartPointer<Array> array;
+			if (const auto it = arrayTable.find(id); it != arrayTable.end()) {
+				array = it->second;  // May be null
+			}
+
+			bool arrayOk = true;
+			ok = Storage::BSScript::Array::Read(context, array.get(), &arrayOk);  // A null array still reads its record
+
+			if (!array) {
+				post("Array 0x%08X not found on load", id);
+				*a_loadOk = false;
+			} else if (!ok || !arrayOk) {
+				post("Unable to load array 0x%08X from save game", id);
+				*a_loadOk = false;
+			}
+		}
+
+		return ok;
+	}
+
+	// The data of every running stack
+	bool VirtualMachine::ReadStacks(LoadStorageWrapper* a_wrapper, std::uint32_t a_stackCount, bool* a_loadOk)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
+
+		const auto context = MakeLoadContext(a_wrapper);
+		const auto post = [this](const char* a_format, std::uint32_t a_id) {
+			char message[0x400];
+			std::snprintf(message, sizeof(message), a_format, a_id);
+			FormatAndPostMessage(message, Severity::kError);
+		};
+
+		bool                    ok = true;     // The stream is still in step
+		bool                    allOk = true;  // Every stack loaded
+		BSScrapArray<VMStackID> failedStackIDs;
+
+		for (std::uint32_t i = 0; i < a_stackCount && ok; ++i) {
+			VMStackID stackID = 0;
+			ok = a_wrapper->ReadValue(stackID) == ErrorCode::kSuccess;
+			if (!ok) {
+				FormatAndPostMessage("Unable to load stack ID from save game", Severity::kError);  // `allOk` is not cleared, as in the original
+				break;
+			}
+
+			BSTSmartPointer<Stack> stack;
+			if (const auto it = allRunningStacks.find(stackID); it != allRunningStacks.end()) {
+				stack = it->second;
+			}
+			if (!stack) {
+				post("Stack %u not found on load", static_cast<std::uint32_t>(stackID));  // The body is not skipped: the stream goes out of step, as in the original
+				allOk = false;
+				continue;
+			}
+
+			bool stackOk = true;
+			ok = Storage::As<Storage::BSScript::Stack>(*stack).ReadBody(context, stackCallbackSaveInterface, &stackOk);
+			if (!ok || !stackOk) {
+				post("Unable to load stack %u from save game", static_cast<std::uint32_t>(stackID));
+				allOk = false;
+				failedStackIDs.push_back(stackID);
+			}
+		}
+
+		if (a_stackCount != 0 && !(ok && allOk)) {
+			// Stacks that were loaded half way, or that never got a tasklet, must not run: collected first, then discarded
+			std::vector<BSTSmartPointer<Stack>> discard;
+			for (auto& [id, stack] : allRunningStacks) {
+				if (!stack) {
+					continue;  // The original dereferences it without a check
+				}
+				const bool failed = std::find(failedStackIDs.begin(), failedStackIDs.end(), stack->stackID) != failedStackIDs.end();
+				if ((!stack->owningTasklet && stack->frames > 0) || failed) {
+					discard.push_back(stack);
+				}
+			}
+			for (const auto& stack : discard) {
+				DiscardRunningStack(stack);
+			}
+		}
+
+		*a_loadOk = *a_loadOk && allOk;
+		return ok;
+	}
+
+	// The function call and return messages that were waiting to run
+	bool VirtualMachine::ReadFunctionMessages(LoadStorageWrapper* a_wrapper, bool* a_loadOk)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
+
+		const auto context = MakeLoadContext(a_wrapper);
+
+		std::uint32_t count = 0;
+		bool          ok = a_wrapper->ReadValue(count) == ErrorCode::kSuccess;  // Stays 0 when the read fails
+
+		FunctionMessage message{};  // One for the whole loop, as in the original: the read overwrites it
+		for (std::uint32_t i = 0; i < count && ok; ++i) {
+			bool messageOk = true;
+			ok = Storage::As<Storage::BSScript::Internal::FunctionMessage>(message).Read(context, &messageOk);
+
+			if (!ok || !messageOk) {
+				FormatAndPostMessage("Failed to read function call/return message from save game", Severity::kError);
+				*a_loadOk = false;
+			} else {
+				if (!funcMsgQueue.Push(&message)) {
+					overflowFuncMsgs.push_back(message);
+				}
+				uiWaitingFunctionMessages += 1;  // Only when it was read
+			}
+		}
+		return ok;
+	}
+
+	// One list of section 5: the stacks waiting to be suspended or resumed
+	bool VirtualMachine::ReadSuspendedStacks(LoadStorageWrapper* a_wrapper, BSTCommonStaticMessageQueue<SuspendedStack, 128>* a_queue, BSTArray<SuspendedStack>* a_overflow, bool* a_loadOk)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
+
+		const auto context = MakeLoadContext(a_wrapper);
+
+		std::uint32_t count = 0;
+		bool          ok = a_wrapper->ReadValue(count) == ErrorCode::kSuccess;
+
+		SuspendedStack          suspended{};  // One for the whole loop, as in the original: the read overwrites it
+		BSScrapArray<VMStackID> failedStackIDs;
+
+		for (std::uint32_t i = 0; i < count && ok; ++i) {
+			bool recordOk = true;
+			ok = Storage::As<Storage::BSScript::Internal::SuspendedStack>(suspended).Read(context, &recordOk);
+
+			if (!ok || !recordOk) {
+				FormatAndPostMessage("Failed to read suspended stack from save game", Severity::kError);
+				*a_loadOk = false;
+				if (suspended.stack) {
+					failedStackIDs.push_back(suspended.stack->stackID);
+				}
+			} else if (!a_queue->Push(&suspended)) {
+				a_overflow->push_back(suspended);
+			}
+		}
+
+		if (!failedStackIDs.empty()) {
+			BSSpinLockGuard runningStacksGuard(runningStacksLock);
+			for (const auto stackID : failedStackIDs) {
+				const auto it = allRunningStacks.find(stackID);
+				if (it == allRunningStacks.end()) {
+					continue;
+				}
+				const BSTSmartPointer<Stack> stack = it->second;  // A reference outlives the erase
+				DiscardRunningStack(stack);
+			}
+		}
+		return ok;
+	}
+
+	// The queued unbinds: the object and the number of references to release for each
+	bool VirtualMachine::ReadQueuedUnbinds(LoadStorageWrapper* a_wrapper, bool* a_loadOk)
+	{
+		using ErrorCode = BSStorageDefs::ErrorCode;
+
+		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk18);
+
+		const auto context = MakeLoadContext(a_wrapper);
+
+		std::uint32_t count = 0;
+		bool          ok = a_wrapper->ReadValue(count) == ErrorCode::kSuccess;
+
+		for (std::uint32_t i = 0; i < count && ok; ++i) {
+			VMHandle      id = 0;
+			std::uint32_t refCount = 0;
+			ok = Storage::BSScript::Object::ReadQueuedUnbind(context, id, refCount);
+
+			BSTSmartPointer<Object> object;
+			*a_loadOk = GetSavedObject(id, object) && *a_loadOk;  // Also after a failed read, as in the original
+
+			if (ok && object) {
+				queuedUnbinds.push_back({ .obj = object, .refCount = refCount });
+			}
+		}
+
+		if (!ok) {
+			FormatAndPostMessage("Failed to read queued unbind array from save game", Severity::kError);
+		}
+		return ok;
+	}
+
+	// The end of the load for saves that were made while an object owned by a stack was waiting to be reset: those stacks are taken out of the suspended stacks the load
+	// read and suspended again one by one, so they wait for the reset
+	void VirtualMachine::SuspendPendingResetOwners(const std::unordered_set<VMStackID>& a_owners)
+	{
+		BSSpinLockGuard guard(suspendQueueLock);
+
+		std::vector<SuspendedStack> ownedStacks;  // A scrap array in vanilla
+
+		// Takes the entries whose stack is one of the owners and is not running out of an overflow array, keeping their order
+		const auto takeOwned = [&](BSTArray<SuspendedStack>& a_overflow) {
+			for (auto it = a_overflow.begin(); it != a_overflow.end();) {
+				const auto* stack = it->stack.get();
+				if (stack != nullptr && a_owners.contains(stack->stackID) && stack->state != Stack::State::kRunning) {
+					ownedStacks.push_back(*it);
+					it = a_overflow.erase(it);
+				} else {
+					++it;
+				}
+			}
+		};
+		takeOwned(*stacksToSuspendOverflow);
+		takeOwned(*stacksToResumeOverflow);
+
+		// Moves up to half as many entries, and one more, out of each queue into its overflow array (resume queue first, then the suspend queue)
+		const std::uint32_t drainCount = static_cast<std::uint32_t>(ownedStacks.size() >> 1) + 1;
+		bool                suspendDrained = false;
+		bool                resumeDrained = false;
+		for (std::uint32_t drained = 0; (!suspendDrained || !resumeDrained) && drained < drainCount; ++drained) {
+			SuspendedStack entry{};
+
+			if (!resumeDrained) {
+				if (stacksToResume->Pop(&entry)) {
+					stacksToResumeOverflow->push_back(entry);
+				} else {
+					resumeDrained = true;
+				}
+			}
+
+			if (!suspendDrained) {
+				if (stacksToSuspend->Pop(&entry)) {
+					stacksToSuspendOverflow->push_back(entry);
+				} else {
+					suspendDrained = true;
+				}
+			}
+		}
+
+		// Suspend them again. The two queues swap roles after each one, like `ProcessResumeQueue` does
+		for (const auto& owned : ownedStacks) {
+			SuspendStack(owned.stack, owned.funcCallQuery);
+			std::swap(stacksToSuspend, stacksToResume);
+			std::swap(stacksToSuspendOverflow, stacksToResumeOverflow);
+		}
 	}
 }

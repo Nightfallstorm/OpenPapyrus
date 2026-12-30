@@ -1,6 +1,10 @@
 #include "IFuncCallQuery.h"
 
+#include "engine/BSScript/Internal/RawFuncCallQuery.h"
+#include "engine/Storage/BSScript/ReadableStringTable.h"
 #include "engine/Storage/BSScript/Variable.h"
+#include "engine/TLSTaskFlagGuard.h"
+#include "engine/VM/OpenVM.h"
 #include "engine/Storage/BSScript/WritableStringTable.h"
 
 namespace Engine::Storage::BSScript::Internal
@@ -64,5 +68,51 @@ namespace Engine::Storage::BSScript::Internal
 			}
 		}
 		return true;
+	}
+
+	bool IFuncCallQuery::Read(const LoadContext& a_context, bool* a_ok, RE::BSTSmartPointer<RE::BSScript::Internal::IFuncCallQuery>& a_out)
+	{
+		using ErrorCode = RE::BSStorageDefs::ErrorCode;
+		using CallType = RE::BSScript::Internal::IFuncCallQuery::CallType;
+
+		const Engine::TLSTaskFlagGuard taskGuard(Engine::TLSTaskFlagGuard::unk14);
+
+		auto& strings = As<ReadableStringTable>(*a_context.stringTable);
+
+		a_out = nullptr;
+
+		std::uint8_t callType = 0;
+		bool         ok = a_context.storage->ReadValue(callType) == ErrorCode::kSuccess && callType < 4;
+
+		RE::BSFixedString                                 typeName("");
+		RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> objectType;
+		ok = ok && strings.ReadString(a_context.storage, typeName);
+		if (!typeName.empty()) {
+			// A type that cannot be found is not a failure of the stream, it only clears the caller's flag
+			*a_ok = a_context.vm->GetScriptObjectType1(typeName, objectType) && objectType && *a_ok;
+		}
+
+		RE::BSFixedString functionName("");
+		ok = ok && strings.ReadString(a_context.storage, functionName);
+
+		RE::BSScript::Variable self;
+		ok = ok && As<Variable>(self).Read(a_context, a_ok);
+
+		std::uint32_t argCount = 0;
+		ok = ok && a_context.storage->ReadValue(argCount) == ErrorCode::kSuccess;  // Stays 0 when the read fails
+
+		RE::BSScrapArray<RE::BSScript::Variable> args;
+		args.reserve(argCount);
+		RE::BSScript::Variable arg;
+		for (std::uint32_t i = 0; i < argCount && ok; ++i) {
+			ok = As<Variable>(arg).Read(a_context, a_ok);
+			args.push_back(arg);  // Added even when the read failed, as in the original. The array is dropped then
+		}
+
+		if (ok) {
+			a_out = RE::BSTSmartPointer<RE::BSScript::Internal::IFuncCallQuery>(
+				new Engine::BSScript::Internal::RawFuncCallQuery(static_cast<CallType>(callType), objectType, functionName, self, args));
+		}
+		return ok;
 	}
 }

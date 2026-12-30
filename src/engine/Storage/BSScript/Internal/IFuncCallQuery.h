@@ -13,6 +13,10 @@ namespace Engine::Storage::BSScript::Internal
 
 		// Writes the queued call: the call type, the object type's name, the function's name, the object and the arguments
 		bool Write(const SaveContext& a_context) const;
+
+		// Reads a queued call written by `Write`. A class that is not loaded only clears `a_ok`, the call is still made. `a_out` is only set when everything was read.
+		// False when the stream could not be read
+		[[nodiscard]] static bool Read(const LoadContext& a_context, bool* a_ok, RE::BSTSmartPointer<RE::BSScript::Internal::IFuncCallQuery>& a_out);
 	};
 	static_assert(sizeof(IFuncCallQuery) == sizeof(RE::BSScript::Internal::IFuncCallQuery));
 }

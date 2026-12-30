@@ -2,7 +2,9 @@
 
 #include "Variable.h"
 #include "WritableStringTable.h"
+#include "ReadableStringTable.h"
 #include "engine/TLSTaskFlagGuard.h"
+#include "engine/VM/OpenVM.h"
 
 namespace Engine::Storage::BSScript
 {
@@ -86,6 +88,57 @@ namespace Engine::Storage::BSScript
 			std::snprintf(message, sizeof(message), "Failed to write array 0x%08X to save game", static_cast<unsigned>(id));
 			PostSaveMessage(a_context, message, RE::BSScript::ErrorLogger::Severity::kError);
 		}
+		return ok;
+	}
+
+	bool Array::ReadTableEntry(const LoadContext& a_context, std::uint8_t& a_kind, TableEntry& a_out, bool* a_loadOk)
+	{
+		using ErrorCode = RE::BSStorageDefs::ErrorCode;
+		using Severity = RE::BSScript::ErrorLogger::Severity;
+
+		a_out = TableEntry{};
+
+		bool recordRead = a_context.vm->ReadVMHandle(a_context.storage, a_out.id) && a_context.storage->ReadValue(a_kind) == ErrorCode::kSuccess;
+
+		a_out.elementKind = a_kind;
+		if (!(a_kind <= 5 || (a_kind >= 0xB && a_kind <= 0xF))) {
+			PostLoadMessageF(a_context, Severity::kError, "Loaded invalid type %d for array 0x%X", static_cast<int>(a_kind), static_cast<std::uint32_t>(a_out.id));
+			*a_loadOk = false;
+			a_out.elementKind = 0;
+		}
+
+		if (a_out.elementKind == 1) {
+			recordRead = recordRead && As<ReadableStringTable>(*a_context.stringTable).ReadString(a_context.storage, a_out.className);
+		}
+
+		if (!recordRead || a_context.storage->ReadValue(a_out.length) != ErrorCode::kSuccess) {
+			PostLoadMessage(a_context, "Unable to load array table entry from save game", Severity::kError);
+			return false;
+		}
+		return true;
+	}
+
+	bool Array::Read(const LoadContext& a_context, RE::BSScript::Array* a_array, bool* a_arrayOk)
+	{
+		const Engine::TLSTaskFlagGuard taskGuard(Engine::TLSTaskFlagGuard::unk16);
+
+		if (a_array == nullptr) {
+			return true;
+		}
+
+		bool ok = true;
+		for (std::uint32_t i = 0; i < a_array->size(); ++i) {
+			RE::BSScript::Variable element;
+			ok = As<Variable>(element).Read(a_context, a_arrayOk);
+			if (!ok) {
+				PostLoadMessageF(a_context, RE::BSScript::ErrorLogger::Severity::kError, "Failed to read element data for element %u in array 0x%X from save", i,
+					static_cast<std::uint32_t>(a_context.vm->GetArraySaveID(a_array)));
+				break;
+			}
+
+			(*a_array)[i] = element;
+		}
+
 		return ok;
 	}
 }

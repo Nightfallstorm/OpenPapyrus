@@ -19,12 +19,15 @@ set(headers ${headers}
 	src/engine/Storage/BSScript/Internal/IFuncCallQuery.h
 	src/engine/Storage/BSScript/Internal/SuspendedStack.h
 	src/engine/Storage/BSScript/Object.h
+	src/engine/Storage/BSScript/ReadableStringTable.h
+	src/engine/Storage/BSScript/ReadableTypeTable.h
 	src/engine/Storage/BSScript/Stack.h
 	src/engine/Storage/BSScript/StackFrame.h
 	src/engine/Storage/BSScript/UnlinkedTypes/Function.h
 	src/engine/Storage/BSScript/Variable.h
 	src/engine/Storage/BSScript/WritableStringTable.h
 	src/engine/Storage/BSScript/WritableTypeTable.h
+	src/engine/Storage/ScrapChunkQueue.h
 	src/engine/Storage/Storage.h
 	src/engine/Stub.h
 	src/engine/TLSTaskFlagGuard.h
@@ -52,12 +55,15 @@ set(headers ${headers}
 	src/reference/Storage/BSScript/Internal/IFuncCallQuery.h
 	src/reference/Storage/BSScript/Internal/SuspendedStack.h
 	src/reference/Storage/BSScript/Object.h
+	src/reference/Storage/BSScript/ReadableStringTable.h
+	src/reference/Storage/BSScript/ReadableTypeTable.h
 	src/reference/Storage/BSScript/Stack.h
 	src/reference/Storage/BSScript/StackFrame.h
 	src/reference/Storage/BSScript/UnlinkedTypes/Function.h
 	src/reference/Storage/BSScript/Variable.h
 	src/reference/Storage/BSScript/WritableStringTable.h
 	src/reference/Storage/BSScript/WritableTypeTable.h
+	src/reference/Storage/ScrapChunkQueue.h
 	src/reference/Storage/Storage.h
 	src/script/native/Papyrus.h
 )
