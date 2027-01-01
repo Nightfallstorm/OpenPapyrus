@@ -9,7 +9,6 @@ set(headers ${headers}
 	src/engine/BSScript/Internal/VMInterface.h
 	src/engine/BSScript/LinkerProcessor.h
 	src/engine/BSScript/Util.h
-	src/engine/Compatibility/CompatibilityHelper.h
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.h
 	src/engine/Stack/Suspension/SuspendedStackManager.h
 	src/engine/Storage/BSScript/Array.h
@@ -31,10 +30,8 @@ set(headers ${headers}
 	src/engine/Storage/Storage.h
 	src/engine/Stub.h
 	src/engine/TLSTaskFlagGuard.h
-	src/engine/Tasklet/TaskletManager.h
-	src/engine/Tasklet/TaskletUpdateWindow.h
-	src/engine/Tasklet/WorkerNatives.h
 	src/engine/VM/OpenVM.h
+	src/engine/VM/VMWorkManager.h
 	src/engine/VRPlayroom.h
 	src/hook/hooks.h
 	src/reference/BSScript/IObjectProcessor.h
@@ -46,8 +43,6 @@ set(headers ${headers}
 	src/reference/BSScript/Internal/VirtualMachine.h
 	src/reference/BSScript/LinkerProcessor.h
 	src/reference/BSScript/Util.h
-	src/reference/Stub.h
-	src/reference/TLSTaskFlagGuard.h
 	src/reference/Storage/BSScript/Array.h
 	src/reference/Storage/BSScript/ByteCode/Argument.h
 	src/reference/Storage/BSScript/Internal/AttachedScript.h
@@ -65,5 +60,7 @@ set(headers ${headers}
 	src/reference/Storage/BSScript/WritableTypeTable.h
 	src/reference/Storage/ScrapChunkQueue.h
 	src/reference/Storage/Storage.h
+	src/reference/Stub.h
+	src/reference/TLSTaskFlagGuard.h
 	src/script/native/Papyrus.h
 )

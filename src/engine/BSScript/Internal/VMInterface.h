@@ -243,7 +243,12 @@ namespace Engine::BSScript::Internal
 		// Explicit compatibility functions
 		RE::BSScript::Internal::VirtualMachine* AsVanillaVM();
 
-		// Members
+#ifndef NDEBUG
+		// Sanity checks
+		void DebugChecks();
+#endif
+
+		// Members - Any members marked STUB_ are to be considered unused and should not be accessed. They are kept for compatibility layout only
 		ErrorLogger*                                               errorLogger;                                        // 0080
 		IMemoryPagePolicy*                                         memoryPagePolicy;                                   // 0088
 		IObjectHandlePolicy*                                       handlePolicy;                                       // 0090
@@ -258,12 +263,12 @@ namespace Engine::BSScript::Internal
 		BSTHashMap<VMTypeID, BSFixedString>                        typeIDToObjectType{};                               // 0188
 		BSTHashMap<BSFixedString, VMTypeID>                        objectTypeToTypeID{};                               // 01B8
 		BSTArray<BSTSmartPointer<ObjectTypeInfo>>                  typesToUnload;                                      // 01E8
-		mutable BSSpinLock                                         funcQueueLock;                                      // 0200
-		BSTStaticFreeList<FunctionMessage, 1024>                   funcMsgPool;                                        // 0208
-		BSTCommonLLMessageQueue<FunctionMessage>                   funcMsgQueue;                                       // 8220
-		BSTArray<FunctionMessage>                                  overflowFuncMsgs;                                   // 8248
-		BSTArray<CodeTasklet*>                                     vmTasks;                                            // 8260
-		std::uint32_t                                              uiWaitingFunctionMessages{ 0 };                     // 8278
+		mutable BSSpinLock                                         STUB_funcQueueLock;                                 // 0200
+		BSTStaticFreeList<FunctionMessage, 1024>                   STUB_funcMsgPool;                                   // 0208
+		BSTCommonLLMessageQueue<FunctionMessage>                   STUB_funcMsgQueue;                                  // 8220
+		BSTArray<FunctionMessage>                                  STUB_overflowFuncMsgs;                              // 8248
+		BSTArray<CodeTasklet*>                                     STUB_vmTasks;                                       // 8260
+		std::uint32_t                                              STUB_uiWaitingFunctionMessages{ 0 };                // 8278
 		bool                                                       overstressed{ false };                              // 827C
 		bool                                                       initialized{ false };                               // 827D
 		std::uint16_t                                              pad827E{};                                          // 827E
@@ -330,12 +335,12 @@ namespace Engine::BSScript::Internal
 	static_assert(offsetof(VMInterface, typeIDToObjectType) == 0x188);
 	static_assert(offsetof(VMInterface, objectTypeToTypeID) == 0x1B8);
 	static_assert(offsetof(VMInterface, typesToUnload) == 0x1E8);
-	static_assert(offsetof(VMInterface, funcQueueLock) == 0x200);
-	static_assert(offsetof(VMInterface, funcMsgPool) == 0x208);
-	static_assert(offsetof(VMInterface, funcMsgQueue) == 0x8220);
-	static_assert(offsetof(VMInterface, overflowFuncMsgs) == 0x8248);
-	static_assert(offsetof(VMInterface, vmTasks) == 0x8260);
-	static_assert(offsetof(VMInterface, uiWaitingFunctionMessages) == 0x8278);
+	static_assert(offsetof(VMInterface, STUB_funcQueueLock) == 0x200);
+	static_assert(offsetof(VMInterface, STUB_funcMsgPool) == 0x208);
+	static_assert(offsetof(VMInterface, STUB_funcMsgQueue) == 0x8220);
+	static_assert(offsetof(VMInterface, STUB_overflowFuncMsgs) == 0x8248);
+	static_assert(offsetof(VMInterface, STUB_vmTasks) == 0x8260);
+	static_assert(offsetof(VMInterface, STUB_uiWaitingFunctionMessages) == 0x8278);
 	static_assert(offsetof(VMInterface, overstressed) == 0x827C);
 	static_assert(offsetof(VMInterface, initialized) == 0x827D);
 	static_assert(offsetof(VMInterface, suspendQueue1) == 0x8280);

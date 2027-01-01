@@ -3,15 +3,11 @@
 #pragma clang diagnostic ignored "-Wunused-private-field"
 
 #include "../BSScript/Internal/CodeTasklet.h"
-#include "../Stub.h"
-#include "../Tasklet/TaskletUpdateWindow.h"
 #include "RE/C/CodeTasklet.h"
 #include "RE/V/VirtualMachine.h"
+#include "VMWorkManager.h"
 #include "engine/BSScript/IVirtualMachine.h"
-#include "engine/BSScript/LinkerProcessor.h"
-#include "engine/Compatibility/CompatibilityHelper.h"
 #include "engine/Stack/Suspension/SuspendedStackManager.h"
-#include "engine/Tasklet/TaskletManager.h"
 
 #include <unordered_set>
 
@@ -68,8 +64,6 @@ namespace Engine::BSScript::Internal
 
 		void Update(float a_budget);
 
-		void UpdateTasklets(float a_budget);
-
 		void SetOverstressed(bool a_set);
 
 		bool IsCompletelyFrozen() const;
@@ -93,8 +87,6 @@ namespace Engine::BSScript::Internal
 		bool TypeIsValid(const BSFixedString& a_className);
 
 		bool ReloadType(const char* a_className);
-
-		void TasksToJobs(BSJobs::JobList& a_jobList);
 
 		void CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const;
 
@@ -254,21 +246,13 @@ namespace Engine::BSScript::Internal
 
 		bool StartScriptExecution(const BSTSmartPointer<Stack>& a_stack);  // 0x1261B90
 
-		FunctionCallStatus AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets);  // 0x1261CB0
+		FunctionCallStatus AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets);
 
 		bool AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets, bool a_wakeWaiters = true);  // 0x1262760
 
 		// ----------------------------------------- New methods ---------------------------------------------- //
 		void AttemptStackResume(SuspendedStack& a_suspendedStack, bool a_callingFromTasklets);
 		void PrepareForSave();
-
-		// Update window (see TaskletUpdateWindow.h)
-		bool          IsUpdateWindowOpen() const noexcept { return updateRequests.load(std::memory_order_relaxed) != UpdateWindow::Closed(); }
-		bool          RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, IFunction::CallResult& a_resultOut);  // Tasklet worker side
-		void          ProcessUpdateWindow(float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart);
-		std::uint32_t ServeUpdateRequests(UpdateWindow::Request* a_list);
-		void          OpenUpdateWindow();
-		void          CloseUpdateWindow();
 		// ---------------------------------------------------------------------------------------------------- //
 
 		// DIVERGENCE: Stack creation is publicly accessible for Papyrus API
@@ -277,9 +261,6 @@ namespace Engine::BSScript::Internal
 
 	private:
 		void ProcessResetQueue(float a_budget);  // 0x1262BD0
-
-		// DIVERGENCE: Takes the start and the total budget of the owning Update, the update window serving phase at its end measures against them
-		void ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount);  // 0x1262EE0
 
 		void ProcessResumeQueue(float a_budgetMS, uint32_t& a_suspendedStacksCount);  // 0x1263160
 
@@ -307,8 +288,6 @@ namespace Engine::BSScript::Internal
 		bool CreateArrayNoLock(TypeInfo a_elementType, uint32_t a_size, BSTSmartPointer<Array>& a_outArray);  // 0x1264EB0
 
 		bool AllStacksFrozen() const;  // 0x1264FD0
-
-		bool PopNextFunctionMessage(FunctionMessage& a_functionMessage);  // 0x1265170
 
 		bool FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const;  // 0x1265260
 
@@ -345,11 +324,8 @@ namespace Engine::BSScript::Internal
 
 		// Members
 		BSTSmartPointer<VMInterface> vmInterface;
-		TaskletManager               taskletManager;
+		VMWorkManager                workManager;
 		SuspendedStackManager        suspendedStackManager;
-		// DIVERGENCE: Update window state, see TaskletUpdateWindow.h
-		std::atomic<UpdateWindow::Request*> updateRequests{ UpdateWindow::Closed() };  // Head of the pushed requests (LIFO), or Closed()
-		CompatibilityHelper                 compatibilityHelper{};
 	};
 }
 
