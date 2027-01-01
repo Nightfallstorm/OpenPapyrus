@@ -121,6 +121,23 @@ namespace hook
 		}
 	};
 
+#if USE_REFERENCE_VM == false
+	// Grab Skyrim and any SKSE mod that does latent functions
+	struct SetWaitingOnLatentHook
+	{
+		static void thunk(void* VM, VMStackID a_stackID);
+		static void Install()
+		{
+			const auto target = REL::Relocation(REL::VariantID(98128, 104851, 0x1281200));
+
+			SKSE::GetTrampoline().write_branch<5>(target.address(), &thunk);
+
+			logger::info("SetWaitingOnLatentHook hooked at address {:x}", target.address());
+			logger::info("SetWaitingOnLatentHook hooked at offset {:x}", target.offset());
+		}
+	};
+#endif
+
 	struct ReturnToMainMenuHook
 	{
 		static std::uint64_t thunk(std::uint64_t unk0, std::uint64_t unk1, std::uint64_t unk2, std::uint64_t unk3)

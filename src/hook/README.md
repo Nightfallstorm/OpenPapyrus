@@ -47,6 +47,21 @@ the queue destructor returns every node to the pool before it dies (not exercise
   the queue instead of failing. Functors that ask to be requeued still allocate from the write queue's pool each frame.
 - The old 512-entry pools stay in `SkyrimVM` unused.
 
+## Latent calls
+
+Code: `SetWaitingOnLatentHook` in [`hooks.h`](hooks.h) and [`hooks.cpp`](hooks.cpp). Not installed when `USE_REFERENCE_VM` is set (the reference VM keeps the game's own function).
+
+**Vanilla:** a latent native (the game's `RemoveItem`, `MoveTo`, `Utility.Wait`, or a plugin's) tells the VM that the calling stack now waits for the native to finish by calling
+`VirtualMachine::SetWaitingForLatent(stackID)`. The game and plugins call that function directly, by address. It is a plain member function, not one of the `IVirtualMachine` virtuals, so
+swapping the VM object does not redirect it.
+
+**Engine:** the whole function is replaced, and the call goes to `OpenVM::SetWaitingForLatent` (which parks the stack in `waitingLatentReturns`, as the original does for the original VM's fields). The
+thunk takes the VM pointer the game passes, and ignores it: the only VM is the singleton.
+
+**Limits:**
+- The thunk can run on any thread that starts a latent native, including while that thread holds its own locks. `SetWaitingForLatent` only takes `runningStacksLock`.
+- The VM singleton must exist when a latent native runs (it is created with the game's VM), and the thunk does not check.
+
 ## VR hooks
 
 `ReturnToMainMenuHook` wraps the call the game makes when it returns to the main menu and
