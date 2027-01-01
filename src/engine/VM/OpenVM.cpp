@@ -26,7 +26,6 @@
 #include "engine/BSScript/Util.h"
 #include "engine/Stack/Memory/SlabMemoryPagePolicy.h"
 #include "engine/TLSTaskFlagGuard.h"
-#include "engine/Tasklet/WorkerNatives.h"
 #include "engine/VRPlayroom.h"
 
 #include "SKSE/Impl/Util.h"
@@ -89,12 +88,6 @@ namespace
 			}
 		}
 		a_cursor = cur;
-	}
-
-	void TaskProcess(void* a_tasklet)
-	{
-		const auto tasklet = reinterpret_cast<Engine::BSScript::Internal::CodeTasklet*>(a_tasklet);
-		return tasklet->Process();
 	}
 
 	/*Noting divergence from original Skyrim. We pass stack and ErrorLogger manually to avoid the logging in `AttemptFunctionCall`
@@ -499,16 +492,16 @@ namespace Engine::BSScript::Internal
 
 	void OpenVM::Update(float a_budget)
 	{
-		// DIVERGENCE: Suspended stack manager greatly frees up CPU for the resume tasks with the vast majority
-		// of suspended stack retry polling gone. The budget is shifted to give more weight to the function messages
-		// to prioritize script throughput
-		constexpr float kMessageBudgetFrac = 0.70f;  // Move 25% of the budget from resume to message
+#ifndef NDEBUG
+		// Once-per-frame debug checks to spot any data loss
+		vmInterface->DebugChecks();
+#endif
+
 		constexpr float kResetBudgetFrac = 0.05f;
 		constexpr float kArrayCleanupBudgetFrac = 0.05f;
 		constexpr float kObjectCleanupBudgetFrac = 0.05f;
 		constexpr float kResumeBudgetFrac = 0.15f;
 
-		const float messageBudget = kMessageBudgetFrac * a_budget;
 		const float resetBudget = kResetBudgetFrac * a_budget;
 		const float arrayCleanupBudget = kArrayCleanupBudgetFrac * a_budget;
 		const float objectCleanupBudget = kObjectCleanupBudgetFrac * a_budget;
@@ -518,12 +511,7 @@ namespace Engine::BSScript::Internal
 
 		StatsEvent event{};
 
-		// DIVERGENCE: For compatibility, a helper is added that slows specific functions that are known to mistime when ran back-to-back
-		// The long term direction is to patch the individual functions to play nice with the speedups so scripts still have the expected end state
-		// See the `Compatibility` README
-		compatibilityHelper.MarkUpdateStart();
-
-		const auto updateStart = std::chrono::steady_clock::now();
+		const auto startTime = std::chrono::steady_clock::now();
 
 		{
 			BSSpinLockGuard freezeGuard(vmInterface->frozenStacksLock);
@@ -543,10 +531,6 @@ namespace Engine::BSScript::Internal
 					vmInterface->freezeState = VMInterface::FreezeState::kNotFrozen;
 				}
 
-				// DIVERGENCE: Update window. Opens before any process loop runs, tasklet workers can hand natives over from here on. The message queue runs last
-				// and its tail serves them (see ProcessUpdateWindow). Nothing else waits on the workers, so the loops in between simply leave hand-overs pending
-				OpenUpdateWindow();
-
 				ProcessResetQueue(resetBudget);
 
 				ProcessResumeQueue(resumeBudget, event.suspendedStacksCount);
@@ -555,7 +539,20 @@ namespace Engine::BSScript::Internal
 
 				ProcessObjectCleanup(objectCleanupBudget, event.detachedObjectCount);
 
-				ProcessMessageQueue(messageBudget, a_budget, updateStart, event.runningStacksCount, event.functionMsgCount);
+				{
+					BSSpinLockGuard guard(vmInterface->runningStacksLock);
+					event.runningStacksCount = vmInterface->allRunningStacks.size();
+				}
+
+				{
+					event.functionMsgCount = workManager.GetPendingUICount();
+				}
+
+				const auto currentTime = std::chrono::steady_clock::now();
+				const auto microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
+				const auto  budgetMicroSeconds = static_cast<std::int64_t>(a_budget * 1000.0f);
+				const float remainingMicroSeconds = static_cast<float>(budgetMicroSeconds - microSecondsElapsed);
+				workManager.ProcessUIWork(remainingMicroSeconds / 1000.0f);
 
 				BSSpinLockGuard typeInfoGuard(vmInterface->typeInfoLock);
 
@@ -602,25 +599,6 @@ namespace Engine::BSScript::Internal
 
 		if (shouldSendStatsEvent) {
 			static_cast<BSTEventSource<StatsEvent>*>(vmInterface.get())->SendEvent(&event);
-		}
-	}
-
-	void OpenVM::UpdateTasklets([[maybe_unused]] float a_budget)
-	{
-		if (vmInterface->vmTasks.empty()) {
-			return;
-		}
-
-		// Copies tasklets locally, then clears the instance buffer
-		BSScrapArray<CodeTasklet*> codeTasklets;
-		for (auto tasklet : vmInterface->vmTasks) {
-			codeTasklets.push_back(tasklet);
-		}
-		vmInterface->vmTasks.clear();
-
-		// The tasklets will self-insert themselves back into the tasks as-needed
-		for (const auto task : codeTasklets) {
-			task->Process();
 		}
 	}
 
@@ -762,9 +740,8 @@ namespace Engine::BSScript::Internal
 
 	bool OpenVM::ReloadType(const char* a_className)
 	{
-		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
-		// ReloadType may not need this, it is a pre-caution more than anything
-		TaskletExecutionGuard taskletGuard(taskletManager);
+		// ReloadType could reload a type actively being used by an async worker, so they must be parked
+		PendingWorkGuard workGuard(workManager);
 
 		BSSpinLockGuard guard(vmInterface->typeInfoLock);
 		vmInterface->linker.allowRelinking = true;
@@ -782,21 +759,6 @@ namespace Engine::BSScript::Internal
 
 		vmInterface->linker.allowRelinking = false;
 		return reloadSuccessful;
-	}
-
-	void OpenVM::TasksToJobs(BSJobs::JobList& a_jobList)
-	{
-		BSSpinLockGuard guard(vmInterface->funcQueueLock);
-
-		for (const auto& task : vmInterface->vmTasks) {
-			TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk59);
-			auto             jobInstance = BSJobs::JobListLocal::JobInstance();
-			jobInstance.func = TaskProcess;
-			jobInstance.data = task;
-			a_jobList.jobList->jobArray.emplace_back(jobInstance);
-		}
-
-		vmInterface->vmTasks.clear();
 	}
 
 	void OpenVM::CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const
@@ -1848,7 +1810,7 @@ namespace Engine::BSScript::Internal
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// SaveGame normally runs after all stacks are frozen, which effectively halts tasklet execution in both engines.
 		// This guard is more of a fail-safe just in case
-		TaskletExecutionGuard taskletGuard(taskletManager);
+		PendingWorkGuard workGuard(workManager);
 		PrepareForSave();
 
 		const auto errorLogger = vmInterface->errorLogger;
@@ -1895,7 +1857,6 @@ namespace Engine::BSScript::Internal
 
 		// Section 4: function message queue
 		{
-			BSSpinLockGuard guard(vmInterface->funcQueueLock);
 			ok = ok && WriteFunctionMessages(a_wrapper);
 		}
 
@@ -1950,7 +1911,7 @@ namespace Engine::BSScript::Internal
 		// DIVERGENCE: Tasklet execution is separated from the VM, so must halt here
 		// LoadGame normally loads the freeze state from the save, which in effect has all stacks paused anyway
 		// This guard is more of a fail-safe just in case
-		TaskletExecutionGuard taskletGuard(taskletManager);
+		PendingWorkGuard workGuard(workManager);
 
 		// DIVERGENCE: Only this version loads, the one SE, AE and VR write. The original also loads older ones, through readers that handle the layouts of the versions
 		// before 6 (32 bit handles before 5, no queued unbinds before 4, no arrays before 3, 16 bit string indices before 6)
@@ -2035,7 +1996,6 @@ namespace Engine::BSScript::Internal
 
 		// Section 4: function message queue
 		{
-			BSSpinLockGuard guard(vmInterface->funcQueueLock);
 			ok = ok && ReadFunctionMessages(a_wrapper, a_loadOk);
 		}
 
@@ -2137,21 +2097,13 @@ namespace Engine::BSScript::Internal
 
 	void OpenVM::DropAllRunningData()
 	{
-		// DIVERGENCE: Tasklet manager runs VM tasks independently of framerate or other barriers, so we must manually stop them here
-		TaskletExecutionGuard taskletGuard(taskletManager);
-		taskletManager.ClearAllTasks();
+		// Pause all work before clearing the VM state
+		PendingWorkGuard workGuard(workManager);
+
 
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		vmInterface->vmTasks.clear();
 
-		{
-			BSSpinLockGuard guard(vmInterface->funcQueueLock);
-			FunctionMessage emptyFunctionMessage{};
-			while (vmInterface->funcMsgQueue.Pop(&emptyFunctionMessage)) {}
-			vmInterface->overflowFuncMsgs.clear();
-			vmInterface->overflowFuncMsgs.shrink_to_fit();
-			vmInterface->uiWaitingFunctionMessages = 0;
-		}
+		workManager.ClearAllPendingWork();
 
 		{
 			BSSpinLockGuard guard(vmInterface->suspendQueueLock);
@@ -2327,8 +2279,8 @@ namespace Engine::BSScript::Internal
 
 	void OpenVM::DumpRunningStacksToLog()
 	{
-		// DIVERGENCE: Tasklet manager runs VM tasks independently of framerate or other barriers, so we must manually stop them here before printing state
-		TaskletExecutionGuard guard(taskletManager);
+		// Pause all work before running through the VM state
+		PendingWorkGuard workGuard(workManager);
 
 		// Original: BSTScrapSet<VMStackID> on the thread scrap heap
 		std::unordered_set<VMStackID> dumpedStacks;
@@ -2354,18 +2306,14 @@ namespace Engine::BSScript::Internal
 		};
 
 		{
-			BSSpinLockGuard queueGuard(vmInterface->funcQueueLock);
-
-			for (auto& message : vmInterface->funcMsgQueue.Locked()) {
+			const auto funcMessages = workManager.TakeAllUIWork();
+			for (auto& message : funcMessages) {
 				if (message.type == FunctionMessage::Type::kCall) {
 					dumpIfPending(message.stack.get(), message.funcQuery);
 				}
 			}
-
-			for (auto& message : vmInterface->overflowFuncMsgs) {
-				if (message.type == FunctionMessage::Type::kCall) {
-					dumpIfPending(message.stack.get(), message.funcQuery);
-				}
+			for (auto& message : funcMessages) {
+				workManager.QueueUIWork(message);
 			}
 		}
 
@@ -2398,8 +2346,7 @@ namespace Engine::BSScript::Internal
 
 	void OpenVM::PushTask(CodeTasklet* a_tasklet)
 	{
-		// DIVERGENCE: The tasklet manager handles all VM tasks now
-		taskletManager.PushTask(a_tasklet);
+		workManager.QueueAsyncWork(VMWorkManager::TaskletWork{ BSTSmartPointer(a_tasklet) });
 	}
 
 	bool OpenVM::QueueFunctionCall(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query)
@@ -2408,24 +2355,13 @@ namespace Engine::BSScript::Internal
 			vmInterface->profilePolicy->StackFramePushQueued(a_stack->stackID, a_stack->frames, a_query);
 		}
 
-		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-
-		BSSpinLockGuard funcQueueGuard(vmInterface->funcQueueLock);
 		FunctionMessage functionMessage{};
 		functionMessage.type = FunctionMessage::Type::kCall;
 		functionMessage.stack = a_stack;
 		functionMessage.funcQuery = a_query;
 
-		bool pushed = vmInterface->funcMsgQueue.Push(&functionMessage);
-
-		if (!pushed) {
-			vmInterface->overflowFuncMsgs.push_back(functionMessage);
-			pushed = true;
-		}
-
-		vmInterface->uiWaitingFunctionMessages += 1;
-
-		return pushed;
+		workManager.QueueUIWork(functionMessage);
+		return true;
 	}
 
 	void OpenVM::QueueReturn(const BSTSmartPointer<Stack>& a_stack)
@@ -2435,21 +2371,11 @@ namespace Engine::BSScript::Internal
 			vmInterface->profilePolicy->StackFramePopQueued(a_stack->stackID, a_stack->frames - 1, a_stack->top->self, owningFunction->GetObjectTypeName(), owningFunction->GetStateName(), owningFunction->GetName());
 		}
 
-		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard  funcQueueGuard(vmInterface->funcQueueLock);
-
 		FunctionMessage functionMessage{};
 		functionMessage.type = FunctionMessage::Type::kReturn;
 		functionMessage.stack = a_stack;
 		functionMessage.funcQuery = nullptr;
-
-		bool pushed = vmInterface->funcMsgQueue.Push(&functionMessage);
-
-		if (!pushed) {
-			vmInterface->overflowFuncMsgs.push_back(functionMessage);
-		}
-
-		vmInterface->uiWaitingFunctionMessages += 1;
+		workManager.QueueUIWork(functionMessage);
 	}
 
 	void OpenVM::FreezeStack(const BSTSmartPointer<Stack>& a_stack)
@@ -2594,7 +2520,6 @@ namespace Engine::BSScript::Internal
 		const auto topSelfObject = topFrame != nullptr && topFrame->self.IsObject() ? topFrame->self.GetObject() : nullptr;
 		const auto functionSelfObject = functionSelf.IsObject() ? functionSelf.GetObject() : nullptr;
 
-		// DIVERGENCE: TaskletManager holds the suspended stacks that are waiting for a specific object to become claimable
 		// This scope exit allows all object lock events to notify after a function call or return completes, regardless of the result
 		const stl::scope_exit notifyFreeObjects{ [&]() noexcept {
 			// Notify on any free locks after the function return completes for all cases
@@ -2655,7 +2580,6 @@ namespace Engine::BSScript::Internal
 
 		BSTSmartPointer<ObjectTypeInfo> targetTypeInfo = nullptr;
 		BSTSmartPointer<IFunction>      function = nullptr;
-		bool                            isAutoPropertyAccessor = false;
 		switch (callType) {
 		case IFuncCallQuery::CallType::kMember:
 			{
@@ -2700,9 +2624,6 @@ namespace Engine::BSScript::Internal
 
 					return abortCall();
 				}
-
-				// The linker only sets a getter/setter when there is no auto var, so this is the game's AutoPropGet/SetFunction
-				isAutoPropertyAccessor = propertyTypeInfo.autoVarIndex != -1;
 				break;
 			}
 		default:
@@ -2711,118 +2632,83 @@ namespace Engine::BSScript::Internal
 			}
 		}
 
-		// DIVERGENCE: The vast majority of tasklet native functions are safe to call anytime during a game session (ex: `Math.tangent`, `Game.GetFormFromFile`), as
-		// tasklet natives are expected to enforce thread-safety, not the VM.
-		// However, testing showed a rare case where a mod's tasklet native broke when unbounded from tasklet workers, so all
-		// natives are marked unsafe.
-		// Performance: Most real-world scripts use significantly more non-tasklet natives than natives, they will see little performance loss
-		// Some scripts use notable tasklet natives and will see greater performance loss. All scripts will be massively faster than vanilla in the vast
-		// majority of cases
-		// Auto-property accessors report native but only copy a variable of the locked object, so they stay on the tasklet like vanilla
-		// DIVERGENCE: The few natives in `WorkerNatives` are known to be safe and stay on the worker
-		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets() &&
-		                                          (!function->GetIsNative() || isAutoPropertyAccessor || WorkerNatives::CanRunOnWorker(function.get()));
+		// TODO: https://github.com/Nightfallstorm/OpenPapyrus/issues/45
+		// Setup tiered execution speed for safe and fast native execution. For now, all natives are treated as game-bound, but this itself is not safe!
+		const bool functionCallableFromTasklets = !function->GetIsNative();
 
-		// DIVERGENCE: Update window. While the window is open, a tasklet hands its non-tasklet native to the update thread instead of queueing it for the next Update.
-		// `a_callingFromTasklets` can also be true on the update thread (`PapyrusVM.ShallowClone`), which would then wait for itself, so check for a real worker
-		const bool handOverToUpdateThread = a_callingFromTasklets && !functionCallableFromTasklets && TaskletManager::IsWorkerThread() && IsUpdateWindowOpen();
-
-		if (!a_callingFromTasklets || functionCallableFromTasklets || handOverToUpdateThread) {
-			if (!ValidateSignatureAndFixupNones(function, args, vmInterface->errorLogger, a_stack)) {
-				return abortCall();
-			}
-
-			switch (a_stack->PushFrame(function, objectTypeInfo, functionSelf, args)) {
-			case IMemoryPagePolicy::AllocationStatus::kSuccess:
-				{
-					IFunction::CallResult callResult;
-					if (handOverToUpdateThread) {
-						if (!RunNativeOnUpdateThread(a_stack, function, callResult)) {
-							// The window closed between the check and the hand-over. Retry may read a different receiver.
-							a_stack->PopFrame();
-							releaseTakenLock();
-							QueueFunctionCall(a_stack, a_query);
-							return FunctionCallStatus::kStalled;
-						}
-					} else {
-						// DIVERGENCE: A stack woken by a lock release can get here in the same `Update` as a deferred native, so it follows the compatibility helper too
-						if (!a_callingFromTasklets && compatibilityHelper.IsBlockedForUpdateWindow(function.get(), a_stack)) {
-							callResult = IFunction::CallResult::kFailedRetry;
-						} else {
-							if (!a_callingFromTasklets) {
-								compatibilityHelper.NoteFunctionCall(function.get(), a_stack);
-							} else if (!isAutoPropertyAccessor) {
-								// Auto-property accessors are never in the deferred list, skip the lookup on every read and write
-								compatibilityHelper.NoteWorkerCall(function.get(), a_stack);
-							}
-							callResult = function->Call(a_stack, vmInterface->errorLogger, vmInterface->AsVanillaVM(), a_callingFromTasklets);
-						}
-					}
-
-					switch (callResult) {
-					case IFunction::CallResult::kCompleted:
-						{
-							if (AttemptFunctionReturn(a_stack, true, a_callingFromTasklets)) {
-								return FunctionCallStatus::kComplete;
-							}
-							return FunctionCallStatus::kStalled;
-						}
-
-					case IFunction::CallResult::kSetupForVM:
-						{
-							return FunctionCallStatus::kRunning;
-						}
-
-					case IFunction::CallResult::kInProgress:
-						{
-							// NOTE: Latents can return `kInProgress`, and also theoretically can invoke `ReturnFromLatent`
-							// while this function call is completing on a separate thread (or even as part of `call` although that shouldn't be viable)
-							// After returning here from a tasklet, the tasklet must *not* do anything other than cleanly back all the way out and stop the
-							// current process slice. This is the case today, so it's not a real risk to allow Latents to run within tasklets in the Update window
-							return FunctionCallStatus::kStalled;
-						}
-					case IFunction::CallResult::kFailedRetry:
-						{
-							a_stack->PopFrame();
-							releaseTakenLock();
-							a_stack->state = Stack::State::kRetryCall;
-							SuspendStack(a_stack, a_query, { .reason = SuspendReason::kOther });
-							return FunctionCallStatus::kStalled;
-						}
-					case IFunction::CallResult::kFailedAbort:
-						{
-							a_stack->PopFrame();
-							return abortCall();
-						}
-					default:
-						{
-							stl::report_and_fail("Unexpected call result");
-						}
-					}
-				}
-			case IMemoryPagePolicy::AllocationStatus::kFailed:
-				{
-					FormatAndPostError(vmInterface->errorLogger, a_stack, Severity::kError, "Unable to push new stack frame to call %s.%s()", typeName(), fnName.c_str());
-					return abortCall();
-				}
-			case IMemoryPagePolicy::AllocationStatus::kOutOfMemory:
-				{
-					a_stack->state = Stack::State::kWaitingOnMemory;
-					releaseTakenLock();
-					SuspendStack(a_stack, a_query, { .reason = SuspendReason::kOther });
-					return FunctionCallStatus::kStalled;
-				}
-			default:
-				{
-					stl::report_and_fail("Unexpected allocation status result");
-				}
-			}
+		if (a_callingFromTasklets && !functionCallableFromTasklets) {
+			// A tasklet (an async worker, or the update thread waking a waiter in tasklet mode) does not run game-bound natives. Give the callee lock
+			// back and queue the call for the UI thread, like vanilla. The UI thread decodes the call again from scratch
+			releaseTakenLock();
+			QueueFunctionCall(a_stack, a_query);
+			return FunctionCallStatus::kStalled;
 		}
 
-		// Do not hold a separate receiver while a retry reacquires the caller.
-		releaseTakenLock();
-		QueueFunctionCall(a_stack, a_query);
-		return FunctionCallStatus::kStalled;
+		if (!ValidateSignatureAndFixupNones(function, args, vmInterface->errorLogger, a_stack)) {
+			return abortCall();
+		}
+
+		switch (a_stack->PushFrame(function, objectTypeInfo, functionSelf, args)) {
+		case IMemoryPagePolicy::AllocationStatus::kSuccess:
+			{
+				switch (function->Call(a_stack, vmInterface->errorLogger, vmInterface->AsVanillaVM(), a_callingFromTasklets)) {
+				case IFunction::CallResult::kCompleted:
+					{
+						if (AttemptFunctionReturn(a_stack, true, a_callingFromTasklets)) {
+							return FunctionCallStatus::kComplete;
+						}
+						return FunctionCallStatus::kStalled;
+					}
+
+				case IFunction::CallResult::kSetupForVM:
+					{
+						return FunctionCallStatus::kRunning;
+					}
+
+				case IFunction::CallResult::kInProgress:
+					{
+						// NOTE: Latents can return `kInProgress`, and also theoretically can invoke `ReturnFromLatent`
+						// while this function call is completing on a separate thread (or even as part of `call` although that shouldn't be viable)
+						// After returning here from a tasklet, the tasklet must *not* do anything other than cleanly back all the way out and stop the
+						// current process slice. This is the case today, so it's not a real risk to allow Latents to run within tasklets
+						return FunctionCallStatus::kStalled;
+					}
+				case IFunction::CallResult::kFailedRetry:
+					{
+						a_stack->PopFrame();
+						releaseTakenLock();
+						a_stack->state = Stack::State::kRetryCall;
+						SuspendStack(a_stack, a_query, { .reason = SuspendReason::kOther });
+						return FunctionCallStatus::kStalled;
+					}
+				case IFunction::CallResult::kFailedAbort:
+					{
+						a_stack->PopFrame();
+						return abortCall();
+					}
+				default:
+					{
+						stl::report_and_fail("Unexpected call result");
+					}
+				}
+			}
+		case IMemoryPagePolicy::AllocationStatus::kFailed:
+			{
+				FormatAndPostError(vmInterface->errorLogger, a_stack, Severity::kError, "Unable to push new stack frame to call %s.%s()", typeName(), fnName.c_str());
+				return abortCall();
+			}
+		case IMemoryPagePolicy::AllocationStatus::kOutOfMemory:
+			{
+				a_stack->state = Stack::State::kWaitingOnMemory;
+				releaseTakenLock();
+				SuspendStack(a_stack, a_query, { .reason = SuspendReason::kOther });
+				return FunctionCallStatus::kStalled;
+			}
+		default:
+			{
+				stl::report_and_fail("Unexpected allocation status result");
+			}
+		}
 	}
 
 	bool OpenVM::AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets, bool a_wakeWaiters)
@@ -2883,7 +2769,6 @@ namespace Engine::BSScript::Internal
 		const bool callerReady = stackFrameSelfObj == nullptr || stackFrameSelfObj->initialized ||
 		                         a_stack->stackType == Stack::StackType::kInitialize || a_stack->stackType == Stack::StackType::kPropertyInitialize;
 
-		// DIVERGENCE: TaskletManager holds the suspended stacks that are waiting for a specific object to become claimable
 		// This scope exit allows all object lock events to notify after a function call or return completes, regardless of the result
 		const stl::scope_exit notifyFreeObjects{ [&]() noexcept {
 			if (!a_wakeWaiters) {
@@ -2940,61 +2825,6 @@ namespace Engine::BSScript::Internal
 				++it;
 			}
 		}
-	}
-
-	void OpenVM::ProcessMessageQueue(float a_budgetMS, float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart, uint32_t& a_outRunningStacksCount, uint32_t& a_outFunctionMsgCount)
-	{
-		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-		const auto       totalBudgetMicroseconds = static_cast<long long>(a_budgetMS * 1000);  // budget in microseconds
-		const auto       startTime = std::chrono::steady_clock::now();
-
-		{
-			BSSpinLockGuard guard(vmInterface->runningStacksLock);
-			a_outRunningStacksCount = vmInterface->allRunningStacks.size();
-		}
-
-		{
-			BSSpinLockGuard guard(vmInterface->funcQueueLock);
-			a_outFunctionMsgCount = vmInterface->uiWaitingFunctionMessages;
-		}
-
-		long long       microSecondsElapsed = 0;
-		FunctionMessage message;
-		while (microSecondsElapsed < totalBudgetMicroseconds) {
-			bool popped;
-			{
-				BSSpinLockGuard guard(vmInterface->funcQueueLock);
-				popped = PopNextFunctionMessage(message);
-			}
-
-			if (!popped) {
-				// Nothing left to process
-				break;
-			}
-
-			switch (message.type) {
-			case FunctionMessage::Type::kCall:
-				{
-					AttemptFunctionCall(message.stack, message.funcQuery, false);
-					break;
-				}
-			case FunctionMessage::Type::kReturn:
-				{
-					AttemptFunctionReturn(message.stack, true, false);
-					break;
-				}
-			default:
-				{
-					FormatAndPostErrorNoStack(vmInterface->errorLogger, Severity::kError, "Internal Error: Unknown function message");
-				}
-			}
-
-			auto currentTime = std::chrono::steady_clock::now();
-			microSecondsElapsed = std::chrono::duration_cast<std::chrono::microseconds>(currentTime - startTime).count();
-		}
-
-		// DIVERGENCE: The regular queue logic is done, serve the natives the tasklets handed over for the rest of the Update budget
-		ProcessUpdateWindow(a_updateBudgetMS, a_updateStart);
 	}
 
 	void OpenVM::ProcessResumeQueue(const float a_budgetMS, uint32_t& a_suspendedStacksCount)
@@ -3363,36 +3193,13 @@ namespace Engine::BSScript::Internal
 		BSSpinLockGuard frozenLockGuard(vmInterface->frozenStacksLock);
 		BSSpinLockGuard runningStacksLockGuard(vmInterface->runningStacksLock);
 		BSSpinLockGuard suspendStacksLockGuard(vmInterface->suspendQueueLock);
-		BSSpinLockGuard funcQueueGuard(vmInterface->funcQueueLock);
 
 		const auto runningStacks = vmInterface->allRunningStacks.size();
 
 		// DIVERGENCE: Also account for suspended stack manager
 		const auto suspendedStacks = vmInterface->stacksToSuspend->size() + vmInterface->stacksToSuspendOverflow->size() + vmInterface->stacksToResume->size() + vmInterface->stacksToResumeOverflow->size() + suspendedStackManager.GetCurrentSuspendedStackCount();
 
-		return suspendedStacks + vmInterface->waitingLatentReturns.size() + vmInterface->frozenStacksCount + vmInterface->uiWaitingFunctionMessages >= runningStacks;
-	}
-
-	bool OpenVM::PopNextFunctionMessage(FunctionMessage& a_functionMessage)
-	{
-		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-
-		if (vmInterface->funcMsgQueue.TryPop(&a_functionMessage)) {
-			vmInterface->uiWaitingFunctionMessages--;
-			return true;
-		}
-
-		if (!vmInterface->overflowFuncMsgs.empty()) {
-			vmInterface->uiWaitingFunctionMessages--;
-			a_functionMessage = vmInterface->overflowFuncMsgs[vmInterface->overflowFuncMsgs.size() - 1];
-			vmInterface->overflowFuncMsgs.pop_back();
-
-			if (vmInterface->overflowFuncMsgs.empty()) {
-				vmInterface->overflowFuncMsgs.shrink_to_fit();
-			}
-			return true;
-		}
-		return false;
+		return suspendedStacks + vmInterface->waitingLatentReturns.size() + vmInterface->frozenStacksCount + workManager.GetPendingUICount() >= runningStacks;
 	}
 
 	bool OpenVM::FindBoundObjectNoLock(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result, bool requireExactMatch) const
@@ -3589,155 +3396,6 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	void OpenVM::OpenUpdateWindow()
-	{
-		// Re-entrancy was shown to be possible in https://github.com/Nightfallstorm/OpenPapyrus/issues/26
-		// If the window was already left open by a different call, we will leave it open to avoid
-		// dropping real waiting requests
-		auto expected = UpdateWindow::Closed();
-		updateRequests.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
-	}
-
-	// Tasklet worker side. The callee frame is already pushed. Returns false (nothing pushed) when the window is closed
-	bool OpenVM::RunNativeOnUpdateThread(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFunction>& a_function, IFunction::CallResult& a_resultOut)
-	{
-		UpdateWindow::Request request{ .stack = a_stack, .function = a_function.get() };
-
-		auto head = updateRequests.load(std::memory_order_relaxed);
-		do {
-			if (head == UpdateWindow::Closed()) {
-				return false;
-			}
-			request.next = head;
-		} while (!updateRequests.compare_exchange_weak(head, &request, std::memory_order_acq_rel, std::memory_order_relaxed));
-
-		// While the update thread is serving it picks a request up in well under a microsecond, so spin first
-		bool done = false;
-		for (std::uint32_t i = 0; i < UpdateWindow::kWorkerSpinPauses; ++i) {
-			if (request.state.load(std::memory_order_acquire) == UpdateWindow::Request::kDone) {
-				done = true;
-				break;
-			}
-			_mm_pause();
-		}
-
-		if (!done) {
-			std::uint32_t expected = UpdateWindow::Request::kPending;
-			if (request.state.compare_exchange_strong(expected, UpdateWindow::Request::kSleeping, std::memory_order_acq_rel)) {
-				while (request.state.load(std::memory_order_acquire) == UpdateWindow::Request::kSleeping) {
-					request.state.wait(UpdateWindow::Request::kSleeping, std::memory_order_acquire);
-				}
-			}
-		}
-
-		a_resultOut = request.result;
-		return true;
-	}
-
-	// Update thread side. Runs a list taken from the queue, returns how many calls it ran
-	std::uint32_t OpenVM::ServeUpdateRequests(UpdateWindow::Request* a_list)
-	{
-		// The queue is LIFO (pushes prepend), reverse to serve in arrival order
-		UpdateWindow::Request* ordered = nullptr;
-		while (a_list != nullptr) {
-			const auto next = a_list->next;
-			a_list->next = ordered;
-			ordered = a_list;
-			a_list = next;
-		}
-
-		std::uint32_t served = 0;
-		while (ordered != nullptr) {
-			const auto request = ordered;
-			ordered = request->next;  // Read before the worker is released, `request` is gone once it sees kDone
-
-			// Same as the message queue path: the call runs in update mode (`a_callingFromTasklets` false). The worker handles whatever comes back
-			if (compatibilityHelper.IsBlockedForUpdateWindow(request->function, request->stack)) {
-				request->result = IFunction::CallResult::kFailedRetry;
-			} else {
-				compatibilityHelper.NoteFunctionCall(request->function, request->stack);
-				request->result = request->function->Call(request->stack, vmInterface->errorLogger, vmInterface->AsVanillaVM(), false);
-			}
-
-			// The exchange is the last access to `request` except the wake-up
-			if (request->state.exchange(UpdateWindow::Request::kDone, std::memory_order_acq_rel) == UpdateWindow::Request::kSleeping) {
-				request->state.notify_one();
-			}
-			++served;
-		}
-		return served;
-	}
-
-	// Closes the window and fails every request that was pushed but not served with kFailedRetry, instead of serving them: the budget is already spent, and the worker
-	// handles the result like any native that asks to be retried (pops its frame and parks the stack, the next Update's resume phase runs the call on the update path).
-	// There is at most one request per worker, so this is bounded by the worker count. Every later push sees Closed() and is refused, so no worker is left parked
-	void OpenVM::CloseUpdateWindow()
-	{
-		auto request = updateRequests.exchange(UpdateWindow::Closed(), std::memory_order_acq_rel);
-		if (request == UpdateWindow::Closed()) {
-			return;  // already closed by a re-entrant Update, nothing pending
-		}
-
-		while (request != nullptr) {
-			const auto next = request->next;  // Read before the worker is released, `request` is gone once it sees kDone
-
-			request->result = IFunction::CallResult::kFailedRetry;
-
-			// The exchange is the last access to `request` except the wake-up
-			if (request->state.exchange(UpdateWindow::Request::kDone, std::memory_order_acq_rel) == UpdateWindow::Request::kSleeping) {
-				request->state.notify_one();
-			}
-			request = next;
-		}
-	}
-
-	void OpenVM::ProcessUpdateWindow(float a_updateBudgetMS, std::chrono::steady_clock::time_point a_updateStart)
-	{
-		using Clock = std::chrono::steady_clock;
-
-		const auto windowStart = Clock::now();
-
-		// The window may use `kRemainingBudgetFraction` of what is left of the Update budget (measured from the start of Update)
-		const double remainingMicroseconds = static_cast<double>(a_updateBudgetMS) * 1000.0 - std::chrono::duration<double, std::micro>(windowStart - a_updateStart).count();
-		const auto   deadline = windowStart + std::chrono::microseconds(static_cast<std::int64_t>((std::max)(0.0, remainingMicroseconds) * UpdateWindow::kRemainingBudgetFraction));
-
-		auto          lastServed = windowStart;
-		std::uint32_t pauses = UpdateWindow::kMinPauses;
-
-		while (Clock::now() < deadline) {
-			const auto head = updateRequests.load(std::memory_order_acquire);
-			if (head == UpdateWindow::Closed()) {
-				break;  // window was closed underneath this Update, likely re-entrant
-			}
-			// The window is open, so anything but nullptr/closed is a list of requests. Look before taking, an exchange on the shared line would slow the pushes
-			if (head != nullptr) {
-				ServeUpdateRequests(updateRequests.exchange(nullptr, std::memory_order_acq_rel));
-				lastServed = Clock::now();
-				pauses = UpdateWindow::kMinPauses;
-				continue;
-			}
-
-			if (std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - lastServed).count() >= UpdateWindow::kMaxIdleMicroseconds) {
-				break;
-			}
-
-			// Back off while waiting for the next call. A worker only needs microseconds to push it
-			for (std::uint32_t i = 0; i < pauses; ++i) {
-				if (updateRequests.load(std::memory_order_relaxed) != nullptr) {
-					break;
-				}
-				_mm_pause();
-			}
-			if (pauses < UpdateWindow::kMaxPauses) {
-				pauses *= 2;
-			} else {
-				std::this_thread::yield();
-			}
-		}
-
-		CloseUpdateWindow();
-	}
-
 	void OpenVM::PrepareSaveTables()
 	{
 		vmInterface->scriptCount = 0;
@@ -3811,15 +3469,7 @@ namespace Engine::BSScript::Internal
 		}
 
 		{
-			BSSpinLockGuard funcGuard(vmInterface->funcQueueLock);
-
-			// Every queued message, no type filter. The queue's own lock is held for the list and released before the overflow array, like the original
-			for (auto& message : vmInterface->funcMsgQueue.Locked()) {
-				registerFuncQuery(message.funcQuery);
-			}
-			for (auto& message : vmInterface->overflowFuncMsgs) {
-				registerFuncQuery(message.funcQuery);
-			}
+			workManager.SaveUIStrings(vmInterface->writableStringTable);
 		}
 
 		{
@@ -4006,31 +3656,9 @@ namespace Engine::BSScript::Internal
 	// See `Storage` for the items
 	bool OpenVM::WriteFunctionMessages(SaveStorageWrapper* a_wrapper)
 	{
-		if (a_wrapper->WriteValue(vmInterface->uiWaitingFunctionMessages) != BSStorageDefs::ErrorCode::kSuccess) {
-			return false;  // No message, like the original
-		}
-
 		const auto context = MakeSaveContext(*vmInterface, a_wrapper);
 
-		// The queued messages (the queue's own lock is held for the list and released before the overflow array), stopping at the first failure
-		bool ok = true;
-		for (auto& message : vmInterface->funcMsgQueue.Locked()) {
-			ok = Storage::As<Storage::BSScript::Internal::FunctionMessage>(message).Write(context);
-			if (!ok) {
-				break;
-			}
-		}
-		for (auto& message : vmInterface->overflowFuncMsgs) {
-			if (!ok) {
-				break;
-			}
-			ok = Storage::As<Storage::BSScript::Internal::FunctionMessage>(message).Write(context);
-		}
-
-		if (!ok) {
-			FormatAndPostMessage("Failed to write function call/return message to save game", Severity::kError);
-		}
-		return ok;
+		return workManager.SaveUIWork(context);
 	}
 
 	bool OpenVM::WriteSuspendedStacks(SaveStorageWrapper* a_wrapper)
@@ -4262,12 +3890,11 @@ namespace Engine::BSScript::Internal
 
 		// Phase C (always runs): making and binding objects queued function messages. Messages for objects that already existed are dropped (their saved state replaces them),
 		// the rest are kept and queued again
-		BSSpinLockGuard funcQueueGuard(vmInterface->funcQueueLock);
-
+		// The queue has no remove, so everything is taken out and only the kept messages go back in
 		std::vector<std::pair<BSTSmartPointer<Stack>, BSTSmartPointer<IFuncCallQuery>>> keptMessages;
 
-		FunctionMessage message{};
-		while (PopNextFunctionMessage(message)) {
+		auto queuedMessages = workManager.TakeAllUIWork();
+		for (auto& message : queuedMessages) {
 			bool keep = false;
 			if (message.funcQuery) {
 				CallType                        callType = CallType::kMember;
@@ -4588,31 +4215,9 @@ namespace Engine::BSScript::Internal
 	// The function call and return messages that were waiting to run
 	bool OpenVM::ReadFunctionMessages(LoadStorageWrapper* a_wrapper, bool* a_loadOk)
 	{
-		using ErrorCode = BSStorageDefs::ErrorCode;
-
-		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk14);
-
 		const auto context = MakeLoadContext(*this, *vmInterface, a_wrapper);
 
-		std::uint32_t count = 0;
-		bool          ok = a_wrapper->ReadValue(count) == ErrorCode::kSuccess;  // Stays 0 when the read fails
-
-		FunctionMessage message{};  // One for the whole loop, as in the original: the read overwrites it
-		for (std::uint32_t i = 0; i < count && ok; ++i) {
-			bool messageOk = true;
-			ok = Storage::As<Storage::BSScript::Internal::FunctionMessage>(message).Read(context, &messageOk);
-
-			if (!ok || !messageOk) {
-				FormatAndPostMessage("Failed to read function call/return message from save game", Severity::kError);
-				*a_loadOk = false;
-			} else {
-				if (!vmInterface->funcMsgQueue.Push(&message)) {
-					vmInterface->overflowFuncMsgs.push_back(message);
-				}
-				vmInterface->uiWaitingFunctionMessages += 1;  // Only when it was read
-			}
-		}
-		return ok;
+		return workManager.LoadUIWork(context, a_loadOk);
 	}
 
 	// One list of section 5: the stacks waiting to be suspended or resumed

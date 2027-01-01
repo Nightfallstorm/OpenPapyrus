@@ -7,7 +7,6 @@ set(sources ${sources}
 	src/engine/BSScript/Internal/VMInterface.cpp
 	src/engine/BSScript/LinkerProcessor.cpp
 	src/engine/BSScript/Util.cpp
-	src/engine/Compatibility/CompatibilityHelper.cpp
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.cpp
 	src/engine/Stack/Suspension/SuspendedStackManager.cpp
 	src/engine/Storage/BSScript/Array.cpp
@@ -26,9 +25,8 @@ set(sources ${sources}
 	src/engine/Storage/BSScript/WritableStringTable.cpp
 	src/engine/Storage/BSScript/WritableTypeTable.cpp
 	src/engine/Storage/Storage.cpp
-	src/engine/Tasklet/TaskletManager.cpp
-	src/engine/Tasklet/WorkerNatives.cpp
 	src/engine/VM/OpenVM.cpp
+	src/engine/VM/VMWorkManager.cpp
 	src/engine/VRPlayroom.cpp
 	src/hook/hooks.cpp
 	src/main.cpp

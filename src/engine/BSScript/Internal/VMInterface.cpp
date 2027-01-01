@@ -54,7 +54,7 @@ namespace Engine::BSScript::Internal
 	VMInterface::VMInterface(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
 		IFreezeQuery* a_freezeQuery, IStackCallbackSaveInterface* a_stackCallbackSaveInterface, IProfilePolicy* a_profilePolicy, ISavePatcherInterface* a_savePatcherInterface) :
 		errorLogger(a_errorLogger), memoryPagePolicy(a_memoryPagePolicy), handlePolicy(a_handlePolicy), objectBindPolicy(a_objectBindPolicy), freezeQuery(a_freezeQuery),
-		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface), linker(LinkerProcessor(errorLogger, &objectTypeMap)), funcMsgQueue(&funcMsgPool)
+		stackCallbackSaveInterface(a_stackCallbackSaveInterface), profilePolicy(a_profilePolicy), savePatcherInterface(a_savePatcherInterface), linker(LinkerProcessor(errorLogger, &objectTypeMap)), STUB_funcMsgQueue(&STUB_funcMsgPool)
 	{
 		// Potential overkill, but clearing all lists/maps/etc. just in case
 		{
@@ -62,8 +62,8 @@ namespace Engine::BSScript::Internal
 			typeIDToObjectType.clear();
 			objectTypeToTypeID.clear();
 			typesToUnload.clear();
-			overflowFuncMsgs.clear();
-			vmTasks.clear();
+			STUB_overflowFuncMsgs.clear();
+			STUB_vmTasks.clear();
 			overflowSuspendArray1.clear();
 			overflowSuspendArray2.clear();
 			allRunningStacks.clear();
@@ -78,7 +78,7 @@ namespace Engine::BSScript::Internal
 			sinks.clear();
 		}
 
-		uiWaitingFunctionMessages = 0;
+		STUB_uiWaitingFunctionMessages = 0;
 		overstressed = false;
 		initialized = false;
 		nextObjectToClean = 0;
@@ -123,12 +123,16 @@ namespace Engine::BSScript::Internal
 
 	void VMInterface::Update(float a_budget)
 	{
+#ifndef NDEBUG
+		DebugChecks();
+#endif
+
 		OpenVM::GetSingleton()->Update(a_budget);
 	}
 
-	void VMInterface::UpdateTasklets(float a_budget)
+	void VMInterface::UpdateTasklets([[maybe_unused]] float a_budget)
 	{
-		OpenVM::GetSingleton()->UpdateTasklets(a_budget);
+		// No-op. OpenVM manages its own work tasks independently of Skyrim
 	}
 
 	void VMInterface::SetOverstressed(bool a_set)
@@ -191,9 +195,9 @@ namespace Engine::BSScript::Internal
 		return OpenVM::GetSingleton()->ReloadType(a_className);
 	}
 
-	void VMInterface::TasksToJobs(BSJobs::JobList& a_jobList)
+	void VMInterface::TasksToJobs([[maybe_unused]] BSJobs::JobList& a_jobList)
 	{
-		OpenVM::GetSingleton()->TasksToJobs(a_jobList);
+		// No-op. OpenVM manages its own work tasks independently of Skyrim
 	}
 
 	void VMInterface::CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const
@@ -551,4 +555,42 @@ namespace Engine::BSScript::Internal
 		return reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this);
 	}
 
+#ifndef NDEBUG
+	void VMInterface::DebugChecks()
+	{
+		// Every `STUB_` member is unused, they must never hold data. Locks are OK, a mod can take a lock to read the empty STUBs, but never to write
+		const auto fail = [](std::string_view a_member) {
+			SKSE::stl::report_and_fail(std::format("[OpenPapyrus] VMInterface member {} is marked STUB_ (unused), but holds data", a_member));
+		};
+
+		if (!STUB_overflowFuncMsgs.empty()) {
+			fail("STUB_overflowFuncMsgs");
+		}
+
+		if (!STUB_vmTasks.empty()) {
+			fail("STUB_vmTasks");
+		}
+
+		if (STUB_uiWaitingFunctionMessages != 0) {
+			fail("STUB_uiWaitingFunctionMessages");
+		}
+
+		{
+			auto queued = STUB_funcMsgQueue.Locked();
+			if (queued.begin() != queued.end()) {
+				fail("STUB_funcMsgQueue");
+			}
+		}
+
+		// Every slot must still be on the free list, any allocated one is data
+		std::size_t freeSlots = 0;
+		for (const auto* node = STUB_funcMsgPool.free; node != nullptr && freeSlots <= std::size(STUB_funcMsgPool.elems); node = node->next) {
+			++freeSlots;
+		}
+
+		if (freeSlots != std::size(STUB_funcMsgPool.elems)) {
+			fail("STUB_funcMsgPool");
+		}
+	}
+#endif
 }

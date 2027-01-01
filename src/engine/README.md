@@ -48,32 +48,38 @@ layout. In this build the macro is undefined, so `reference` has the SE/AE layou
 
 ### Tasklet decoupling
 
-Code: [`Tasklet/TaskletManager`](Tasklet), with the `DIVERGENCE:` sites in
-[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+Code: [`VM/VMWorkManager`](VM/VMWorkManager.h), with the `DIVERGENCE:` sites in
+[`OpenVM.cpp`](VM/OpenVM.cpp).
 
-**Vanilla:** the VM job runs `Update` as one set of jobs, then later runs every queued tasklet (one slice = up to 100 
+**Vanilla:** the VM job runs `Update` as one set of jobs, then later runs every queued tasklet (one slice = up to 100
 instructions) and waits for all of them before the frame continues. Script throughput is therefore bound to the frame rate by
 both the `Update` maintenance (cleanup, suspend stack popping, non-tasklet native function messages) and the later `Tasklet`
 jobs.
 
-**Engine:** `VirtualMachine::PushTask` hands the tasklet to `TaskletManager` instead of the `vmTasks` array. The manager
-is a pool of worker threads that run slices as soon as they are queued, independent of frames:
+**Engine:** `OpenVM::PushTask` hands the tasklet to `VMWorkManager::QueueAsyncWork` instead of the `vmTasks` array. The manager
+owns a pool of worker threads that run slices as soon as they are queued, independent of frames:
 
-- **Workers:** half the machine's hardware threads, between 1 and 6, at `THREAD_PRIORITY_BELOW_NORMAL`, so other game work
-  takes precedence. The pool is created with the VM. The VM's destructor first runs `DropAllRunningData` (barrier, queue
-  emptied), and the workers are joined when `taskletManager` is destroyed: after `compatibilityHelper`, `updateRequests` and
-  `suspendedStackManager` (members go in reverse order), before the vanilla members.
+- **Workers:** half the machine's hardware threads, at least 1, at `THREAD_PRIORITY_BELOW_NORMAL`, so other game work
+  takes precedence. The pool is created with the VM and lives as long as it does. The destructor stops the workers (the stop
+  token also wakes parked ones), waits up to 200 ms, and leaves a worker that is still stuck in its work behind (detached, it
+  stops when the work finishes). The VM is expected to live until the process ends, so this only runs at shutdown.
 - **Fairness:** a slice that uses its whole instruction budget re-queues itself at the back of the queue.
-- **Execution barrier:** `TaskletManager::StopExecution` (usually through `TaskletExecutionGuard`) stops workers from
-  picking up new tasklets and blocks until the running slices finish. Holds nest, and tasklets pushed while halted stay
-  queued and run when the last hold is released. The barrier is held around:
-  - `DropAllRunningData`, for the whole function. It also discards every queued tasklet (`ClearAllTasks`).
+- **Pausing:** `PendingWorkGuard` (RAII) pauses the work. From then on no worker starts new work, and the pause waits for the
+  slices that are running to end. Pauses nest, and tasklets pushed while paused stay queued and run when the last guard is released.
+  The UI side stops too: `ProcessUIWork` returns at once while paused. The guard is held around:
+  - `DropAllRunningData`, for the whole function. It also discards every queued tasklet and UI message (`ClearAllPendingWork`).
   - `SaveGame` and `LoadGame`, as a fail-safe. The VM is normally frozen at this point.
   - `ReloadType`, as a precaution.
   - `DumpRunningStacksToLog`, so the stacks are not changing while they are printed.
-  The wait for running slices is bounded at 5 seconds. The VM is frozen before any of these run, so a slice still running after that is stuck (a native that never
-  returns, normally one waiting on a lock the caller holds). That is fatal: the failure is reported in an error dialog and the process is terminated.
-  
+
+  The wait is bounded at 200 ms and never hangs: a worker that is still running after that is logged, debug builds fail hard (a stall is a bug to fix where
+  it happens), and release builds carry on. That worker parks as soon as its slice ends, it never takes work while the pause lasts. Nothing is killed,
+  joined or respawned.
+
+  Workers can pause as well (from inside their own slice, for example through a future API). A worker that pauses counts as stopped for the whole
+  pause, so it never waits for itself and several workers pausing at once never wait for each other. A worker never waits on the UI thread (see
+  [UI work and natives](#ui-work-and-natives-queue-model)), so the UI thread pausing and a worker pausing cannot block each other.
+
   `CleanupSave`, `CleanupObjects` and `MarkSaveInvalid` only touch temporary save data, and do not need it.
 - **Lifetime:** `Process` holds a reference to its stack and tasklet until the slice ends. A stack handed off mid-slice (queued return or call, suspension) can be
   completed and freed by another thread before the slice unwinds, and a final queued return can free the tasklet itself.
@@ -87,14 +93,13 @@ is a pool of worker threads that run slices as soon as they are queued, independ
 - **Freezing** is unchanged: a stack freezes itself the next time it runs, and workers keep running during a freeze, so it
   still converges.
 
-**What does not change:** calls to functions that cannot be called from tasklets are still queued and executed by the VM's
-update path, so those still follow the update cadence, except for the calls a worker hands to the update thread while
-`Update` runs (see [Update window](#update-window)). `vmTasks`, `TasksToJobs` and `UpdateTasklets` are no longer fed and
+**What does not change:** calls to natives are still queued and executed by the VM's update path (see
+[UI work and natives](#ui-work-and-natives-queue-model)). `vmTasks`, `TasksToJobs` and `UpdateTasklets` are no longer fed and
 are empty no-ops (the game still calls them). These are kept as-is in case tasklets enter outside out control (SKSE mod interfering, although unlikely). In those cases, the foreign tasklets will run through the vanilla path once and naturally
 migrate to the engine worker path
 
 **Limits:** vanilla runs `Update` and the tasklets in separate phases; they now overlap, as do tasklets and other game
-threads. Code that relied on that separation needs its own locking, as evidenced by the execution barriers
+threads. Code that relied on that separation needs its own locking, as evidenced by the pause guards
 
 ### Dynamic array size cap
 
@@ -213,8 +218,15 @@ therefore resolve about one per frame, and the polling itself costs CPU.
 - **Everything else** (out of memory, a native asking to be retried, initializer stacks that wait on object construction) is
   parked in a list that is retried every `Update`, like vanilla. The vanilla queues still exist and are still processed
   first, but they only hold stacks restored from a save, or flushed there for one (see Saves).
+- **Parked stacks hold no lock.** A call that cannot go ahead (the callee is not initialized, its lock is taken, a retry) first releases the
+  lock the stack holds on the caller's object, then parks or queues, so a waiter can never wait on a lock that a parked stack holds. The retry
+  decodes the call again, and its first step takes the caller's lock back (a stack that loses that race parks as a lock waiter on the
+  caller's object). The VR playroom parking is the exception: it parks before any lock work and keeps what the stack holds.
 - **Events.** `AttemptFunctionCall` and `AttemptFunctionReturn` end by checking the objects whose lock they may have released
-  (the caller's and the callee's), on exit from the function whatever the outcome, and call `OnObjectFree` for the free ones.
+  (the caller's and the callee's), on exit from the function, and call `OnObjectFree` for the free ones. In `AttemptFunctionCall` the check
+  is set up after the call information, None-object and invalid-object guards, so the exits before that (depth cap, VR playroom gate,
+  caller re-lock, and those three failures) skip it. None of them releases a lock itself, and the three failures end in
+  `AttemptFunctionReturn`, which has its own check. From that point it runs on every exit, including after the stack was parked or queued.
   A function call or return that finishes on a tasklet worker therefore wakes the next waiter right away, without waiting for a
   frame. One atomic counter of parked stacks gates the whole thing, so a call or return does nothing extra while nothing is
   parked.
@@ -267,210 +279,69 @@ call came from a tasklet, the return is queued as a function message. Queued ret
 `kWaitingOnOtherStackForReturnNoPop`, the state the update path already uses for this case, and the caller continues once its
 object is free.
 
-### Update window
+### UI work and natives (queue model)
 
-Code: [`Tasklet/TaskletUpdateWindow.h`](Tasklet/TaskletUpdateWindow.h), with the `DIVERGENCE:` sites in
-[`VirtualMachine.cpp`](VM/OpenVM.cpp) (`Update`, `ProcessMessageQueue`, `ProcessUpdateWindow`,
-`AttemptFunctionCall`, `RunNativeOnUpdateThread`).
+Code: [`VM/VMWorkManager`](VM/VMWorkManager.cpp) (`ProcessUIWork`, `QueueUIWork`), and `Update`, `AttemptFunctionCall` and `QueueFunctionCall` in
+[`OpenVM.cpp`](VM/OpenVM.cpp). Measurements: [`docs/NativeCallPerformance.md`](../../docs/NativeCallPerformance.md).
 
 **Vanilla:** a native that cannot be called from tasklets (most gameplay natives, they are only safe on the update thread)
-is queued as a function message. The stack waits, `ProcessMessageQueue` runs the call during `Update`, and the stack's tasklet
+is queued as a function message. The stack waits, the message loop of `Update` runs the call, and the stack's tasklet
 is pushed again. A stack gets one such call per `Update`, about one per frame.
 
-**Engine:** while `Update` runs, a tasklet worker hands these calls to the update thread instead of queueing them, so one stack
-can make hundreds per frame (5-10 microseconds per call for the light natives).
-
-- **Window.** `Update` opens it before any process loop runs and runs `ProcessMessageQueue` last. After the unchanged message
-  loop, `ProcessUpdateWindow` serves the handed-over calls, then closes the window. It stops after 95% of the Update budget
-  left, or after `kMaxIdleMicroseconds` (50 us) without a call.
-- **Hand-over.** The worker validates the call and pushes its frame as usual, pushes a request onto a lock-free queue (one atomic
-  head, requests live on the worker's stack) and waits. The update thread runs the native in update mode and releases the
-  worker, which continues inline as for a tasklet-callable native.
-- **Close.** A request still unserved at close fails with `kFailedRetry`: the worker pops the frame and parks the stack, and
-  the next `Update`'s resume phase runs the call on the update path. A push after the close is refused and uses the queue path.
-
-The update thread never hands over to itself. `a_callingFromTasklets` is not enough to tell: `PapyrusVM.ShallowClone` runs on the update
-thread and returns its clone in tasklet mode, which can wake a waiter in the same mode. The hand-over therefore also requires
-`TaskletManager::IsWorkerThread`, and a tasklet-mode call from any other thread is queued as in vanilla.
-
+**Engine:** the same shape, with the queue owned by `VMWorkManager` and a short wait added to the message loop, so a stack can make many such calls per frame.
+- **Every native is game-bound.** `AttemptFunctionCall` treats a function as callable from a tasklet only when it is not a native (`!GetIsNative()`). The tasklet-callable
+  flag that SKSE plugins set is no longer used for natives. Script functions keep running on workers. This includes the auto-property accessors (`AutoPropGetFunction` /
+  `AutoPropSetFunction`), which are natives too and are queued like any other for now. Tiered execution speed
+  ([#45](https://github.com/Nightfallstorm/OpenPapyrus/issues/45)) is the planned fix: it lets safe natives, and these accessors, stay on workers.
+- **A worker never waits for a native.** A call from a tasklet (T mode) to a native is stopped once the function is resolved, before the arguments are checked and before a frame is pushed. It gives the callee's lock back
+  (`releaseTakenLock`), queues the call as a
+  function message (`QueueFunctionCall`, which calls `VMWorkManager::QueueUIWork`) and returns `kStalled`. The tasklet parks and the worker goes back to the pool. The same happens
+  for a T mode call on a thread that is not a worker (`PapyrusVM.ShallowClone` returns its clone in T mode on the update thread).
+- **`ProcessUIWork`.** `Update` calls it last, with what is left of the budget after the other phases. It pops messages in queue order and runs them with `AttemptFunctionCall(..., false)`
+  (update mode, the native runs inline) and `AttemptFunctionReturn(..., true, false)`. A finished native resumes its stack: the stack's tasklet is pushed back to the workers.
+  - **The wait.** When the queue runs dry it keeps polling for more for up to 100 us (`UIWork::kMaxIdleMicroseconds`) after the last message, with a growing back-off, and stops at 95% of the budget. A
+    worker that got its result needs to wake up, run its next slice and queue its next call, and a call that arrives inside the wait runs in the same `Update` instead of waiting a frame.
+  - **When it does nothing.** It returns at once while the work is paused, and when nothing is queued at the start (so an idle VM costs nothing). It checks for a pause before every message, so
+    a native that pauses the work (`ReloadType`) ends the loop after itself, and the rest stays queued.
+  - **The queue.** A mutex and a `std::queue` hold the messages, and an atomic count mirrors the size, so polling and `GetPendingUICount` never take the lock. `TakeAllUIWork` empties the queue
+    for code that has to filter it (the object table load drops the messages of objects that already existed, see Saves below).
 - **Re-entrancy.** A native run during `Update` can run `Update` again ([#26](https://github.com/Nightfallstorm/OpenPapyrus/issues/26)). Verified path (AE 1.6.1170):
   `Game.ServeTime` calls `PlayerCharacter::ServePrisonTime`, which on its second call autosaves when `bSaveOnWait` is on (the default), and the autosave
-  (`Save_Impl`) freezes the VM through `SkyrimVM::Freeze`, which calls `ProcessRegisteredUpdates` and so `Update`. Vanilla does the same from its message loop. Opening an
-  open window keeps its pending requests, closing a closed one does nothing, and the outer `ProcessUpdateWindow` stops when it finds the window closed underneath it.
-  The save itself does not wait for tasklets here: the calling stack is counted as running but in none of the totals `AllStacksFrozen` adds up, so the VM does
-  not reach `kFrozen` and the game's save wrapper marks the save invalid instead of calling `SaveGame` (whose barrier would wait on that worker and time out).
+  (`Save_Impl`) freezes the VM through `SkyrimVM::Freeze`, which calls `ProcessRegisteredUpdates` and so `Update`. Vanilla does the same from its message loop. `ProcessUIWork` keeps no state
+  outside the call, so the nested pass just takes more messages. The save itself does not wait for tasklets here: the calling stack is counted as running but in none of the totals
+  `AllStacksFrozen` adds up, so the VM does not reach `kFrozen` and the game's save wrapper marks the save invalid instead of calling `SaveGame`.
+- **Saves.** The messages are saved and loaded in vanilla's layout (a count, then each message), so saves stay compatible with and without the mod. The save writes the messages in queue order
+  and registers their strings first (`SaveUIStrings`). The load reads them after the object table, so the object table load only sees the messages that binding objects queued.
 
-**Limits:** calls handed over before the serving phase wait for it, and messages workers queue during the window (returns)
-wait for the next `Update`. Latent natives are handed over like any other: after `kInProgress` the worker backs out without
-touching the stack or tasklet, which is what makes a completion that arrives while the worker unwinds (a plugin callback returning its
-result synchronously, or another thread; the tasklet is re-pushed) safe, so nothing may be added there that touches shared state. An `Update` with nothing handed over
-still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`TaskletExecutionGuard`) while the window is open: a
-worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
-`Update` is not running alongside them.
-
-### Compatibility helper
-
-Code: `Engine::CompatibilityHelper` in [`Compatibility/CompatibilityHelper.cpp`](Compatibility/CompatibilityHelper.cpp) (see its [README](Compatibility/README.md)). The
-decision is made in `ServeUpdateRequests`, calls run directly on the update thread are noted in `AttemptFunctionCall`, and `Update` clears the per-`Update` state
-at its start (`MarkUpdateStart`), all in [`VirtualMachine.cpp`](VM/OpenVM.cpp).
-
-**Vanilla:** a stack's non-tasklet natives run in the message loop, one per `Update`, and a member native holds its object's lock while it waits in the queue, so two
-natives on one object never run in the same `Update` either. Scripts depend on the spacing without knowing: they start something the game finishes later and then poll
-for it, they respond to an event one call later than the game processed it, or they call a native that only queues its work and then a second native that touches the same
-state.
-
-**Engine:** the [update window](#update-window) serves many natives inside one `Update`, microseconds apart, so the second call can land before the game has finished the first.
-Three families of scripts were found that break. The helper puts a frame between a native that defers its work and whatever follows it on the same stack or object,
-and leaves everything else at full speed. Reference mode is unaffected.
-
-**Rule:** `GetDeferredFunctions` lists the natives that defer their work, by declaring class and function name (`BSFixedString` equality, the string pool ignores case).
-Each entry is marked SKSE (read in the SKSE source), Verified (broke a script, below) or Inferred (found by a scan, not confirmed).
-- When a listed function runs on the update thread (served in `ServeUpdateRequests`, or inline in `AttemptFunctionCall`), `NoteFunctionCall` records its stack and the
-  handle of the object it was called on.
-- The update thread asks `IsBlockedForUpdateWindow` before it runs a handed-over native. The call is blocked when its stack is recorded or the object it is called on is
-  recorded, whatever the native. Script functions and natives flagged tasklet-callable are never blocked.
-- `MarkUpdateStart` clears both records at the start of every `Update`.
-
-A blocked call is not run: the request completes with `kFailedRetry`, the worker
-pops the frame, releases the lock it took and parks the stack (`kRetryCall`, `SuspendReason::kOther`). The synchronous sweep (`SuspendedStackManager::Update(false)`, the end
-of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTasklets` false, so it runs inline in the next `Update`. That path asks again
-(next paragraph). With the window closed the call takes the queue path, which also lands in a later `Update`.
-
-**Calls the update thread runs itself.** A stack that waited for an object lock can be woken on the update thread in the same `Update` its last deferred native ran in, and its next
-native then runs inline in `AttemptFunctionCall`. That path asks `IsBlockedForUpdateWindow` as well, otherwise `UnequipItem` then `EquipItem` can still land in one `Update`, or a second
-stack can act on an object whose deferred call has not been applied yet. A blocked call goes to the end of the retry list. The records are cleared every `Update` and the list is
-served in order, up to 25 stacks per `Update` (`MAX_MISCELLANEOUS_STACKS_TO_TRY`), so every waiting call gets its turn. Many stacks that make
-deferred calls on one object at once therefore run one per `Update`, about like vanilla.
-
-| Family | Verified entries | Why |
-|---|---|---|
-| Started, then polled | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `ShowBarterMenu`, `ObjectReference.Activate`, `PlaceAtMe`, `Game.FastTravel`, `DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent`, `Scene.Start` | Polled with `UI.IsMenuOpen`, `Utility.IsInMenuMode`, `ObjectReference.IsInDialogueWithPlayer`, `GetAnimationVariable*`, `ObjectReference.GetOpenState`, `Is3DLoaded` or `Scene.IsPlaying`. The readers are not listed: the poll is delayed because its stack (or object) is recorded, so it cannot see the state before the game starts it. Nothing polls `Game.FastTravel`: it only stores the destination, and `RPDefault_CarriageSystem` compares the player's `GetCurrentLocation` with it once, right after the call. Broke The Book of Origins (`UI.OpenCustomMenu` then `While UI.IsMenuOpen`) |
-| Animation event responses | `Debug.SendAnimationEvent` | `SendEvent` queues an `OnAnimationEvent` handler, so it starts in the `Update` after the game fired the event. In vanilla each of its natives then runs a frame apart. In the engine a handler that sends an input event straight away does it in the handler's first `Update`. The attack buffer closes at `AttackWinEnd`, and an `attackStart` sent that early is dropped (second swing 0/4, vanilla 4/4) |
-| Pairs on one object | `Actor.StopCombat`, `Kill`, `KillSilent`, `EndDeferredKill`, `RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll`, SKSE's `EquipItemEx`, `UnequipItemEx`, `EquipItemById`, `EffectShader.Play`, `VisualEffect.Play` | After one of these runs on an object, later handed-over natives on that object or from that stack wait for the next `Update` (below). `StopCombat` only sets a flag that the combat update reads later in the frame, so a `StartCombat` right after it is ended with the old fight (`DGIntimidateAliasScript`). A kill is queued, so whatever is done to the body right after it would still see a living actor |
-
-**Pairs on one object.** The object record is the form handle, not the `Object`, since a form can have several (the native type and each attached script). It is deliberately wider
-than the failing pairs: once a listed native ran on an object, any handed-over native on that object waits, listed or not, from any stack, which is close to what vanilla's object lock
-did, and it avoids having to name pairs. The cost is that a loop of `AddSpell` or `EquipItem` calls on one actor runs at one per `Update`, as in vanilla, and other natives on that actor
-or from that stack wait too. Other actors and stacks are unaffected.
-
-The reason `RemoveSpell` then `AddSpell` breaks (found in the original code): `Actor.RemoveSpell` only queues the removal (`BSTaskPool::QueueRemoveSpell`) and returns true whatever
-the outcome, while `Actor.AddSpell` applies the effects and updates the spell list at once. In one `Update` the add finds the spell still in the list, does not add it again, and the queued
-removal then removes it, so the ability is gone. With a frame between them the removal lands first. Seen in Automatic Attribute Advancement (`ApplyStat`: `SetNthEffectMagnitude`,
-`RemoveSpell`, `AddSpell`): the attribute abilities never applied and the character stats stayed at base.
-
-`EffectShader.Play` and `VisualEffect.Play` then `Stop` break for the same reason (found in the original code): `Play` creates the effect and hands it to the task queue
-(`TaskQueueInterface`, SE 38079, AE 39033), while `Stop` goes through the effects that are already playing (`ProcessLists::magicEffects`) at once and marks the matching ones as
-finished. In one `Update` the stop finds nothing, and the effect then starts with nobody left to stop it. `MQKillDragonScript` does this with `DragonHolesMagicFXS`, which has no
-time limit there, when a dragon's soul is absorbed.
-
-Measured with a custom unit test script (one run each, 3 samples per cell; "back to back" means both natives in one `Update`):
-
-| Pair | Engine before | Engine now | Vanilla |
-|---|---|---|---|
-| `RemoveSpell`, `AddSpell` | 0/3 | 3/3 | 3/3 |
-| `RemovePerk`, `AddPerk` | 0/3 | 3/3 | 3/3 |
-| `UnequipItem`, `EquipItem` | 0/3 | 3/3 | 3/3 |
-| `UnequipItemSlot`, `EquipItem` | 0/3 | 3/3 | 3/3 |
-| `EquipItem`, `UnequipItem` | 0/3 | 1/3 | 2/3 (flaky) |
-| `EquipItem`, `UnequipAll` | 0/3 | 2/3 | 2/3 (flaky) |
-
-
-**Limits:**
-- A delayed call runs at least one `Update` later. It can run later: the sweep takes at most 25 stacks per `Update` and shares its list with other `kOther` parks. Later is acceptable for all three families.
-- Most entries are Inferred, not confirmed. The list is cautious on purpose, so some of them slow scripts that would run fine.
-- A re-entrant `Update` (one reached from inside a native, see [Update window](#update-window)) runs `MarkUpdateStart` again and clears the records of the outer `Update`.
-  That matches vanilla, whose nested `Update` is also a full message loop pass. No crash: the sets are never iterated and are only touched outside the native's `Call`.
-- Stacks are recorded by raw pointer. A stack that finishes and is replaced by a new one at the same address in the same `Update` delays the new stack's first handed-over native once.
-- The sweep has to stay synchronous. A retry from another thread passes `a_callingFromTasklets` true, sees the open window, parks again and starves the call.
-- `UnequipItemEx` then `EquipItemEx` was measured (vanilla 60/60, without the entry 0/60). `EquipItemById` has the same check for a worn item and is listed with them, not measured.
-- Not measured, so not listed: the other ways to equip, and `PlayIdle` and `SetAnimationVariable*`. `DrawWeapon` and
-  `SheatheWeapon` are listed as starters, but not measured as the response to an animation event.
-- This is a workaround for scripts, not a fix of the natives. The long-term fix is to patch the natives (`RemoveSpell` and the others) so a pair behaves in one frame, then remove them from the lists.
-
-### Natives never run on tasklet workers
-
-Code: the `functionCallableFromTasklets` check in `AttemptFunctionCall` in
-[`VirtualMachine.cpp`](VM/OpenVM.cpp), the `DIVERGENCE` comment there.
-
-**Vanilla:** a native registered as callable from tasklets (`CanBeCalledFromTasklets`, the "no wait" flag SKSE plugins set)
-runs on a job thread. Script tasklets are one of several jobs the game runs in parallel during a specific portion of each
-frame, and the main thread joins all of them before it continues. So the native can overlap with the other jobs of that phase,
-but never with the main-thread work of the rest of the frame.
-
-**Engine:** tasklet workers run continuously, not in that one portion of the frame, so such a native could overlap with the main
-thread and with everything else the game does outside the job phase. Every native is therefore treated as not callable from
-tasklets (`CanBeCalledFromTasklets() && !GetIsNative()`), and `AttemptFunctionCall` sends it down the non-tasklet path:
-
-- Called from a worker while the [update window](#update-window) is open: handed to the update thread and run there.
-- Called from a worker while it is closed: queued as a function message and run during the next `Update`.
-- Called from the update thread: unchanged, it runs inline.
-
-Script functions are not natives and keep running on workers. Auto-property accessors (`AutoPropGetFunction` /
-`AutoPropSetFunction`, picked when `PropertyTypeInfo::autoVarIndex != -1`) also stay on workers. Their `GetIsNative` and
-`CanBeCalledFromTasklets` both return true (`MOV AL,1; RET` in the game, AE IDs 105241/105252 and 105261/105272), but `Call`
-only copies one variable of the object the stack has already locked. Without this exception, every auto-property read or
-write from a worker was handed to the update thread, or queued for the next `Update` with the object lock held.
-Besides those, the only exceptions are the natives listed in [`Tasklet/WorkerNatives.cpp`](Tasklet/WorkerNatives.cpp) ([below](#natives-on-workers)).
-
-Any other native now only ever runs in a context vanilla already
-used for natives that are not tasklet-callable (the update thread, in update mode), so a plugin native that is safe in
-vanilla is not exposed to anything new. The tasklet-callable flag is no longer used for natives.
-
-**Why:** NiOverride (RaceMenu/skee) was the canary. In a Skyrim VR run, `NiOverride.UpdateNodeTransform` ran on a worker, 39
+**Why every native:** NiOverride (RaceMenu/skee) was the canary. In a Skyrim VR run, `NiOverride.UpdateNodeTransform` ran on a worker, 39
 seconds after the process started and while the update thread was running a burst of `Is3DLoaded` and `Actor.IsEquipped`
 calls, and crashed in game code (a null pointer read in the node/skeleton update, reached through `skeevr.dll`). Moving only
 NiOverride to the update thread stopped the crash in the next run (one run, not proof). Other plugin natives that touch
 actors, 3D or menus (`UI.Invoke*`, the `Game` tint mask setters, `ColorForm.SetColor`, VRIK slot setters) could break the same
-way, and a list only covers what has already been seen crashing, so the rule was widened to all natives as a catch-all.
+way, and a list only covers what has already been seen crashing, so the rule is all natives, as a catch-all. A native that is safe in vanilla
+only ever runs in a context vanilla already used for natives that are not tasklet-callable (the update thread, in update mode).
 
-**Performance (benchmark, one script, 60 FPS, vanilla measured; full table in
-[`docs/baselines/2026-12-09-vanilla-vs-native-non-tasklet`](../../docs/baselines/2026-12-09-vanilla-vs-native-non-tasklet/RESULTS.md)):**
+**Performance** (one run each, Proton, 240 FPS, a loop of `Game.GetPlayer()`; details and the other models in [`docs/NativeCallPerformance.md`](../../docs/NativeCallPerformance.md)):
 
-| Native calls per frame | Vanilla (measured) | Engine, all natives non-tasklet | Engine vs vanilla |
-|---|---|---|---|
-| Natives vanilla ran on tasklets (`Math.*`, `Game.GetForm`, `GetFormFromFile`, 4 calls/iter transcendental) | 30 (64 for the 4 calls/iter loop) | 392-812 | 13-25x |
-| Natives vanilla ran as non-tasklet (`GetPlayer`, `GetItemCount`, `FindClosestActor`, ...) | 1.0 | 375-750 (`PlaceAtMe` 74, measured before it was added to the [compatibility helper](#compatibility-helper), now about 1 like vanilla) | 73-720x (about 360x for the typical light native) |
+| Calls | Vanilla | Engine (queue model) |
+|---|---|---|
+| One script, 20,000 calls | ~80 s (extrapolated, about one call per frame) | 0.33 s (16 us per call) |
+| 16 scripts x 10,000 calls | ~40 s (extrapolated) | 1.47 s (9 us of update time per call) |
 
-Vanilla gets one non-tasklet native call per script per frame, and its tasklet natives are limited by the script slice
-(about 30 loop iterations of 7 instructions per frame, so two slices of about 100 instructions per frame). The engine's
-throughput is set per frame (the update window's share of the `Update` budget), so calls per second scale with the frame rate:
-about 33k/s at 60 FPS and 132k/s at 240 FPS. Before this change the engine ran tasklet natives at about 1.4M/s, so the
-change costs those natives about 30x at 60 FPS and about 7-8x at 240 FPS, and they remain well ahead of vanilla. Script-only
-work does not depend on this change.
-
-- Most real-world scripts spend their native calls on gameplay natives (`Game.GetPlayer`, `GetItemCount`, `Is3DLoaded`, ...)
-  that were already non-tasklet in vanilla, and gain hundreds of times the vanilla rate.
-- Scripts that loop over natives that vanilla ran on tasklets (`Math.*`, `Game.GetFormFromFile`) lose the most compared to the
-  previous build, but still run at 13-25x the vanilla per-frame rate (vanilla's rate is per frame and assumed not to change
-  with frame rate; it was measured at 60 FPS only).
-- The calls of all scripts share the per-frame total, they do not each get it.
+Vanilla gets one non-tasklet native call per script per frame, so the engine is about 27x to 244x faster for a loop of natives. The update thread is the limit: the calls of all scripts share it. An
+earlier design (workers handed their calls to the update thread inside `Update` and waited for them, the "update window") was up to 2.8x faster than this for that loop, and was dropped for the simplicity of
+this one (no request list, no worker that can wait on the update thread, and a saved state that matches vanilla). It is kept on a separate branch.
 
 **Limits:**
-- A trusted allowlist of natives that stay on tasklets (`Math.*`, `Game.GetForm*`, `Utility.Random*`) would restore their speed.
-  `WorkerNatives` only lists what a bug needed so far.
-- Cheap natives now cost an update thread hop and a share of the frame's update budget, even when they would be safe on a worker.
-
-#### Natives on workers
-
-Code: [`Tasklet/WorkerNatives.cpp`](Tasklet/WorkerNatives.cpp), `AttemptFunctionCall`, `CompatibilityHelper::NoteWorkerCall`.
-
-This list is a band-aid, like the [compatibility helper](#compatibility-helper). It should go away once these natives have a proper fix, or can opt in to tasklets
-themselves.
-
-A listed native has to be registered as callable from tasklets, and has to be safe in the engine's tasklets too. The worker then calls it inline. Two rules:
-- It can run at any time, next to the game logic, and on several threads at once.
-- It does not defer logic that a game reader could see too early, unless vanilla allows the same.
-
-| Natives | Why they are listed | Why they are safe |
-|---|---|---|
-| `ModEvent.*` (SKSE) | A script creates an event, pushes its arguments and sends it in one go. With every call handed to the update thread, the stack waits several times while SKSE stores the unsent event under its stack ID. On a save SKSE looks that stack up and follows a pointer that is not one, and the game crashes ([#29](https://github.com/Nightfallstorm/OpenPapyrus/issues/29), the bug itself is in SKSE) | They work on SKSE's object storage, which has its own lock. `Send` walks SKSE's registrations under their lock and queues an event on the VM, which takes no lock that `Update` holds while it runs natives |
-| `UICallback.*` (SKSE) | Same pattern, same storage and same crash on a save as `ModEvent` (read in the SKSE source, not reproduced) | `Create`, `Push*` and `Release` only touch the stored command. `Send` moves it to SKSE's UI queue, which has its own lock |
-| `SpawnerTask.Create`, `AddSpawn`, `Cancel` (SKSE) | Same storage and same crash on a save (read in the SKSE source, not reproduced). `Run` is latent and not callable from tasklets, so a stack still holds the task while it waits for `Run`, as in vanilla | They only fill the stored task. `AddSpawn` also asks the game for the target's reference handle (AE 16212, SE 15967), which creates a missing one under the handle manager's lock |
-
-`ModEvent.Send` and `UICallback.Send` are also on the [compatibility helper](#compatibility-helper)'s list. `NoteWorkerCall` records them from the worker, so the stack's next game native still waits for the
-next `Update`.
-
-A stack can still hold an event during a save when the script itself waits in between (an argument that comes from a game native, a `Utility.Wait`), as in vanilla.
+- **Natives run closer together than in vanilla.** A stack's second native can run microseconds after its first, in the same `Update`. Vanilla never does (one native per stack per frame, and a member native
+  holds its object's lock while it waits in the queue). Scripts depend on that spacing without knowing: they start something the game finishes later and then poll for it, they respond to an event one call later than
+  the game processed it, or they call a native that only queues its work (`Actor.RemoveSpell`, `EffectShader.Play`, `Actor.StopCombat`, `Debug.SendAnimationEvent`, `UI.OpenCustomMenu`, `Actor.EquipItem` and
+  the like) and then a second native that touches the same state. An earlier build had a compatibility helper that put a frame between such natives. It was removed, and nothing replaces it yet. Tiered
+  execution speed (#45) is the planned fix.
+- **SKSE storage natives on a save ([#29](https://github.com/Nightfallstorm/OpenPapyrus/issues/29)).** `ModEvent.*`, `UICallback.*` and `SpawnerTask.*` used to run on workers, so a script that builds an event from
+  several calls did not wait in between. They are queued like every other native now, so a stack can sit in the queue while SKSE holds its unsent event under the stack's ID, which is what crashed SKSE when a save looked that
+  stack up (the bug is in SKSE). Not tested since the change.
+- The update thread is the limit for native-heavy scripts, and a worker that wakes slowly (a busy machine, or Windows thread wake-ups, which were not measured) makes each call cost more than in the measurements above.
 
 ### Array comparison lock order
 
