@@ -48,8 +48,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	hook::VirtualMachineCtorHook::Install();
 	hook::SkyrimVMCtorHook::Install();
 	hook::ReturnToMainMenuHook::Install();
-
-
+#if USE_REFERENCE_VM == false
+	hook::SetWaitingOnLatentHook::Install();
+#endif
+	
 	auto messaging = SKSE::GetMessagingInterface();
 	messaging->RegisterListener(MessageHandler);
 

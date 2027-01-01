@@ -26,3 +26,11 @@ SkyrimVM* hook::SkyrimVMCtorHook::thunk(SkyrimVM* a_skyrimVM)
 	} };
 	return func(a_skyrimVM);
 }
+
+#if USE_REFERENCE_VM == false
+// VM should be our VMInterface
+void hook::SetWaitingOnLatentHook::thunk([[maybe_unused]] void* VM, const VMStackID a_stackID)
+{
+	Engine::BSScript::Internal::OpenVM::GetSingleton()->SetWaitingForLatent(a_stackID);
+}
+#endif
