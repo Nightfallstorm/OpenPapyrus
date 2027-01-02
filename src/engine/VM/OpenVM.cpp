@@ -1930,6 +1930,7 @@ namespace Engine::BSScript::Internal
 				Storage::As<Storage::BSScript::ReadableTypeTable>(target.readableTypeTable).Destroy();
 			}
 		};
+		std::vector<std::string>    savedTexts;  // The readable string table points into it
 		const ReadableTablesCleanup tablesCleanup{ *vmInterface };
 
 		// Header: the version of the VM save. A failed read leaves it at 0
@@ -1962,7 +1963,7 @@ namespace Engine::BSScript::Internal
 		}
 
 		// Section 1 and 2: string table, then type table. A failure does not end the load, it only keeps the sections below from being read
-		bool ok = Storage::As<Storage::BSScript::ReadableStringTable>(vmInterface->readableStringTable).Init(a_wrapper, StringIndexSize::kLarge);
+		bool ok = Storage::As<Storage::BSScript::ReadableStringTable>(vmInterface->readableStringTable).Init(a_wrapper, StringIndexSize::kLarge, savedTexts);
 		if (ok) {
 			if (!Storage::As<Storage::BSScript::ReadableTypeTable>(vmInterface->readableTypeTable).Read(context)) {
 				ok = false;
@@ -1970,6 +1971,9 @@ namespace Engine::BSScript::Internal
 			}
 		} else {
 			vmInterface->errorLogger->PostErrorImpl("Failed to load string table for internal VM save data", Severity::kError);
+		}
+		if (!ok) {
+			logger::error("The string table or the type table of this save is broken. Vanilla breaks them when it saves a string of 65,536 characters or more"sv);
 		}
 
 		// The stacks that owned an object awaiting reset when the game was saved, found by `ReadObjects`. Vanilla keeps them in a scrap set

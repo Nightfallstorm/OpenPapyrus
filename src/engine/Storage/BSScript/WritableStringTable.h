@@ -8,10 +8,10 @@ namespace Engine::Storage::BSScript
 		// Empties the table, the original `PrepareSaveTables` and `CleanupSave` start from nothing
 		void Clear();
 
-		// Gives the string the next index in the table, unless it is already registered
+		// Gives the string the next index in the table, unless it is already registered. A long string takes several indices
 		void RegisterString(const RE::BSFixedString& a_string);
 
-		// Writes the string count (u16 or u32 by the table's index size), then every registered string in registration order
+		// Writes the number of entries (u16 or u32 by the table's index size), then every registered string in registration order, a long one in several entries
 		bool Write(RE::BSStorage* a_storage) const;
 
 		// Writes the index a string was registered under, as a u16 or u32 by the table's index size. False when the string was never registered

@@ -94,6 +94,11 @@ namespace Engine::Storage::BSScript
 		std::uint32_t typeCount = 0;
 		bool          ok = a_context.storage->ReadValue(typeCount) == ErrorCode::kSuccess;
 
+		// Every type has its name in the string table. More types than strings means that the string table ended in the wrong place, see its `Init`
+		if (typeCount > strings.entries->size()) {
+			return false;
+		}
+
 		auto* table = GetOrCreateTypeMap(*this);
 		table->reserve(typeCount);  // Also when the count could not be read
 

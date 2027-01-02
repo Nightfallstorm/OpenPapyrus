@@ -1,64 +1,11 @@
 #include "ReadableStringTable.h"
 
-#include "engine/Storage/ScrapChunkQueue.h"
-
 namespace Engine::Storage::BSScript
 {
 	namespace
 	{
-		using StringPageQueue = RE::BSScript::ScrapChunkQueue<RE::BSScript::StringPage, 1>;
 		using StringEntry = RE::BSScript::ReadableStringTable::StringEntry;
 		using EntryArray = RE::BSScrapArray<StringEntry>;
-
-		StringPageQueue* GetOrCreatePages(RE::BSScript::ReadableStringTable& a_table)
-		{
-			if (a_table.pages != nullptr) {
-				return a_table.pages;
-			}
-
-			// MemoryManager::Allocate(0x40, 0, false), freed with `RE::free`
-			auto* queue = static_cast<StringPageQueue*>(RE::malloc(sizeof(StringPageQueue)));
-			if (queue) {
-				queue->heap = RE::MemoryManager::GetSingleton()->GetThreadScrapHeap();
-				queue->firstChunk = nullptr;
-				queue->lastChunkLink = &queue->firstChunk;
-				std::memset(&queue->lastChunk, 0, 0x24);  // lastChunk .. count, pad3C is left untouched
-			}
-			a_table.pages = queue;
-			return queue;
-		}
-
-		EntryArray* GetOrCreateEntries(RE::BSScript::ReadableStringTable& a_table)
-		{
-			if (a_table.entries != nullptr) {
-				return a_table.entries;
-			}
-
-			// A scrap heap block: the `ScrapHeap*` that frees it, then the array
-			auto* heap = RE::MemoryManager::GetSingleton()->GetThreadScrapHeap();
-			auto* block = static_cast<std::byte*>(heap->Allocate(sizeof(RE::ScrapHeap*) + sizeof(EntryArray), 8));
-			if (block) {
-				*reinterpret_cast<RE::ScrapHeap**>(block) = heap;
-				a_table.entries = std::construct_at(reinterpret_cast<EntryArray*>(block + sizeof(RE::ScrapHeap*)));
-			}
-			return a_table.entries;
-		}
-
-		// Reads `a_length` characters into the page, ends them with a NUL and points the entry at them. The original does not check the length against the page
-		bool ReadStringIntoPage(RE::BSScript::StringPage& a_page, RE::LoadStorageWrapper* a_storage, std::uint32_t a_length, StringEntry& a_entry)
-		{
-			if (a_storage->Read(a_length, reinterpret_cast<std::byte*>(a_page.cursor)) != RE::BSStorageDefs::ErrorCode::kSuccess) {
-				a_entry.originalData = nullptr;
-				a_entry.convertedString = RE::BSFixedString("");
-				return false;
-			}
-
-			a_page.cursor[a_length] = '\0';
-			a_entry.originalData = a_page.cursor;
-			a_entry.convertedString = RE::BSFixedString("");  // Converted when it is first read
-			a_page.cursor += a_length + 1;
-			return true;
-		}
 
 		// Interns an entry's text the first time it is read, and returns the interned string
 		RE::BSFixedString& GetConvertedString(StringEntry& a_entry)
@@ -77,19 +24,10 @@ namespace Engine::Storage::BSScript
 
 	void ReadableStringTable::Clear()
 	{
-		if (auto* stringEntries = std::exchange(entries, nullptr)) {
-			auto* block = reinterpret_cast<std::byte*>(stringEntries) - sizeof(RE::ScrapHeap*);
-			std::destroy_at(stringEntries);                                                       // Releases every entry's string and frees the array
-			(*reinterpret_cast<RE::ScrapHeap**>(block))->Deallocate(block);  // The heap is read after the destroy, as in the original
-		}
-
-		if (auto* stringPages = std::exchange(pages, nullptr)) {
-			ClearScrapChunkQueue(*stringPages);
-			RE::free(stringPages);
-		}
+		delete std::exchange(entries, nullptr);  // Releases every entry's string
 	}
 
-	bool ReadableStringTable::Init(RE::LoadStorageWrapper* a_storage, RE::BSScript::StringIndexSize a_indexSize)
+	bool ReadableStringTable::Init(RE::LoadStorageWrapper* a_storage, RE::BSScript::StringIndexSize a_indexSize, std::vector<std::string>& a_texts)
 	{
 		using ErrorCode = RE::BSStorageDefs::ErrorCode;
 
@@ -97,43 +35,44 @@ namespace Engine::Storage::BSScript
 		indexSize = a_indexSize;
 
 		std::uint32_t count = 0;
-		bool          ok = ReadIndex(a_storage, count);
-		if (count == 0) {
-			return ok;
+		if (!ReadIndex(a_storage, count)) {
+			return false;
 		}
 
-		auto* stringEntries = GetOrCreateEntries(*this);
-		auto* stringPages = GetOrCreatePages(*this);
-		stringEntries->resize(count);
-
-		const auto newPage = [&] {
-			auto* page = AllocateQueueSlot(*stringPages);
-			page->cursor = page->chars;
-			page->limit = page->chars + sizeof(page->chars);
-			return page;
-		};
-
-		auto* page = newPage();
-		for (std::uint32_t i = 0; i < count; ++i) {
+		a_texts.resize(count);
+		std::string* whole = nullptr;  // The string that the last entry belongs to
+		for (auto& text : a_texts) {
 			std::uint16_t length = 0;
-			if (a_storage->ReadValue(length) == ErrorCode::kSuccess) {  // A failed length read leaves `ok` alone, the original has no else branch
-				auto& entry = (*stringEntries)[i];
-				if (length == 0) {
-					entry.originalData = "";
-					entry.convertedString = RE::BSFixedString("");
-				} else {
-					if (page->cursor + length + 1 > page->limit) {
-						page = newPage();  // The string does not fit the rest of this page
-					}
-					ok = ReadStringIntoPage(*page, a_storage, length, entry);
-				}
+			if (a_storage->ReadValue(length) != ErrorCode::kSuccess) {
+				return false;
 			}
 
-			if (!ok) {
-				break;
+			text.resize(length);
+			if (length != 0 && a_storage->Read(length, reinterpret_cast<std::byte*>(text.data())) != ErrorCode::kSuccess) {
+				return false;
+			}
+
+			// A string cannot hold a NUL. One behind the first character means that the lengths are out of step with the text, vanilla writes such a save for a string of
+			// 65,536 characters or more. The game tells the player that the save is corrupt when its load fails
+			if (text.find('\0', 1) != std::string::npos) {
+				return false;
+			}
+
+			if (whole != nullptr && text.starts_with('\0')) {
+				whole->append(text, 1);  // The rest of a long string, see `WritableStringTable`
+				text.clear();
+			} else {
+				whole = &text;
 			}
 		}
-		return ok;
+
+		// Kept in the game's layout: `SkyrimVM::LoadCallback` is still the game's code and reads from it. It does not look at `pages`
+		entries = new EntryArray(count);
+		for (std::uint32_t i = 0; i < count; ++i) {
+			(*entries)[i].originalData = a_texts[i].c_str();
+			(*entries)[i].convertedString = "";  // Converted when it is first read
+		}
+		return true;
 	}
 
 	bool ReadableStringTable::ReadIndex(RE::LoadStorageWrapper* a_storage, std::uint32_t& a_index) const
