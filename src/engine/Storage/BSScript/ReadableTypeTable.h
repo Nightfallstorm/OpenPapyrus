@@ -8,7 +8,7 @@ namespace Engine::Storage::BSScript
 	{
 	public:
 		// Reads the saved type table: one entry per saved script type that still exists in the loaded game, holding where each of its saved variables is in the actual type
-		// (mirror of `WritableTypeTable::Write`). False when the stream could not be read
+		// (mirror of `WritableTypeTable::Write`). False when the stream could not be read, or when there are more types than strings
 		[[nodiscard]] bool Read(const LoadContext& a_context);
 
 		// Destroys the table and frees its scrap heap block

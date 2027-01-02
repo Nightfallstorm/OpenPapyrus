@@ -10,6 +10,11 @@ namespace Engine::Storage::BSScript
 		using StringArray = RE::BSScript::ScrapChunkQueue<RE::BSFixedString, 32>;
 		using ReferenceMap = RE::BSTScrapHashMap<RE::BSFixedString, std::uint32_t>;
 
+		// Vanilla reads every entry into a page of 4,096 characters, with a NUL behind it, and writes past the end of the page when that does not fit. So a longer string
+		// takes several entries, and all but the first start with a NUL, which a string cannot hold. No index refers to those: vanilla skips them and only sees the
+		// first part, `ReadableStringTable` joins them again
+		constexpr std::size_t kMaxEntryLength = sizeof(RE::BSScript::StringPage::chars) - 1;
+
 		StringArray* GetOrCreateStringArray(RE::BSScript::WritableStringTable& a_table)
 		{
 			if (a_table.stringArray != nullptr) {
@@ -79,8 +84,16 @@ namespace Engine::Storage::BSScript
 		auto*               array = GetOrCreateStringArray(*this);
 		const std::uint32_t index = array->count;  // The index the new string will occupy
 
-		if (auto* slot = AllocateQueueSlot(*array)) {
-			std::construct_at(slot, a_string);  // A copy into raw memory
+		const auto addEntry = [&] {
+			if (auto* slot = AllocateQueueSlot(*array)) {
+				std::construct_at(slot, a_string);  // A copy into raw memory
+			}
+		};
+		addEntry();
+		// The entries behind the first one hold one character less, because they start with a NUL
+		const std::size_t length = std::strlen(a_string.c_str());  // What `Write` sees, `length()` only has 24 bits
+		for (std::size_t saved = kMaxEntryLength; saved < length; saved += kMaxEntryLength - 1) {
+			addEntry();
 		}
 
 		map->emplace(a_string, index);  // The original inserts and, on failure, doubles the map and retries. CLIB grows it itself
@@ -100,11 +113,24 @@ namespace Engine::Storage::BSScript
 			ok = a_storage->WriteValue(count) == ErrorCode::kSuccess;
 		}
 
-		// The strings in the order they were registered: from the read position through the chunks, `count` of them
-		const auto*                chunk = array->firstChunk;
-		const RE::BSFixedString*   cursor = array->readPos;
+		// The strings in the order they were registered: from the read position through the chunks, `count` of them. A long string is there once for every entry it takes
+		const auto*              chunk = array->firstChunk;
+		const RE::BSFixedString* cursor = array->readPos;
+		std::string_view         rest;  // What the last entry left of its string
 		for (std::uint32_t i = 0; ok && i < count; ++i) {
-			ok = a_storage->WriteString(cursor->c_str(), true) == ErrorCode::kSuccess;  // u16 length prefix
+			std::string entry;
+			if (rest.empty()) {
+				rest = cursor->c_str();
+			} else {
+				entry = '\0';
+			}
+
+			const auto part = rest.substr(0, kMaxEntryLength - entry.size());
+			rest.remove_prefix(part.size());
+			entry += part;
+			ok = a_storage->WriteValue(static_cast<std::uint16_t>(entry.size())) == ErrorCode::kSuccess &&
+			     a_storage->WriteBuffered(reinterpret_cast<const std::byte*>(entry.data()), entry.size()) == ErrorCode::kSuccess;
+
 			++cursor;
 			if (cursor >= chunk->items + std::size(chunk->items)) {
 				chunk = chunk->next;
