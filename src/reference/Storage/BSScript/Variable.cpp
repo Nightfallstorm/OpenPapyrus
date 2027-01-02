@@ -167,18 +167,18 @@ namespace Source::Storage::BSScript
 				SetString(std::string_view(text.c_str(), text.length()));
 			}
 		} else {
-			std::uint32_t value = 0;
-			result = headerOk && a_context.storage->ReadValue(value) == ErrorCode::kSuccess;
+			std::uint32_t bits = 0;
+			result = headerOk && a_context.storage->ReadValue(bits) == ErrorCode::kSuccess;
 			if (result) {
 				switch (type.GetRawType()) {  // The original stores the 32 bits straight into the value
 				case RawType::kInt:
-					SetSInt(static_cast<std::int32_t>(value));
+					SetSInt(static_cast<std::int32_t>(bits));
 					break;
 				case RawType::kFloat:
-					SetFloat(std::bit_cast<float>(value));
+					SetFloat(std::bit_cast<float>(bits));
 					break;
 				case RawType::kBool:
-					SetBool((value & 0xFF) != 0);
+					SetBool((bits & 0xFF) != 0);
 					break;
 				default:
 					break;

@@ -143,7 +143,7 @@ namespace
 		totalDataSize += variableFlagsByteSize;
 
 		for (auto& [stateName, stateFunctions] : a_linkedType.stateMap) {
-			const auto stateFunctionCount = stateFunctions.size();
+			const auto stateFunctionCount = static_cast<std::uint32_t>(stateFunctions.size());
 
 			if (stateFunctionCount > 0x1ff) {
 				FormatAndPostErrorNoStack(a_errorLogger, ErrorLogger::Severity::kError,
@@ -280,7 +280,7 @@ namespace
 					return it != a_linkedType.stateMap.end() ? it->second : noFunctions;
 				}();
 
-				const auto funcCount = stateFunctions.size();
+				const auto funcCount = static_cast<std::uint32_t>(stateFunctions.size());
 
 				stateEntry.memberFunctionCount = funcCount;
 				stateEntry.memberFunctionOffset = static_cast<std::uint32_t>(
@@ -617,7 +617,7 @@ namespace Engine::BSScript
 			a_linkedType.variableMap.emplace(variableName, declaredType);
 
 			if (variableFlags != 0)
-				a_linkedType.variableUserFlagMap.emplace(variableName, variableFlags);
+				a_linkedType.variableUserFlagMap.emplace(variableName, static_cast<std::uint32_t>(variableFlags));
 
 			if (initialValue.IsType(declaredType) && !initialValue.IsNoneObject())
 				a_linkedType.initialValueMap.emplace(variableName, initialValue);
