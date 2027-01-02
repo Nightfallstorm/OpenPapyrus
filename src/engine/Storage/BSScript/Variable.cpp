@@ -148,7 +148,10 @@ namespace Engine::Storage::BSScript
 						varOk = false;
 						PostLoadMessageF(a_context, Severity::kError, "Array handle 0x%X is missing from the array table - variable value will be cleared", static_cast<std::uint32_t>(handle));
 					} else {
-						SetArray(array);  // Keeps the declared type
+						SetArray(array);
+						// The original only sets the array and keeps the declared type, `SetArray` of CLIB also takes the type from the array. Arrays that natives of SKSE return have
+						// elements without a type, so the variable would become a None array: scripts could not use it, and a save with it could not be loaded again
+						reinterpret_cast<RE::BSScript::TypeInfo&>(self) = type;
 					}
 				} else {
 					RE::BSTSmartPointer<RE::BSScript::Object> object;
