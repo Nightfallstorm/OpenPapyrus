@@ -8,15 +8,15 @@
 
 namespace Source::Storage::BSScript
 {
-	void Array::RegisterStrings(RE::BSScript::WritableStringTable& a_stringTable)
+	void Array::RegisterStrings(RE::BSScript::Array& a_array, RE::BSScript::WritableStringTable& a_stringTable)
 	{
 		// The original normalizes class types to kObject / kObjectArray first, so only a class element type (without the array bit) registers its name
-		const auto& elementType = type_info();
+		const auto& elementType = a_array.type_info();
 		if (elementType.IsObject()) {
 			As<WritableStringTable>(a_stringTable).RegisterString(elementType.GetTypeInfo()->name);
 		}
 
-		for (auto& element : *this) {
+		for (auto& element : a_array) {
 			As<Variable>(element).RegisterStrings(a_stringTable);
 		}
 	}

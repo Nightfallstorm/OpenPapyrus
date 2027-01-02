@@ -4,11 +4,12 @@
 
 namespace Engine::Storage::BSScript
 {
-	class Array : public RE::BSScript::Array
+	// Unlike the other stubs, not derived from the CLIB class, so its functions are all static: the CLIB class ends in an array of size 0, which MSVC does not allow in a base class
+	class Array
 	{
 	public:
 		// Registers the array's strings: the element class name (class-typed arrays) and every element's strings
-		void RegisterStrings(RE::BSScript::WritableStringTable& a_stringTable);
+		static void RegisterStrings(RE::BSScript::Array& a_array, RE::BSScript::WritableStringTable& a_stringTable);
 
 		// Writes an entry of the array table: save ID, element kind, the element class (object arrays) and the length. A null array writes zeros
 		static bool WriteInfo(const SaveContext& a_context, RE::BSScript::Array* a_array);
@@ -33,5 +34,4 @@ namespace Engine::Storage::BSScript
 		// cleared by an element that has to be cleared. False when the stream could not be read
 		[[nodiscard]] static bool Read(const LoadContext& a_context, RE::BSScript::Array* a_array, bool* a_arrayOk);
 	};
-	static_assert(sizeof(Array) == sizeof(RE::BSScript::Array));
 }

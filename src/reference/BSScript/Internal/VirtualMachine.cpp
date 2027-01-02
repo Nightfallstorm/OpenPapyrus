@@ -3299,7 +3299,7 @@ namespace Source::BSScript::Internal
 		}
 
 		const auto registerObject = [&](Object* a_object) {
-			Storage::As<Storage::BSScript::Object>(*a_object).RegisterStrings(writableStringTable, writeableTypeTable);
+			Storage::BSScript::Object::RegisterStrings(*a_object, writableStringTable, writeableTypeTable);
 		};
 
 		const auto registerFuncQuery = [&](const BSTSmartPointer<IFuncCallQuery>& a_query) {
@@ -3347,7 +3347,7 @@ namespace Source::BSScript::Internal
 			for (auto& array : arrays) {
 				++count;
 				if (array) {
-					Storage::As<Storage::BSScript::Array>(*array).RegisterStrings(writableStringTable);
+					Storage::BSScript::Array::RegisterStrings(*array, writableStringTable);
 				}
 			}
 			arrayCount = count;

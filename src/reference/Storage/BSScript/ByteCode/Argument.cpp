@@ -10,12 +10,12 @@ namespace Source::Storage::BSScript::ByteCode
 		using ErrorCode = RE::BSStorageDefs::ErrorCode;
 		using Type = RE::BSScript::ByteCode::Argument::Type;
 
-		const auto type = GetType();
-		if (a_context.storage->WriteValue(static_cast<std::uint8_t>(type)) != ErrorCode::kSuccess) {
+		const auto kind = GetType();
+		if (a_context.storage->WriteValue(static_cast<std::uint8_t>(kind)) != ErrorCode::kSuccess) {
 			return false;
 		}
 
-		switch (type) {
+		switch (kind) {
 		case Type::kNone:
 			return true;
 		case Type::kIdentifier:
@@ -40,12 +40,12 @@ namespace Source::Storage::BSScript::ByteCode
 
 		auto& strings = As<ReadableStringTable>(*a_context.stringTable);
 
-		std::uint8_t type = 0;
-		if (a_context.storage->ReadValue(type) != ErrorCode::kSuccess) {
+		std::uint8_t kind = 0;
+		if (a_context.storage->ReadValue(kind) != ErrorCode::kSuccess) {
 			return false;
 		}
 
-		switch (type) {
+		switch (kind) {
 		case 0:  // None
 			return true;
 		case 1:  // Identifier
@@ -64,9 +64,9 @@ namespace Source::Storage::BSScript::ByteCode
 			}
 		case 3:  // Int
 			{
-				std::int32_t value = 0;
-				const bool   ok = a_context.storage->ReadValue(value) == ErrorCode::kSuccess;
-				SetInt(value);
+				std::int32_t number = 0;
+				const bool   ok = a_context.storage->ReadValue(number) == ErrorCode::kSuccess;
+				SetInt(number);
 				return ok;
 			}
 		case 4:  // Float
@@ -78,9 +78,9 @@ namespace Source::Storage::BSScript::ByteCode
 			}
 		case 5:  // Bool
 			{
-				std::uint8_t value = 0;
-				const bool   ok = a_context.storage->ReadValue(value) == ErrorCode::kSuccess;
-				SetBool(value != 0);
+				std::uint8_t flag = 0;
+				const bool   ok = a_context.storage->ReadValue(flag) == ErrorCode::kSuccess;
+				SetBool(flag != 0);
 				return ok;
 			}
 		default:  // 6 and 7 (variable indices) are never written, and anything above is invalid

@@ -10,20 +10,20 @@
 
 namespace Source::Storage::BSScript
 {
-	void Object::RegisterStrings(RE::BSScript::WritableStringTable& a_stringTable, RE::BSScript::WritableTypeTable& a_typeTable)
+	void Object::RegisterStrings(RE::BSScript::Object& a_object, RE::BSScript::WritableStringTable& a_stringTable, RE::BSScript::WritableTypeTable& a_typeTable)
 	{
-		As<WritableStringTable>(a_stringTable).RegisterString(currentState);
+		As<WritableStringTable>(a_stringTable).RegisterString(a_object.currentState);
 
-		As<WritableTypeTable>(a_typeTable).RegisterType(a_stringTable, type);
+		As<WritableTypeTable>(a_typeTable).RegisterType(a_stringTable, a_object.type);
 
 		// Only a constructed object has its member variables
-		if (!IsConstructed()) {
+		if (!a_object.IsConstructed()) {
 			return;
 		}
 
-		const auto count = type->GetTotalNumVariables();
+		const auto count = a_object.type->GetTotalNumVariables();
 		for (std::uint32_t i = 0; i < count; ++i) {
-			As<Variable>(variables[i]).RegisterStrings(a_stringTable);
+			As<Variable>(a_object.variables[i]).RegisterStrings(a_stringTable);
 		}
 	}
 
@@ -39,9 +39,8 @@ namespace Source::Storage::BSScript
 			return ok;
 		}
 
-		auto&               object = As<Object>(*a_object);
 		const std::uint64_t id = a_context.saveInterface->GetObjectSaveID(a_object);
-		const bool          ok = a_context.storage->WriteValue(id) == ErrorCode::kSuccess && object.WriteBody(a_context);
+		const bool          ok = a_context.storage->WriteValue(id) == ErrorCode::kSuccess && WriteBody(a_context, *a_object);
 		if (!ok) {
 			const Source::TLSTaskFlagGuard taskGuard(Source::TLSTaskFlagGuard::unk14);
 
@@ -102,39 +101,39 @@ namespace Source::Storage::BSScript
 		       a_context.storage->WriteValue<std::uint32_t>(0) == ErrorCode::kSuccess;
 	}
 
-	bool Object::WriteBody(const SaveContext& a_context)
+	bool Object::WriteBody(const SaveContext& a_context, RE::BSScript::Object& a_object)
 	{
 		using ErrorCode = RE::BSStorageDefs::ErrorCode;
 
 		auto& stringTable = As<WritableStringTable>(*a_context.stringTable);
 
-		const auto   owningStack = GetOwningStack();
+		const auto   owningStack = a_object.GetOwningStack();
 		std::uint8_t flags = 0;
-		if (constructed) {
+		if (a_object.constructed) {
 			flags |= 0x01;
 		}
-		if (valid) {
+		if (a_object.valid) {
 			flags |= 0x02;
 		}
 		if (owningStack) {
 			flags |= 0x04;
 		}
-		if (initialized) {
+		if (a_object.initialized) {
 			flags |= 0x08;
 		}
-		if (IsPendingReset()) {
+		if (a_object.IsPendingReset()) {
 			flags |= 0x10;
 		}
 
 		const auto handleName = [&] {
 			RE::BSFixedString name;
-			a_context.handlePolicy->ConvertHandleToString(GetHandle(), name);
+			a_context.handlePolicy->ConvertHandleToString(a_object.GetHandle(), name);
 			return name;
 		};
 
 		bool ok = a_context.storage->WriteValue(flags) == ErrorCode::kSuccess &&
-		          stringTable.WriteIndex(a_context.storage, currentState) &&
-		          a_context.storage->WriteValue(static_cast<std::uint32_t>(remainingPropsToInit)) == ErrorCode::kSuccess;
+		          stringTable.WriteIndex(a_context.storage, a_object.currentState) &&
+		          a_context.storage->WriteValue(static_cast<std::uint32_t>(a_object.remainingPropsToInit)) == ErrorCode::kSuccess;
 		if (owningStack) {
 			ok = ok && a_context.storage->WriteValue(owningStack->stackID) == ErrorCode::kSuccess;
 		}
@@ -143,29 +142,29 @@ namespace Source::Storage::BSScript
 			const Source::TLSTaskFlagGuard taskGuard(Source::TLSTaskFlagGuard::unk14);
 
 			char message[0x400];
-			std::snprintf(message, sizeof(message), "Failed to write basic script data for %s attached to %s", type->name.c_str(), handleName().c_str());
+			std::snprintf(message, sizeof(message), "Failed to write basic script data for %s attached to %s", a_object.type->name.c_str(), handleName().c_str());
 			PostSaveMessage(a_context, message, RE::BSScript::ErrorLogger::Severity::kError);
 			return false;
 		}
 
 		// An object that is not constructed has no variables yet
-		if (!IsConstructed()) {
+		if (!a_object.IsConstructed()) {
 			return a_context.storage->WriteValue<std::uint32_t>(0) == ErrorCode::kSuccess;
 		}
 
-		const std::uint32_t count = type->GetTotalNumVariables();
+		const std::uint32_t count = a_object.type->GetTotalNumVariables();
 		if (a_context.storage->WriteValue(count) != ErrorCode::kSuccess) {
 			return false;  // No message in the original
 		}
 
 		for (std::uint32_t i = 0; i < count; ++i) {
-			if (!As<Variable>(variables[i]).Write(a_context)) {
+			if (!As<Variable>(a_object.variables[i]).Write(a_context)) {
 				RE::BSFixedString variableName("<unknown variable>");
-				type->LookupMemberVariableName(variableName, i);
+				a_object.type->LookupMemberVariableName(variableName, i);
 
 				char message[0x400];
 				std::snprintf(message, sizeof(message), "Failed to write variable %s on script %s attached to %s to save game",
-					variableName.c_str(), type->name.c_str(), handleName().c_str());
+					variableName.c_str(), a_object.type->name.c_str(), handleName().c_str());
 				PostSaveMessage(a_context, message, RE::BSScript::ErrorLogger::Severity::kError);
 				return false;
 			}

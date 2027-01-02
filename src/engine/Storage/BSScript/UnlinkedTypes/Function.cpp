@@ -249,10 +249,11 @@ namespace Engine::Storage::BSScript::UnlinkedTypes
 					using OpCode = RE::BSScript::Internal::CodeTasklet::OpCode;
 
 					// `info` is the total argument count, so the number of variable arguments is what remains after the fixed operands
+					const auto    code = static_cast<OpCode>(opCode);
 					std::uint32_t fixedCount = 0;
-					if (opCode == std::to_underlying(OpCode::kCALLMETHOD) || opCode == std::to_underlying(OpCode::kCALLSTATIC)) {
+					if (code == OpCode::kCALLMETHOD || code == OpCode::kCALLSTATIC) {
 						fixedCount = 3;
-					} else if (opCode == std::to_underlying(OpCode::kCALLPARENT)) {
+					} else if (code == OpCode::kCALLPARENT) {
 						fixedCount = 2;
 					}
 
