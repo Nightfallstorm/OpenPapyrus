@@ -21,7 +21,7 @@ namespace Engine::Storage::BSScript
 			return;
 		}
 
-		const auto count = type->GetTotalNumVariables();
+		const auto count = type->GetVariableCount();
 		for (std::uint32_t i = 0; i < count; ++i) {
 			As<Variable>(variables[i]).RegisterStrings(a_stringTable);
 		}
@@ -153,7 +153,7 @@ namespace Engine::Storage::BSScript
 			return a_context.storage->WriteValue<std::uint32_t>(0) == ErrorCode::kSuccess;
 		}
 
-		const std::uint32_t count = type->GetTotalNumVariables();
+		const std::uint32_t count = type->GetVariableCount();
 		if (a_context.storage->WriteValue(count) != ErrorCode::kSuccess) {
 			return false;  // No message in the original
 		}
@@ -244,7 +244,7 @@ namespace Engine::Storage::BSScript
 
 		*a_objectOk = *a_objectOk && ownerOk;
 
-		const std::uint32_t actualVariableCount = a_object ? a_object->type->GetTotalNumVariables() : 0;
+		const std::uint32_t actualVariableCount = a_object ? a_object->type->GetVariableCount() : 0;
 
 		std::uint32_t savedVariableCount = 0;
 		if (!headerOk || a_context.storage->ReadValue(savedVariableCount) != ErrorCode::kSuccess) {
